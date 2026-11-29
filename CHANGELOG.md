@@ -4,6 +4,81 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 
 ## [Unreleased]
 
+- Code Mode errors carry a code and a recovery in the
+  `[execute] CODE: … Recovery: …` format: `CALL_LIMIT`, `PROGRAM_TIMEOUT`,
+  `UNKNOWN_OPERATION`, `PROGRAM_FAILED`, `UNAWAITED_CALLS`, `CHANGE_CANCELLED`
+  and `WRITE_APPLIED_THEN_FAILED`. Syntax errors and results that cannot be
+  serialized are coded too.
+- `erp.call` reaches ERPNext only when the program consumes its result with
+  `await`, `then` or `Promise.all`. A write the program never consumes is not
+  sent, even if the program awaits other calls afterwards, and the execution
+  fails with `UNAWAITED_CALLS` instead of reporting success. An unconsumed read
+  is dropped silently. A call's arguments are captured, and validated, where the
+  program creates it.
+- When the user cancels a write, the error lists the writes of the same program
+  already sent to ERPNext, and those that failed after being sent. If the
+  program fails after an approved write, including during a replay, the agent is
+  told not to repeat it.
+- On hosts that confirm writes in the app, the outcome (finished, cancelled or
+  failed) reaches the model context until the next execution, since the agent's
+  own call only saw the pending confirmation. This includes a decision answered
+  after a new result replaced the view. Overlapping decisions are all kept: one
+  outcome never replaces another.
+- Write journals report only what they know. A Kanban move ERPNext refused
+  without any update request (`ok: false`) is listed as rejected, not sent; the
+  program still receives the original result. Record IDs keep their exact
+  whitespace (quoted when it is not plain). Retrying a decision after a lost
+  reply publishes that the approval may have been applied instead of an "already
+  used" error, and a lost cancellation is reported as never sent.
+- Errors that carry their code and recovery as properties, such as Buy capture
+  errors, keep them in tool results and inside programs: a program's `catch`
+  receives an `Error` with `code` and `recovery`.
+- **Breaking (4.0 beta):** a tool failure inside a program now rejects with an
+  `Error`, where it used to reject with a string. A saved snippet that treats
+  the rejection as text, such as `catch (e) { return e.includes("x") }`, fails
+  with `PROGRAM_FAILED: not a function`. Read `e.message` for the text and
+  `e.code` / `e.recovery` for the code and the recovery instead. The contract is
+  not versioned: re-save snippets that read the rejection as a string.
+- A terminal error after approved writes lists every write of the program, with
+  the record the receipt names (`erpnext_doc_update (Task TASK-1)`), the writes
+  that failed after being sent and may have applied in part, and the approved
+  write that was never sent. This includes a replay that plans different
+  operations than the ones approved: the agent is told to check ERPNext before
+  proposing another run, not to restart. A write the handler rejected before any
+  request left for ERPNext is reported as rejected, not as sent.
+- When a new result replaces the app before a later write is decided, the writes
+  already approved are reported to the model, and the prompt of a follow-up
+  write lists them. Context updates keep to the formats the host advertises, so
+  a text-only or structured-only host still receives the outcome.
+- Argument serialization cannot exceed the call budget, and a blank program,
+  including an empty string, fails with `PROGRAM_FAILED` instead of an uncoded
+  schema rejection.
+- Every terminal error of a program with approved writes is built from the same
+  journal: a receipt too large for the program or the journal, a journal
+  retention or confirmation capacity failure, an approval that expired, and a
+  replay that fails before reaching the approved write all name which writes
+  were committed, may have applied in part, were rejected, or were never sent.
+  After a committed write, the capacity error no longer advises retrying the
+  program. An approval that expires keeps a bounded, owner-scoped summary (no
+  receipts, never executable) so the model still learns what committed.
+- Whether a write was sent is tracked per approved invocation. A failed
+  preflight read (a submit of a missing draft) or an unrelated concurrent
+  request no longer makes the error say the write was sent.
+- The follow-up approval prompt carries the journal status of each earlier write
+  (applied, failed after being sent, rejected), and the app reports those
+  statuses instead of inferring that a follow-up proves success. Replacing the
+  app while a decision is in flight no longer reports that write as unsent: the
+  answer reports itself, or the loss is reported as unknown. Context receipts
+  keep every journal entry and the recovery; only a program's free text is cut.
+- Flat write receipts (a delete) name their record, a bare "interrupted" in a
+  program's own error is no longer reported as `PROGRAM_TIMEOUT`, and the npm
+  job passes npm an absolute tarball path.
+- The npm job publishes the tarball that passed the smoke and notices checks
+  instead of rebuilding it.
+- CI runs the installed-package Code Mode smoke and the third-party notices
+  check on every pull request and before publishing to JSR or npm. The smoke
+  accepts a stable version on the `latest` channel.
+
 ## [4.0.0-beta.5] - 2026-11-27
 
 - Update a saved dashboard's panel positions and widths through `execute`.

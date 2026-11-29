@@ -14,6 +14,7 @@ import {
   getFrappeClient,
   normalizeFrappeSiteUrl,
   setFrappeClient,
+  trackMutationDispatch,
 } from "./frappe-client.ts";
 import { MemoryCache } from "../cache/memory.ts";
 
@@ -183,6 +184,50 @@ Deno.test("FrappeClient - sends correct auth header", async () => {
   assertEquals(capturedHeaders["authorization"], "token test-key:test-secret");
 
   globalThis.fetch = original;
+});
+
+Deno.test("trackMutationDispatch - counts only the writes of its own invocation", async () => {
+  const original = globalThis.fetch;
+  const release: Array<() => void> = [];
+  globalThis.fetch = () =>
+    new Promise<Response>((resolve) =>
+      release.push(() =>
+        resolve(
+          new Response(JSON.stringify({ data: [], message: null }), {
+            headers: { "content-type": "application/json" },
+          }),
+        )
+      )
+    );
+  try {
+    const client = makeClient();
+    // A preflight read inside the invocation is not a write.
+    const read = trackMutationDispatch(() => client.list("Customer"));
+    // An unrelated write running at the same time is not this one's.
+    const other = client.callMethod("frappe.client.submit", {});
+    await Promise.resolve();
+    while (release.length < 2) await new Promise((r) => setTimeout(r, 0));
+    release.splice(0).forEach((fn) => fn());
+    const done = await read;
+    await other;
+    assertEquals(done.dispatched, false);
+
+    const writing = trackMutationDispatch(() =>
+      client.callMethod("frappe.client.submit", {})
+    );
+    while (!release.length) await new Promise((r) => setTimeout(r, 0));
+    release.splice(0).forEach((fn) => fn());
+    assertEquals((await writing).dispatched, true);
+
+    // Rejected before any request: nothing left.
+    const local = await trackMutationDispatch(() =>
+      Promise.reject(new Error("bad input"))
+    );
+    assertEquals(local.ok, false);
+    assertEquals(local.dispatched, false);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 // ── list() ────────────────────────────────────────────────────────────────────
@@ -2046,4 +2091,25 @@ Deno.test("normalizeFrappeSiteUrl rejects non-http URLs", () => {
     Error,
     "http or https",
   );
+});
+
+Deno.test("trackMutationDispatch - a server method called with GET may change ERPNext", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = () =>
+    Promise.resolve(
+      new Response(JSON.stringify({ message: "done" }), {
+        headers: { "content-type": "application/json" },
+      }),
+    );
+  try {
+    const client = makeClient();
+    const result = await trackMutationDispatch(() =>
+      client.callMethod("app.api.send_reminders", {}, "GET")
+    );
+    assertEquals(result.dispatched, true);
+    const read = await trackMutationDispatch(() => client.list("Customer"));
+    assertEquals(read.dispatched, false);
+  } finally {
+    globalThis.fetch = original;
+  }
 });

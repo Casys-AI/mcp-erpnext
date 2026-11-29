@@ -12,6 +12,9 @@ import {
   REVENUE_KPI,
 } from "./kpi-period.ts";
 import { SuspendCodeMode } from "./sandbox.ts";
+import { WriteConfirmations } from "./confirmation.ts";
+import { parseToolInputError } from "../tools/errors.ts";
+import { SchemaValidator } from "@mcpview/server";
 
 const table = "ui://erpnext/table";
 const detail = "ui://erpnext/detail";
@@ -920,4 +923,86 @@ Deno.test("a parameter-dependent board explains its fallback and preserves the s
     )["io.mcpview/snippet-layout"],
     layout,
   );
+});
+
+Deno.test("a program that throws after two approved writes reports both, with their records", async () => {
+  const flow = new WriteConfirmations();
+  const write = (name: string): MCPTool => ({
+    ...get,
+    name,
+    annotations: { readOnlyHint: false },
+  });
+  const ctx = (
+    extra: Partial<ToolHandlerContext> = {},
+  ): ToolHandlerContext => ({
+    toolName: "execute",
+    request: new Request("https://local/mcp"),
+    authInfo: { subject: "alice", scopes: [] },
+    clientCapabilities: { elicitation: { form: {} } },
+    ...extra,
+  });
+  const { handler } = createCodeModeExecute({
+    tools: [write("create"), write("update")],
+    mountableResourceUris: [],
+    call: () => {
+      throw new Error("Use the approved journal.");
+    },
+    run: (context, run, args) =>
+      flow.run(
+        context,
+        { name: "execute", args },
+        false,
+        (confirm) =>
+          run((name, inputs) =>
+            confirm({ name, args: inputs }, () =>
+              Promise.resolve({
+                content: [],
+                structuredContent: { data: { doctype: "ToDo", name: "T-1" } },
+              }))
+          ),
+      ),
+  });
+  const args = {
+    code: `
+      await erp.call("create", {});
+      await erp.call("update", {});
+      throw new Error("summary failed");
+    `,
+  };
+  const idOf = (value: unknown) =>
+    Object.keys((value as { inputRequests: object }).inputRequests)[0];
+  const answer = (id: string) =>
+    ctx({
+      retryVerified: true,
+      inputResponses: {
+        [id]: { action: "accept", content: { confirm: true } },
+      },
+    });
+  const first = idOf(await handler(args, ctx()));
+  const second = idOf(await handler(args, answer(first)));
+  const error = await assertRejects(
+    async () => await handler(args, answer(second)),
+    SuspendCodeMode,
+  );
+  assert(error.message.includes("WRITE_APPLIED_THEN_FAILED"));
+  assert(error.message.includes("create (ToDo T-1)"));
+  assert(error.message.includes("update (ToDo T-1)"));
+  assert(error.message.includes("summary failed"));
+});
+
+Deno.test("an empty program passes schema validation and gets the coded PROGRAM_FAILED answer", async () => {
+  const { tool, handler } = createCodeModeExecute({
+    tools: [list, get],
+    mountableResourceUris: [table, detail],
+    call: () => Promise.resolve({ content: [] }),
+  });
+  const schemas = new SchemaValidator();
+  schemas.addSchema("execute", tool.inputSchema);
+  schemas.validateOrThrow("execute", { code: "" });
+  for (const code of ["", "   "]) {
+    const error = await assertRejects(async () => await handler({ code }));
+    const parsed = parseToolInputError((error as Error).message);
+    assertEquals(parsed?.code, "PROGRAM_FAILED");
+    assert(parsed?.recovery);
+  }
 });

@@ -17,11 +17,13 @@ import { allowedMethod } from "../tools/method-allowlist.ts";
 import { assertNonEmptySelection } from "../tools/selection.ts";
 import {
   isAppsHost,
+  markNotSent,
   type Operation,
   WriteConfirmations,
 } from "./confirmation.ts";
 import { STAGE_BOARD_LAYOUT_TOOL } from "./board-layout.ts";
 import { createCodeModeExecute } from "./execute.ts";
+import { trackMutationDispatch } from "../api/frappe-client.ts";
 
 type CodeModeView = Pick<
   Parameters<typeof createCodeModeExecute>[0],
@@ -93,6 +95,14 @@ async function snippetWorkspace(url: string, apiKey: string): Promise<string> {
 }
 
 /** Bind the selected business operations to programs and native viewer callbacks. */
+export const isBusinessFailure = (value: unknown): boolean => {
+  if (!value || typeof value !== "object") return false;
+  const { ok, structuredContent } = value as Record<string, unknown>;
+  return ok === false || (!!structuredContent &&
+    typeof structuredContent === "object" &&
+    (structuredContent as Record<string, unknown>).ok === false);
+};
+
 export function registerCodeModeTools(
   server: Pick<McpApp, "registerTool" | "registerAppOnlyTool">,
   client: ErpNextToolsClient,
@@ -126,7 +136,24 @@ export function registerCodeModeTools(
     }
     schemas.validateOrThrow(tool.name, args);
     if (tool.name === "erpnext_method_call") allowedMethod(args.method);
-    const invoke = async () => await handlers.get(tool.name)!(args, ctx);
+    const invoke = async () => {
+      // Track the writes this approved invocation dispatches itself: a failed
+      // preflight read (a GET) or an unrelated concurrent request never counts.
+      const outcome = await trackMutationDispatch(async () =>
+        await handlers.get(tool.name)!(args, ctx)
+      );
+      if (outcome.ok) {
+        // A business failure returned as a value (a refused Kanban move) that
+        // sent no mutating request: the program keeps it, the journal calls
+        // the write rejected rather than sent.
+        if (!outcome.dispatched && isBusinessFailure(outcome.value)) {
+          markNotSent(outcome.value);
+        }
+        return outcome.value;
+      }
+      if (!outcome.dispatched) markNotSent(outcome.error);
+      throw outcome.error;
+    };
     if (
       tool.annotations?.readOnlyHint === true &&
       tool.annotations.destructiveHint !== true

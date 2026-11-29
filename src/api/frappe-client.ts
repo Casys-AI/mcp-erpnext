@@ -19,6 +19,7 @@
  * @module lib/erpnext/api/frappe-client
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   FrappeDoc,
   FrappeDocResponse,
@@ -391,6 +392,33 @@ export function normalizeFrappeSiteUrl(baseUrl: string): string {
   return `${url.protocol}//${url.host}${path}`;
 }
 
+const dispatchScopes = new AsyncLocalStorage<{ mutations: number }>();
+
+/**
+ * Run `fn` and report whether any request that may change ERPNext left on its
+ * behalf: every request but a plain REST GET or HEAD. Server methods count
+ * whatever their HTTP verb, since a whitelisted method may commit or send
+ * mail on a GET. The count follows the call's own async context, so requests
+ * of other invocations never advance it, and a preflight read never counts.
+ */
+export async function trackMutationDispatch<T>(
+  fn: () => Promise<T>,
+): Promise<
+  { ok: true; value: T; dispatched: boolean } | {
+    ok: false;
+    error: unknown;
+    dispatched: boolean;
+  }
+> {
+  const scope = { mutations: 0 };
+  try {
+    const value = await dispatchScopes.run(scope, fn);
+    return { ok: true, value, dispatched: scope.mutations > 0 };
+  } catch (error) {
+    return { ok: false, error, dispatched: scope.mutations > 0 };
+  }
+}
+
 export class FrappeAPIError extends Error {
   /**
    * @param message - Human-readable error description
@@ -563,6 +591,7 @@ export class FrappeClient {
     body?: unknown,
     multipart = false,
     options: FrappeCallOptions = {},
+    mayMutate = method !== "GET" && method !== "HEAD",
   ): Promise<T> {
     const { signal } = options;
     const retries = options.retry === false ? 0 : this.retries;
@@ -576,6 +605,7 @@ export class FrappeClient {
           body,
           multipart,
           signal,
+          mayMutate,
         );
       } catch (err) {
         lastError = err;
@@ -599,6 +629,7 @@ export class FrappeClient {
     body?: unknown,
     multipart = false,
     signal?: AbortSignal,
+    mayMutate = method !== "GET" && method !== "HEAD",
   ): Promise<T> {
     // Une seule échéance couvre les en-têtes et le corps ; le signal de
     // l'appelant reste lui aussi relié jusqu'à la fin du traitement.
@@ -613,6 +644,7 @@ export class FrappeClient {
         multipart,
         controller,
         signal,
+        mayMutate,
       );
     } finally {
       clearTimeout(timer);
@@ -627,10 +659,15 @@ export class FrappeClient {
     multipart: boolean,
     controller: AbortController,
     callerSignal?: AbortSignal,
+    mayMutate = false,
   ): Promise<T> {
     const url = `${this.baseUrl}${path}`;
 
     let response: Response;
+    if (mayMutate) {
+      const scope = dispatchScopes.getStore();
+      if (scope) scope.mutations++;
+    }
     try {
       response = await fetch(url, {
         method,
@@ -1243,6 +1280,7 @@ export class FrappeClient {
         undefined,
         false,
         options,
+        true,
       );
     }
 

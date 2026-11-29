@@ -16,6 +16,11 @@ export const ta: Record<string, string> = {
   "code_mode.confirm_change": "ERPNext மாற்றத்தை உறுதிப்படுத்தவும்",
   "code_mode.approve": "ஒப்புதல் அளி",
   "code_mode.waiting": "ERPNext பதிலுக்காகக் காத்திருக்கிறது…",
+  "code_mode.applied_before": "இந்த நிரலில் ஏற்கெனவே பயன்படுத்தப்பட்டது:",
+  "code_mode.failed_before":
+    "அனுப்பப்பட்டது ஆனால் தோல்வி, ஒருவேளை பகுதியளவில் பயன்படுத்தப்பட்டது:",
+  "code_mode.rejected_before":
+    "நிராகரிக்கப்பட்டது, ERPNext-க்கு ஒருபோதும் அனுப்பப்படவில்லை:",
   "code_mode.snippet_updated": "துணுக்குப் புதுப்பிக்கப்பட்டது",
   "code_mode.move_panel": "{name} ஐ நகர்த்தவும்",
   "code_mode.layout_pending": "அடுத்த செய்திக்கான தளவமைப்பு தயாராகிறது…",

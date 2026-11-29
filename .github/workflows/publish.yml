@@ -47,8 +47,56 @@ jobs:
             --requested-tag "${REQUESTED_NPM_DIST_TAG:-auto}" \
             --github-output "$GITHUB_OUTPUT"
 
-  publish-jsr:
+  # The installed package must pass its stdio/HTTP Code Mode smoke and the
+  # third-party notices check before either registry receives it: JSR
+  # publishes first, so gating only the npm job would be too late.
+  package_smoke:
     needs: release_guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Build UI viewers
+        run: |
+          cd src/ui
+          npm ci
+          node build-all.mjs
+
+      - name: Build Node.js bundle
+        run: bash scripts/build-node.sh
+
+      - name: Installed Code Mode package over stdio and HTTP
+        run: node --test scripts/code-mode-smoke.mjs
+
+      - name: Third-party notices match the built bundles
+        run: node scripts/third-party-notices.mjs --check
+
+      # The tarball that passed the gate is the one npm receives: the publish
+      # job must not rebuild, since a dependency range (for example
+      # @mcpview/contracts ^0.2.1) can resolve differently minutes later.
+      - name: Pack the npm tarball that passed the gate
+        run: |
+          mkdir -p "$RUNNER_TEMP/npm-tarball"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/npm-tarball" ./dist-node/bin
+
+      - name: Keep the tested tarball for the npm job
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/npm-tarball/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-jsr:
+    needs: [release_guard, package_smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -94,9 +142,10 @@ jobs:
           fi
 
   publish-npm:
-    needs: [release_guard, publish-jsr]
+    needs: [release_guard, package_smoke, publish-jsr]
     runs-on: ubuntu-latest
     steps:
+      # Scripts only: the package itself is the tarball from package_smoke.
       - uses: actions/checkout@v5
 
       - uses: actions/setup-node@v4
@@ -104,27 +153,11 @@ jobs:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
 
-      - uses: denoland/setup-deno@v2
+      - name: Download the tarball that passed the gate
+        uses: actions/download-artifact@v4
         with:
-          deno-version: v2.x
-
-      - name: Build UI viewers
-        run: |
-          cd src/ui
-          npm ci
-          node build-all.mjs
-
-      - name: Guard against Finder duplicate artifacts in dist
-        run: |
-          if find src/ui/dist -type d -name '* 2' | grep -q .; then
-            echo "::error::Finder duplicate artifacts found in src/ui/dist — refusing to publish"
-            find src/ui/dist -type d -name '* 2'
-            exit 1
-          fi
-
-      - name: Build Node.js bundle
-        run: |
-          bash scripts/build-node.sh
+          name: npm-tarball
+          path: npm-tarball
 
       - name: Re-check npm dist-tag (latest must never move backwards)
         # The release_guard job ran minutes ago; re-verify against the live
@@ -136,15 +169,26 @@ jobs:
 
       - name: Publish to npm
         run: |
-          cd dist-node/bin
-          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          set -euo pipefail
+          TARBALLS=(npm-tarball/*.tgz)
+          if [ "${#TARBALLS[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one tarball, found ${#TARBALLS[@]}"
+            exit 1
+          fi
+          TARBALL="$PWD/${TARBALLS[0]}"
+          PACKAGE_VERSION=$(tar -xzOf "$TARBALL" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')
+          if [ "$PACKAGE_VERSION" != "$RELEASE_VERSION" ]; then
+            echo "::error::Tarball version $PACKAGE_VERSION does not match release $RELEASE_VERSION"
+            exit 1
+          fi
           if npm view "@casys/mcp-erpnext@$PACKAGE_VERSION" version >/dev/null 2>&1; then
             echo "npm version $PACKAGE_VERSION already published; ensuring dist-tag $NPM_DIST_TAG"
             npm dist-tag add "@casys/mcp-erpnext@$PACKAGE_VERSION" "$NPM_DIST_TAG"
           else
-            npm publish --access public --tag "$NPM_DIST_TAG"
+            npm publish "$TARBALL" --access public --tag "$NPM_DIST_TAG"
           fi
         env:
+          RELEASE_VERSION: ${{ needs.release_guard.outputs.version }}
           NPM_DIST_TAG: ${{ needs.release_guard.outputs.npm_dist_tag }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 

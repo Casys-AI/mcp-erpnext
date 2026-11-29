@@ -37,7 +37,12 @@ import {
 } from "./board-layout.ts";
 import { BoardLayoutRuns } from "@mcpview/compose/code-mode/layout-runs";
 import { VIEWER_META_KEY } from "../tools/model-visible.ts";
-import { runCodeProgram, SuspendCodeMode } from "./sandbox.ts";
+import {
+  ProgramFailedAfterWrite,
+  runCodeProgram,
+  SuspendCodeMode,
+} from "./sandbox.ts";
+import { codeModeMessage, describeCause } from "./errors.ts";
 
 type Arguments = Record<string, unknown>;
 // Compose's public MCP App-only result envelope. The backend does not render panels.
@@ -253,7 +258,9 @@ export function createCodeModeExecute(options: CodeModeExecuteOptions): {
     inputSchema: {
       type: "object",
       properties: {
-        code: { type: "string", minLength: 1, maxLength: 16_384 },
+        // No minLength: a blank program is answered with PROGRAM_FAILED and its
+        // recovery by the handler, not by an uncoded schema rejection.
+        code: { type: "string", maxLength: 16_384 },
         input: {
           type: "object",
           additionalProperties: true,
@@ -462,7 +469,11 @@ export function createCodeModeExecute(options: CodeModeExecuteOptions): {
         catalog,
         async (name, args) => {
           if (!names.has(name)) {
-            throw new Error(`Unknown ERPNext operation: ${name}`);
+            throw new Error(codeModeMessage(
+              "UNKNOWN_OPERATION",
+              `Unknown ERPNext operation: ${name}`,
+              "Use an operation name listed in erp.catalog; operations outside the enabled categories are not available",
+            ));
           }
           const result = await call(name, args, ctx);
           if (isNativeResult(result)) {
@@ -601,7 +612,7 @@ export function createCodeModeExecute(options: CodeModeExecuteOptions): {
       const boardPanels = new Map<string, readonly number[]>();
       let completed: DeclaredViewNativeResult | undefined;
       const run = async (call: CodeModeExecuteOptions["call"]) => {
-        let completedWrite: string | undefined;
+        const completedWrites: string[] = [];
         try {
           completed = await executeProgram(
             program,
@@ -615,7 +626,7 @@ export function createCodeModeExecute(options: CodeModeExecuteOptions): {
                     ("resultType" in result &&
                       result.resultType !== "complete")))
               ) {
-                completedWrite = name;
+                completedWrites.push(name);
               }
               return result;
             },
@@ -624,9 +635,24 @@ export function createCodeModeExecute(options: CodeModeExecuteOptions): {
           return completed;
         } catch (error) {
           // A request for the next approval must continue through the same journal.
-          if (!completedWrite || error instanceof SuspendCodeMode) throw error;
-          throw new SuspendCodeMode(
-            `ERPNext completed ${completedWrite}, but the program or its selected views could not finish. Check the changed record before retrying.`,
+          if (!completedWrites.length || error instanceof SuspendCodeMode) {
+            throw error;
+          }
+          // Keep the cause's code and detail, not its own recovery: the only
+          // safe next step is to check the records, never to rerun the writes.
+          // A runner that keeps a journal of approved writes (confirmations)
+          // rebuilds this from the cause, with every write and its record.
+          throw new ProgramFailedAfterWrite(
+            codeModeMessage(
+              "WRITE_APPLIED_THEN_FAILED",
+              `ERPNext completed ${
+                completedWrites.join(", ")
+              }, but the program or its selected views could not finish (${
+                describeCause(error)
+              })`,
+              "Check the changed records in ERPNext before retrying, and do not repeat these writes",
+            ),
+            error,
           );
         }
       };

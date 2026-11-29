@@ -22,7 +22,8 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 - On hosts that confirm writes in the app, the outcome (finished, cancelled or
   failed) reaches the model context until the next execution, since the agent's
   own call only saw the pending confirmation. This includes a decision answered
-  after a new result replaced the view.
+  after a new result replaced the view. Overlapping decisions are all kept: one
+  outcome never replaces another.
 - Errors that carry their code and recovery as properties, such as Buy capture
   errors, keep them in tool results and inside programs: a program's `catch`
   receives an `Error` with `code` and `recovery`.

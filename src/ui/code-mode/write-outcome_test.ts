@@ -1,5 +1,9 @@
 import { assert, assertEquals } from "@std/assert";
-import { writeOutcomeContext } from "./write-outcome.ts";
+import { createPanelContexts } from "@mcpview/compose/code-mode/board";
+import {
+  createWriteOutcomePublisher,
+  writeOutcomeContext,
+} from "./write-outcome.ts";
 
 Deno.test("a cancellation confirmed in the app reaches the model with its code and what was sent", () => {
   const message =
@@ -70,4 +74,40 @@ Deno.test("completed and failed confirmations are told apart and bounded", () =>
     silent.content[0].text,
     "The program did not finish after the user's decision in the app.",
   );
+});
+
+Deno.test("overlapping confirmations both stay in the model context", async () => {
+  const sent: { structuredContent?: Record<string, unknown> }[] = [];
+  const contexts = createPanelContexts(
+    (value: { structuredContent?: Record<string, unknown> }) => {
+      sent.push(value);
+      return Promise.resolve({});
+    },
+  );
+  const publish = createWriteOutcomePublisher(contexts.forPanel);
+  const delivery = new AbortController();
+  // The newer view's cancellation is decided first, then an older approval answers late.
+  await publish({
+    isError: true,
+    content: [{
+      type: "text",
+      text:
+        "[execute] CHANGE_CANCELLED: The user cancelled erpnext_doc_submit. Recovery: Ask first.",
+    }],
+  }, delivery.signal);
+  await publish(
+    { content: [{ type: "text", text: "Sales Invoice SINV-1 created." }] },
+    delivery.signal,
+  );
+  const panels = sent.at(-1)?.structuredContent?.panels as {
+    context: { erpnextWriteOutcome: { status: string } };
+  }[];
+  assertEquals(
+    panels.map((panel) => panel.context.erpnextWriteOutcome.status),
+    ["cancelled", "finished"],
+  );
+  // The next delivery drops them all.
+  delivery.abort();
+  await contexts.clear();
+  assertEquals(sent.at(-1)?.structuredContent, {});
 });

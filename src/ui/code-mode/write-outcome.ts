@@ -34,7 +34,7 @@ export interface WriteOutcomeContext {
   };
 }
 
-/** Panel ID under which the outcome joins the view's merged context. */
+/** Panel ID prefix under which outcomes join the view's merged context. */
 export const WRITE_OUTCOME_CONTEXT_ID = "erpnext-write-outcome";
 
 const MAX_MESSAGE = 1_000;
@@ -79,4 +79,25 @@ export function writeOutcomeContext(
       erpnextWriteOutcome: { status, ...(code && { code }), message },
     },
   };
+}
+
+/**
+ * Publish each outcome under its own panel ID. Panel contexts replace an entry
+ * with the same ID, so a shared ID would let a late answer from an earlier view
+ * erase the outcome of a newer one, or the reverse.
+ */
+export function createWriteOutcomePublisher(
+  forPanel: (
+    id: string,
+    title: string,
+    signal: AbortSignal,
+  ) => (value: WriteOutcomeContext) => Promise<unknown>,
+): (result: ConfirmedResult, signal: AbortSignal) => Promise<unknown> {
+  let published = 0;
+  return (result, signal) =>
+    forPanel(
+      `${WRITE_OUTCOME_CONTEXT_ID}:${++published}`,
+      "ERPNext confirmation",
+      signal,
+    )(writeOutcomeContext(result));
 }

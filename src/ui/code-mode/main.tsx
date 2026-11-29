@@ -34,10 +34,7 @@ import { applyCasysTheme, themeFromSearch } from "../shared/casys-theme.ts";
 import { bindHostContext } from "../shared/host-context-hook.ts";
 import { UI_VIEWERS } from "../viewers.ts";
 import { createWriteApproval } from "./approval.ts";
-import {
-  WRITE_OUTCOME_CONTEXT_ID,
-  writeOutcomeContext,
-} from "./write-outcome.ts";
+import { createWriteOutcomePublisher } from "./write-outcome.ts";
 import { mountComponent } from "./mount.ts";
 import { SnippetPanel } from "./SnippetPanel.tsx";
 import { type SnippetEvent, snippetEvent } from "./snippet-contract.ts";
@@ -194,16 +191,12 @@ const INTERRUPTED_APPROVAL: HostResult = {
   }],
 };
 
-// The delivery whose outcome is in the model context, until a clear is acknowledged.
+// The delivery whose outcomes are in the model context, until a clear is acknowledged.
 let outcomeSignal: AbortSignal | undefined;
+const publishWriteOutcome = createWriteOutcomePublisher(panelContexts.forPanel);
 function reportWriteOutcome(result: HostResult, signal: AbortSignal) {
   outcomeSignal = signal;
-  const update = panelContexts.forPanel(
-    WRITE_OUTCOME_CONTEXT_ID,
-    "ERPNext confirmation",
-    signal,
-  );
-  update(writeOutcomeContext(result)).catch(() => {
+  publishWriteOutcome(result, signal).catch(() => {
     if (!signal.aborted) {
       contextStatus.textContent = t("context.active.error");
       contextStatus.hidden = false;

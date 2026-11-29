@@ -518,6 +518,44 @@ Deno.test("a disabled viewer (fixture) never reads", () =>
     assertEquals(viewer.calls.length, 0);
   }));
 
+Deno.test("a timer tick waits a full interval after any read", async () => {
+  let now = 1_000;
+  let tickTimer = () => {};
+  const originalNow = Date.now;
+  const originalInterval = globalThis.setInterval;
+  const originalClear = globalThis.clearInterval;
+  Date.now = () => now;
+  globalThis.setInterval = ((run: () => void) => {
+    tickTimer = run;
+    return 1;
+  }) as typeof globalThis.setInterval;
+  globalThis.clearInterval = () => {};
+  try {
+    await withViewer({ intervalMs: 100 }, async (viewer) => {
+      await viewer.host(payload(1));
+      const fire = async () => {
+        tickTimer();
+        await viewer.settle();
+      };
+      await viewer.focus();
+      await viewer.answer(0, payload(2));
+      now += 99;
+      await fire();
+      assertEquals(viewer.calls.length, 1, "the focus read is too recent");
+      await viewer.focus();
+      assertEquals(viewer.calls.length, 2, "focus itself has no floor");
+      await viewer.answer(1, payload(3));
+      now += 100;
+      await fire();
+      assertEquals(viewer.calls.length, 3);
+    });
+  } finally {
+    Date.now = originalNow;
+    globalThis.setInterval = originalInterval;
+    globalThis.clearInterval = originalClear;
+  }
+});
+
 Deno.test("intervalMs adds a timer", () =>
   withViewer({ intervalMs: 5 }, async (viewer) => {
     await viewer.host(payload(1));

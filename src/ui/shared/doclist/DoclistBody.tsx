@@ -75,6 +75,7 @@ export function DoclistBody(
     stale,
     onRefresh,
     onMutationInvalidate,
+    onMutationHold,
     onMutationRefresh,
     onMutated,
     onDocumentChanged,
@@ -100,6 +101,11 @@ export function DoclistBody(
     onRefresh?: () => void;
     /** Invalide immédiatement une relecture partie avant la mutation. */
     onMutationInvalidate?: () => void;
+    /**
+     * Bloque toute lecture racine tant que la relecture différée dure : aucune
+     * lecture passive ne s'intercale. Rend la libération.
+     */
+    onMutationHold?: () => () => void;
     /** Relecture racine obligatoire après mutation, coalescée par le viewer. */
     onMutationRefresh?: () => void;
     /** Une action d'ici (valider, annuler) vient de changer `subject`. */
@@ -494,6 +500,9 @@ export function DoclistBody(
       return false;
     }
     const currentId = currentEnvelope.name;
+    // Held from the invalidation to the root reread: no passive read lands
+    // while the old row is still busy.
+    const release = onMutationHold?.();
     onMutationInvalidate?.();
     try {
       // Keep the old row busy until ERPNext can be read back reliably.
@@ -540,6 +549,7 @@ export function DoclistBody(
     } finally {
       // Root invalidation needs its refresh even after the child row closes.
       onMutationRefresh?.();
+      release?.();
     }
   }
 

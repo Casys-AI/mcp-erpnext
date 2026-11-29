@@ -80,6 +80,7 @@ export function LevelBody(
     onMutated,
     onDocumentChanged,
     onMutationInvalidate,
+    onMutationHold,
     onMutationRefresh,
     context,
     children,
@@ -101,6 +102,8 @@ export function LevelBody(
     onDocumentChanged?: (event: DocumentChangeEvent) => void;
     /** Invalider puis relire la racine autour d'une mutation de liste. */
     onMutationInvalidate?: () => void;
+    /** Bloque toute lecture racine pendant une relecture différée ; rend la libération. */
+    onMutationHold?: () => () => void;
     onMutationRefresh?: () => void;
     context?: DocumentContextController;
     contextView?: string;
@@ -169,6 +172,7 @@ export function LevelBody(
       onMutated={onMutated}
       onDocumentChanged={onDocumentChanged}
       onMutationInvalidate={onMutationInvalidate}
+      onMutationHold={onMutationHold}
       onMutationRefresh={onMutationRefresh}
       context={context}
       contextView={level.title}

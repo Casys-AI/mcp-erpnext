@@ -7,8 +7,9 @@
  * the result on screen, behind the `serverTools` and `_availableTools` gates.
  *
  * The viewer keeps its `app.on…` handlers and forwards every host result to
- * `hostResult()`. Focus and visibility read at once. Nothing reads while the
- * document is hidden.
+ * `hostResult()`. Focus and visibility read at once. A tick of the opt-in timer
+ * waits for a full interval without a read. Nothing reads while the document is
+ * hidden.
  */
 
 import type { App } from "@modelcontextprotocol/ext-apps";
@@ -48,7 +49,10 @@ export interface UseViewerRefreshOptions {
   timeoutMs: number;
   /** `false` in fixture mode: no trigger and no read. Default: `true`. */
   enabled?: boolean;
-  /** Opt-in timer, on top of focus and visibility. */
+  /**
+   * Opt-in timer, on top of focus and visibility. A tick is skipped when a read
+   * started less than `intervalMs` ago, so it never doubles a focus read.
+   */
   intervalMs?: number;
 }
 
@@ -84,6 +88,7 @@ function createController(
   publishTarget: (target: UiRefreshRequestData | null) => void,
 ) {
   let target: UiRefreshRequestData | null = null;
+  let lastReadAt = Number.NEGATIVE_INFINITY;
 
   const supported = (): boolean => {
     const { app, availableTools, enabled = true } = options.current;
@@ -99,11 +104,13 @@ function createController(
     publishTarget(request);
     engine.setRead(
       request
-        ? (signal) =>
-          options.current.app.callServerTool(
+        ? (signal) => {
+          lastReadAt = Date.now();
+          return options.current.app.callServerTool(
             { name: request.toolName, arguments: request.arguments },
             { timeout: options.current.timeoutMs, signal },
-          )
+          );
+        }
         : undefined,
     );
   };
@@ -176,6 +183,14 @@ function createController(
         window: globalThis,
         document: globalThis.document,
         intervalMs,
+        // The engine's floor would delay focus too: only the timer waits.
+        clock: {
+          setInterval: (tick, every) =>
+            globalThis.setInterval(() => {
+              if (Date.now() - lastReadAt >= every) tick();
+            }, every),
+          clearInterval: (handle) => globalThis.clearInterval(handle as number),
+        },
       }),
     dispose: (): void => engine.dispose(),
   };

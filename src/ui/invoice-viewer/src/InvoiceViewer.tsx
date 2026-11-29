@@ -72,17 +72,13 @@ import {
 import { useViewerLayout, type ViewerLayout } from "~/shared/useViewerLayout";
 import { formatCurrency, formatNumber } from "~/shared/format";
 import {
-  beginUiRefresh,
-  canRequestUiRefresh,
-  completeUiRefresh,
-  createUiRefreshSequence,
   extractToolResultText,
-  invalidateUiRefresh,
   normalizeUiRefreshFailureMessage,
-  resolveUiRefreshRequest,
   type ToolResultPayload,
-  type UiRefreshRequestData,
 } from "~/shared/refresh";
+import { useViewerRefresh } from "~/shared/useViewerRefresh";
+import { INVOICE_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
+import type { ViewerRefreshResult } from "~/shared/viewer-refresh";
 import { useT } from "~/shared/i18n-hook";
 import { ConfirmSheet, type ConfirmState, useConfirm } from "~/shared/confirm";
 import { useViewerNav } from "~/shared/useViewerNav";
@@ -106,6 +102,7 @@ import {
   canOfferNavigation,
   invoiceActionScope,
   invoiceMutationActions,
+  invoiceRereadMissed,
   invoiceRootDocumentChange,
   type InvoiceRootMutation,
   type InvoiceRootNavigationAction,
@@ -124,7 +121,6 @@ const standaloneApp = /* @__PURE__ */ new App({
   name: "Invoice Viewer",
   version: "3.0.0",
 });
-const REFRESH_INTERVAL_MS = 15_000;
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 const CANONICAL_READBACK_DELAY_MS = 1_500;
 const ATTACHMENT_SIDEBAR_MIN_WIDTH = 960;
@@ -158,8 +154,12 @@ interface InvoiceContentProps {
     target: { doctype: string; name: string },
     onDocumentChanged: (event: DocumentChangeEvent) => void,
   ) => Promise<void>;
+  /** Blocks every read until the canonical reread of a write. */
   onBeginCanonicalReadback: () => void;
+  /** That reread: resolves `true` when no read after the write is on screen. */
   onCanonicalRefresh: () => Promise<boolean>;
+  /** Frees the block of a write whose delayed reread will not run. */
+  onReleaseMutationHold: () => void;
   onNavigate: (key: string, message: string) => Promise<boolean>;
   setError: (msg: string | null) => void;
 }
@@ -185,7 +185,6 @@ export function InvoiceViewer() {
   );
   const [loading, setLoading] = useState(!fixture);
   const [connectFailed, setConnectFailed] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [following, setFollowing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -200,29 +199,27 @@ export function InvoiceViewer() {
   /* ── Refs ─────────────────────────────────────────────────────────────── */
 
   const loadingRef = useRef<HTMLDivElement>(null);
+  /** The read of another invoice, with the hold that spans it. */
   const followReadRef = useRef<
-    { name: string; request: AbortController } | null
-  >(
-    null,
-  );
+    { name: string; request: AbortController; release: () => void } | null
+  >(null);
+  /** Held from a write until its canonical reread: nothing reads in between. */
+  const mutationHoldRef = useRef<(() => void) | null>(null);
   const envelopeRef = useRef<InvoiceDocumentEnvelope | null>(initialEnvelope);
   const followIdentityRef = useRef<InvoiceDocumentRef | null>(null);
   const actionScope = useRef(
     initialEnvelope ? invoiceActionScope(null, initialEnvelope) : null,
   );
-  const refreshRequestRef = useRef<UiRefreshRequestData | null>(
-    initialEnvelope?.refreshRequest ?? null,
-  );
-  const refreshSequenceRef = useRef(createUiRefreshSequence());
-  const refreshPromiseRef = useRef<Promise<boolean> | null>(null);
-  const lastRefreshStartedAtRef = useRef(0);
   const availableToolsRef = useRef<readonly string[] | undefined>(
     initialEnvelope?.availableTools,
   );
   const actionInFlightRef = useRef(false);
   const mutationCommittedRef = useRef(false);
-  const canonicalRefreshBlockedRef = useRef(false);
   const rootEventRef = useRef(0);
+  /** Counts the invoices accepted on screen, whatever their source. */
+  const hydrationRef = useRef(0);
+  /** Counts the reads of another invoice, which replace this one on arrival. */
+  const followStartsRef = useRef(0);
   const mountedRef = useRef(true);
   useLayoutEffect(() => {
     mountedRef.current = true;
@@ -242,27 +239,29 @@ export function InvoiceViewer() {
     }
     envelopeRef.current = nextEnvelope;
     setEnvelope(nextEnvelope);
-    canonicalRefreshBlockedRef.current = false;
+    releaseMutationHold();
     mutationCommittedRef.current = false;
     setMutationCommitted((current) =>
       nextInvoiceMutationCommitted(current, "canonical-hydrated")
     );
+    hydrationRef.current += 1;
     setRootFreshEvent(++rootEventRef.current);
   }
 
+  /** The applied envelope, or `null` when the result holds none. */
   function consumeToolResult(
     result: ToolResultPayload,
     expected?: InvoiceDocumentRef,
-  ): boolean {
+  ): InvoiceDocumentEnvelope | null {
     if (!expected) followIdentityRef.current = null;
     if (result.isError) {
       const text = extractToolResultText(result);
       setError(text ?? t("invoice.error.tool_error"));
       setLoading(false);
-      return false;
+      return null;
     }
     const text = extractToolResultText(result);
-    if (!text && !expected) return false;
+    if (!text && !expected) return null;
     try {
       if (!text) throw new Error("Empty invoice response");
       const parsed = JSON.parse(text) as InvoicePayload;
@@ -280,146 +279,80 @@ export function InvoiceViewer() {
       followIdentityRef.current =
         identity && matchesInvoiceDocument(parsed, identity) ? identity : null;
       availableToolsRef.current = parsedEnvelope.availableTools;
-      const refreshRequest = expected
-        ? { toolName: SALES_INVOICE_GET, arguments: { name: expected.name } }
-        : resolveUiRefreshRequest(parsed, refreshRequestRef.current);
-      refreshRequestRef.current = refreshRequest;
-      hydrateData({
-        ...parsedEnvelope,
-        ...(refreshRequest ? { refreshRequest } : {}),
-      });
+      // A followed invoice is read again by its own name, whatever it names.
+      const applied = expected
+        ? {
+          ...parsedEnvelope,
+          refreshRequest: {
+            toolName: SALES_INVOICE_GET,
+            arguments: { name: expected.name },
+          },
+        }
+        : parsedEnvelope;
+      hydrateData(applied);
       setError(null);
       setLoading(false);
-      return true;
+      return applied;
     } catch {
       setError(t("invoice.error.parse_failed"));
       setLoading(false);
-      return false;
+      return null;
     }
   }
 
   /* ── Refresh ──────────────────────────────────────────────────────────── */
 
-  async function requestRefresh(
-    options: { ignoreInterval?: boolean; force?: boolean } = {},
-  ): Promise<boolean> {
-    if (
-      fixture || canonicalRefreshBlockedRef.current || followReadRef.current
-    ) {
-      return false;
-    }
-
-    const current = refreshSequenceRef.current;
-    if (options.force) {
-      if (current.inFlight !== null) {
-        // Invalide immédiatement le read antérieur et coalesce toutes les
-        // mutations derrière son unique drain canonique.
-        refreshSequenceRef.current = beginUiRefresh(current, {
-          force: true,
-        }).state;
-        return refreshPromiseRef.current ?? false;
-      }
-
-      // Conserve la relecture obligatoire si elle ne peut pas partir tout de
-      // suite (vue masquée ou capacité momentanément absente).
-      refreshSequenceRef.current = {
-        ...invalidateUiRefresh(current),
-        pendingForced: true,
-      };
-    } else if (current.inFlight !== null) {
-      return false;
-    }
-
-    const operation = (async (): Promise<boolean> => {
-      try {
-        while (true) {
-          const sequence = refreshSequenceRef.current;
-          const request = refreshRequestRef.current;
-          const forced = sequence.pendingForced;
-
-          if (
-            !request || followReadRef.current ||
-            !app.getHostCapabilities()?.serverTools ||
-            !hasAvailableTool(availableToolsRef.current, request.toolName) ||
-            !canRequestUiRefresh({
-              request,
-              visibilityState: typeof document === "undefined"
-                ? "visible"
-                : document.visibilityState,
-              refreshInFlight: false,
-              now: Date.now(),
-              lastRefreshStartedAt: lastRefreshStartedAtRef.current,
-              minIntervalMs: REFRESH_INTERVAL_MS,
-            }, { ignoreInterval: options.ignoreInterval || forced })
-          ) return false;
-
-          const started = beginUiRefresh(sequence, { force: forced });
-          if (started.generation === null) return false;
-          refreshSequenceRef.current = started.state;
-          lastRefreshStartedAtRef.current = Date.now();
-          setRefreshing(true);
-
-          let result: ToolResultPayload | null = null;
-          let failure: { cause: unknown } | null = null;
-          try {
-            result = await app.callServerTool({
-              name: request.toolName,
-              arguments: request.arguments,
-            }, { timeout: TOOL_CALL_TIMEOUT_MS });
-          } catch (cause) {
-            failure = { cause };
-          }
-
-          const completed = completeUiRefresh(
-            refreshSequenceRef.current,
-            started.generation,
-          );
-          refreshSequenceRef.current = completed.state;
-          let succeeded = false;
-          if (completed.accept) {
-            if (failure) {
-              setError(normalizeUiRefreshFailureMessage(failure.cause));
-            } else if (result?.isError) {
-              setError(t("invoice.error.refresh_failed"));
-            } else if (result) {
-              succeeded = consumeToolResult(result);
-            }
-          }
-
-          if (!completed.runPending) return succeeded;
-          // La boucle revalide requête, visibilité et capacité. Tant qu'elle
-          // ne peut pas repartir, pendingForced reste posé pour le focus futur.
-        }
-      } finally {
-        setRefreshing(false);
-      }
-    })();
-    refreshPromiseRef.current = operation;
-    void operation.finally(() => {
-      if (refreshPromiseRef.current === operation) {
-        refreshPromiseRef.current = null;
-      }
-    });
-    return operation;
-  }
+  const refresher = useViewerRefresh({
+    app,
+    acceptedTools: INVOICE_REFRESH_TOOLS,
+    availableTools: () => availableToolsRef.current,
+    onResult: consumeToolResult,
+    onError: setError,
+    timeoutMs: TOOL_CALL_TIMEOUT_MS,
+    enabled: !fixture,
+  });
 
   /* ── Actions ──────────────────────────────────────────────────────────── */
 
-  function invalidateRefresh() {
-    refreshSequenceRef.current = invalidateUiRefresh(
-      refreshSequenceRef.current,
-    );
+  function releaseMutationHold() {
+    mutationHoldRef.current?.();
+    mutationHoldRef.current = null;
   }
 
   function beginCanonicalReadback() {
-    canonicalRefreshBlockedRef.current = true;
-    invalidateRefresh();
+    mutationHoldRef.current ??= refresher.hold();
     setRootMutationEvent(++rootEventRef.current);
   }
 
+  /** Resolves `true` when no read made after the write is on screen. */
   function requestCanonicalRefresh(): Promise<boolean> {
-    canonicalRefreshBlockedRef.current = false;
-    return requestRefresh({ ignoreInterval: true, force: true });
+    const hydrated = hydrationRef.current;
+    const follows = followStartsRef.current;
+    // A follow read is replacing this invoice: it is not read again. Otherwise
+    // the read is asked while still held, so it starts on the release.
+    const reread = followReadRef.current
+      ? Promise.resolve<ViewerRefreshResult>({
+        status: "skipped",
+        reason: "held",
+      })
+      : refresher.afterWrite();
+    releaseMutationHold();
+    return reread.then((result) =>
+      invoiceRereadMissed(
+        result,
+        // A follow drops the reread because another invoice replaces this one.
+        hydrationRef.current > hydrated || followStartsRef.current > follows,
+      )
+    );
+  }
+
+  /** Drops the follow read on its way and frees its hold. */
+  function cancelFollow() {
+    const follow = followReadRef.current;
+    if (!follow) return;
+    followReadRef.current = null;
+    follow.request.abort();
+    follow.release();
   }
 
   async function callAction(
@@ -511,10 +444,11 @@ export function InvoiceViewer() {
           setTimeout(resolve, CANONICAL_READBACK_DELAY_MS)
         );
         if (!targetIsCurrent()) return;
-        const refreshed = await requestCanonicalRefresh();
+        const rereadMissed = await requestCanonicalRefresh();
         if (!targetIsCurrent()) return;
         if (
-          !refreshed && decision.claimSubmitted && mutationCommittedRef.current
+          rereadMissed && decision.claimSubmitted &&
+          mutationCommittedRef.current
         ) {
           setActionIsError(true);
           setActionMessage(t("invoice.error.refresh_failed"));
@@ -543,9 +477,9 @@ export function InvoiceViewer() {
           setTimeout(resolve, CANONICAL_READBACK_DELAY_MS)
         );
         if (!targetIsCurrent()) return;
-        const refreshed = await requestCanonicalRefresh();
+        const rereadMissed = await requestCanonicalRefresh();
         if (!targetIsCurrent()) return;
-        if (!refreshed && mutationCommittedRef.current) {
+        if (rereadMissed && mutationCommittedRef.current) {
           setActionIsError(true);
           setActionMessage(t("invoice.error.refresh_failed"));
         }
@@ -565,7 +499,7 @@ export function InvoiceViewer() {
         if (
           current !== scope && current?.doctype === target.doctype &&
           current.name === target.name && !followReadRef.current
-        ) void requestRefresh({ force: true });
+        ) void refresher.afterWrite();
       }
     }
   }
@@ -596,12 +530,14 @@ export function InvoiceViewer() {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
       if (followReadRef.current) {
-        followReadRef.current.request.abort();
-        followReadRef.current = null;
+        cancelFollow();
         setFollowing(false);
       }
-      invalidateRefresh();
-      if (!consumeToolResult(result)) setInvoiceFocus?.(null);
+      const applied = consumeToolResult(result);
+      refresher.hostResult(applied);
+      // An unreadable or failed result drops the read on its way too.
+      refresher.invalidate();
+      if (!applied) setInvoiceFocus?.(null);
     };
     app.ontoolinputpartial = () => {
       if (!envelopeRef.current) setLoading(true);
@@ -626,8 +562,7 @@ export function InvoiceViewer() {
     if (!target || !current || !canReceiveInvoiceFocus()) return false;
     const previous = followReadRef.current;
     if (previous?.name === target.name) return true;
-    previous?.request.abort();
-    followReadRef.current = null;
+    cancelFollow();
     if (current.name === target.name) {
       if (previous) setFollowing(false);
       confirm.dismiss();
@@ -636,8 +571,11 @@ export function InvoiceViewer() {
     }
 
     const request = new AbortController();
-    followReadRef.current = { name: target.name, request };
-    invalidateRefresh();
+    // Drop the read on its way before holding: nothing is left queued behind it.
+    refresher.invalidate();
+    const release = refresher.hold();
+    followReadRef.current = { name: target.name, request, release };
+    followStartsRef.current += 1;
     confirm.dismiss();
     setActionMessage(null);
     setActionIsError(false);
@@ -648,7 +586,11 @@ export function InvoiceViewer() {
           { name: SALES_INVOICE_GET, arguments: { name: target.name } },
           { timeout: TOOL_CALL_TIMEOUT_MS, signal: request.signal },
         );
-        if (!request.signal.aborted) consumeToolResult(result, target);
+        if (!request.signal.aborted) {
+          // A failed follow keeps the invoice on screen and its target.
+          const applied = consumeToolResult(result, target);
+          if (applied) refresher.hostResult(applied);
+        }
       } catch (cause) {
         if (!request.signal.aborted) {
           setError(normalizeUiRefreshFailureMessage(cause));
@@ -656,6 +598,7 @@ export function InvoiceViewer() {
       } finally {
         if (!request.signal.aborted) {
           followReadRef.current = null;
+          release();
           setFollowing(false);
         }
       }
@@ -673,26 +616,9 @@ export function InvoiceViewer() {
     if (!setInvoiceFocus) return;
     return () => {
       setInvoiceFocus(null);
-      followReadRef.current?.request.abort();
-      followReadRef.current = null;
+      cancelFollow();
     };
   }, [setInvoiceFocus]);
-
-  useEffect(() => {
-    if (fixture) return;
-    const onFocus = () => void requestRefresh({ ignoreInterval: true });
-    const onVis = () => {
-      if (document.visibilityState === "visible") {
-        void requestRefresh({ ignoreInterval: true });
-      }
-    };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVis);
-    };
-  }, [fixture]);
 
   /* ── Early returns ────────────────────────────────────────────────────── */
 
@@ -722,7 +648,7 @@ export function InvoiceViewer() {
       envelope={envelope}
       mutationCommitted={mutationCommitted}
       error={error}
-      refreshing={refreshing || following}
+      refreshing={refresher.refreshing || following}
       fixture={fixture}
       confirm={confirm}
       actionLoading={actionLoading}
@@ -734,6 +660,7 @@ export function InvoiceViewer() {
       callAction={callAction}
       onBeginCanonicalReadback={beginCanonicalReadback}
       onCanonicalRefresh={requestCanonicalRefresh}
+      onReleaseMutationHold={releaseMutationHold}
       onNavigate={navigate}
       setError={setError}
     />
@@ -791,6 +718,7 @@ function InvoiceContent({
   callAction,
   onBeginCanonicalReadback,
   onCanonicalRefresh,
+  onReleaseMutationHold,
   onNavigate,
   setError,
 }: InvoiceContentProps) {
@@ -819,7 +747,9 @@ function InvoiceContent({
 
   const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
   const [canonicalRefreshPending, setCanonicalRefreshPending] = useState(false);
-  const delayedRefreshRef = useRef<number | null>(null);
+  const delayedRefreshRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const delayedRefreshGenerationRef = useRef(0);
   const contentMountedRef = useRef(true);
   useLayoutEffect(() => {
@@ -833,6 +763,9 @@ function InvoiceContent({
     delayedRefreshGenerationRef.current += 1;
     if (delayedRefreshRef.current !== null) {
       clearTimeout(delayedRefreshRef.current);
+      delayedRefreshRef.current = null;
+      // The delayed reread will not run: its block must not outlive it.
+      onReleaseMutationHold();
     }
   }, []);
 
@@ -876,14 +809,18 @@ function InvoiceContent({
   };
 
   function scheduleCanonicalRefresh(invalidate = true) {
-    if (!contentMountedRef.current) return;
+    if (!contentMountedRef.current) {
+      // The level's write took the block before this view went away.
+      if (!invalidate) onReleaseMutationHold();
+      return;
+    }
     if (invalidate) onBeginCanonicalReadback();
     setCanonicalRefreshPending(true);
     const generation = ++delayedRefreshGenerationRef.current;
     if (delayedRefreshRef.current !== null) {
       clearTimeout(delayedRefreshRef.current);
     }
-    delayedRefreshRef.current = window.setTimeout(() => {
+    delayedRefreshRef.current = globalThis.setTimeout(() => {
       delayedRefreshRef.current = null;
       if (!contentMountedRef.current) return;
       const finish = () => {
@@ -892,12 +829,10 @@ function InvoiceContent({
         setCanonicalRefreshPending(false);
         return true;
       };
-      void onCanonicalRefresh().then((refreshed) => {
-        if (finish() && !refreshed) {
+      void onCanonicalRefresh().then((rereadMissed) => {
+        if (finish() && rereadMissed) {
           setError(t("invoice.error.refresh_failed"));
         }
-      }, () => {
-        if (finish()) setError(t("invoice.error.refresh_failed"));
       });
     }, CANONICAL_READBACK_DELAY_MS);
   }

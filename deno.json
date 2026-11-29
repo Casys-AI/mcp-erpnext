@@ -84,6 +84,10 @@
       "src/ui/buy-evidence-viewer/src/app_test.ts",
       "src/ui/code-mode/approval_test.ts",
       "src/ui/shared/useViewerRefresh_test.ts",
+      "src/ui/kanban-viewer/src/refresh_app_test.ts",
+      "src/ui/doc-viewer/src/refresh_app_test.ts",
+      "src/ui/invoice-viewer/src/refresh_app_test.ts",
+      "src/ui/doclist-viewer/src/refresh_app_test.ts",
       "src/ui/buy-evidence-viewer/test.ts"
     ]
   },

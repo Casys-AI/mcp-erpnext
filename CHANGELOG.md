@@ -15,6 +15,23 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
   the automatic refresh on focus, instead of re-reading the previous data over
   it. An unreadable or failed result keeps the previous request, so focus and
   Retry still re-read what is on screen.
+- The kanban viewer re-reads only `erpnext_kanban_get_board`, and a dragged card
+  now holds every re-read, so the board no longer changes under the pointer. The
+  re-read that follows a move is no longer lost when another drag starts before
+  the move is confirmed. A re-read asked during a move (detail save, assignment,
+  refresh button) now runs once the moves are done instead of being dropped.
+- The invoice viewer re-reads only `erpnext_sales_invoice_get`,
+  `erpnext_sales_order_get` and `erpnext_quotation_get`. As in the other
+  viewers, a new result without one of these requests stops the automatic
+  refresh. A reread after a submit, cancel or upload that newer data replaces no
+  longer reports "Refresh failed". A reread dropped with nothing new on screen
+  (an empty host result) still does. The document viewer likewise no longer says
+  "Submitted" when its reread was dropped without a new document, and a payload
+  without `_availableTools` is not read again on focus.
+- The document list and document viewers follow the same rule: they re-read only
+  the tools they accept, and a new result without one stops the automatic
+  refresh. In the document list, no focus re-read can land between a row action
+  and its confirmation re-read.
 
 ## [4.0.0-beta.6] - 2026-11-29
 

@@ -36,6 +36,8 @@ export async function viewerTestDenoConfig(): Promise<unknown> {
       }
     }
   }
+  // The viewers' Vite alias for `src/ui/`, for tests that mount a whole viewer.
+  imports["~/"] = pathToFileURL(join(VIEWER_ROOT, "..", "/")).href;
   // This test-only helper is deliberately absent from the runtime npm package.
   imports["@mcpview/components/testing"] =
     "https://raw.githubusercontent.com/mcpview/mcpview/50756aaf062794f08bf412cf0762a4aa8988b28d/packages/view-components/src/testing/surface-app-double.ts";

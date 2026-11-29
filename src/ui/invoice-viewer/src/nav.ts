@@ -14,6 +14,7 @@ import {
   jumpFromHint,
 } from "../../shared/jumps.ts";
 import type { DocumentChangeEvent } from "../../shared/document-events.ts";
+import type { ViewerRefreshResult } from "../../shared/viewer-refresh.ts";
 import { hasAvailableTool } from "../../shared/viewer-tools.ts";
 
 export interface InvoiceRootNavigationAction {
@@ -65,6 +66,21 @@ export function nextInvoiceMutationCommitted(
   event: InvoiceMutationLifecycleEvent,
 ): boolean {
   return event === "mutation-committed";
+}
+
+/**
+ * Whether a write's reread left the canonical invoice off screen. Newer data
+ * may replace the reread; a failed or skipped one shows none. `superseded` also
+ * means the read was dropped by `invalidate()` (an unreadable host result)
+ * with nothing new on screen: it counts as shown only when an invoice was
+ * accepted since the reread was asked (`newerDataShown`).
+ */
+export function invoiceRereadMissed(
+  result: ViewerRefreshResult,
+  newerDataShown: boolean,
+): boolean {
+  if (result.status === "superseded") return !newerDataShown;
+  return result.status === "failed" || result.status === "skipped";
 }
 
 const DEDICATED_MUTATIONS: Record<

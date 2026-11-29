@@ -1,9 +1,4 @@
-import {
-  assert,
-  assertEquals,
-  assertMatch,
-  assertStringIncludes,
-} from "@std/assert";
+import { assertEquals, assertMatch, assertStringIncludes } from "@std/assert";
 import type { DocumentChangeEvent } from "../../shared/document-events.ts";
 import {
   clearStale,
@@ -11,12 +6,6 @@ import {
   pushLevel,
   reportDocumentChange,
 } from "../../shared/nav-stack.ts";
-import {
-  beginUiRefresh,
-  completeUiRefresh,
-  createUiRefreshSequence,
-  invalidateUiRefresh,
-} from "../../shared/refresh.ts";
 
 const VIEWERS = [
   ["chart", new URL("./ChartViewer.tsx", import.meta.url)],
@@ -31,48 +20,6 @@ const VIEWERS = [
     new URL("../../kanban-viewer/src/KanbanViewer.tsx", import.meta.url),
   ],
 ] as const;
-
-/** Migrated to the shared `useViewerRefresh`; the others still sequence by hand. */
-const SHARED_ENGINE_VIEWERS: ReadonlySet<string> = new Set([
-  "funnel",
-  "stock",
-  "chart",
-  "kpi",
-]);
-
-Deno.test("root refresh sequence rejects pre-mutation data and coalesces one forced reread", () => {
-  let sequence = createUiRefreshSequence();
-  const oldRefresh = beginUiRefresh(sequence);
-  assert(oldRefresh.generation !== null);
-  sequence = oldRefresh.state;
-
-  const mutationEvent = 1;
-  sequence = invalidateUiRefresh(sequence);
-  const queued = beginUiRefresh(sequence, { force: true });
-  assertEquals(queued.generation, null);
-  assertEquals(queued.state.pendingForced, true);
-
-  const oldCompletion = completeUiRefresh(
-    queued.state,
-    oldRefresh.generation,
-  );
-  assertEquals(oldCompletion.accept, false);
-  assertEquals(oldCompletion.runPending, true);
-
-  const canonicalRefresh = beginUiRefresh(oldCompletion.state, {
-    force: true,
-  });
-  assert(canonicalRefresh.generation !== null);
-  const canonicalCompletion = completeUiRefresh(
-    canonicalRefresh.state,
-    canonicalRefresh.generation,
-  );
-  assertEquals(canonicalCompletion.accept, true);
-  assertEquals(canonicalCompletion.runPending, false);
-
-  const freshEvent = mutationEvent + 1;
-  assert(freshEvent > mutationEvent);
-});
 
 Deno.test("canonical root reread clears only the root stale marker", () => {
   const rootBody = { rows: ["root"] };
@@ -144,29 +91,11 @@ Deno.test("all custom-root viewers wire document mutations to an exact forced ro
       "rootRefreshRequest ?? undefined",
       `${name}: stable root identity uses the resolved request`,
     );
-    if (SHARED_ENGINE_VIEWERS.has(name)) {
-      assertSharedEngineWiring(name, source);
-      continue;
-    }
-    assertMatch(
-      source,
-      /(?:readAvailableTools\(data\)|data\._availableTools|state\.board\._availableTools)\?\.includes\(rootRefreshRequest\.toolName\)/,
-      `${name}: refresh requires the exact advertised tool`,
-    );
-    assertMatch(
-      source,
-      /onMutationInvalidate=\{\(\) => \{\s*setRootMutationEvent\(\+\+rootEventRef\.current\);\s*refreshSequenceRef\.current = invalidateUiRefresh/s,
-      `${name}: mutation is ordered before refresh invalidation`,
-    );
-    assertStringIncludes(
-      source,
-      "force: true",
-      `${name}: mutation reread bypasses the passive throttle`,
-    );
+    assertSharedEngineWiring(name, source);
   }
 });
 
-/** The same guarantees as above, carried by the shared hook. */
+/** The same guarantees, carried by the shared `useViewerRefresh` hook. */
 function assertSharedEngineWiring(name: string, source: string): void {
   assertStringIncludes(
     source,
@@ -175,7 +104,7 @@ function assertSharedEngineWiring(name: string, source: string): void {
   );
   assertMatch(
     source,
-    /acceptedTools: [A-Z]+_REFRESH_TOOLS,\s*availableTools: \(\) => readAvailableTools\(dataRef\.current\),/,
+    /acceptedTools: [A-Z]+_REFRESH_TOOLS,\s*availableTools: \(\) => readAvailableTools\((?:data|board)Ref\.current\),/,
     `${name}: accepted tools and the payload manifest gate the read`,
   );
   assertStringIncludes(
@@ -198,10 +127,14 @@ function assertSharedEngineWiring(name: string, source: string): void {
     /onMutationRefresh=\{canRefreshRoot\s*\? \(\) => void refresher\.afterWrite\(\)/,
     `${name}: mutation reread is mandatory, not a passive one`,
   );
+  // Kanban also calls tools to write and to read a card's document: there,
+  // only the root reread must be absent.
+  const ownRead = name === "kanban"
+    ? /callServerTool\(\s*\{\s*name: (?:request\.toolName|"erpnext_kanban_get_board")|setInterval\(/
+    : /app\.callServerTool\(/;
   assertEquals(
-    /addEventListener\("(focus|visibilitychange)"|app\.callServerTool\(/.test(
-      source,
-    ),
+    /addEventListener\("(focus|visibilitychange)"/.test(source) ||
+      ownRead.test(source),
     false,
     `${name}: triggers and the root reread live in the shared hook`,
   );
@@ -211,15 +144,35 @@ Deno.test("kanban counts only canonical board payloads as fresh", async () => {
   const source = await Deno.readTextFile(
     new URL("../../kanban-viewer/src/KanbanViewer.tsx", import.meta.url),
   );
+  // The server's request first, else the board's own refresh arguments.
   assertMatch(
     source,
-    /\?\.refreshRequest \?\?\s*resolveKanbanRefreshRequest/s,
+    /refreshRequest: board\.refreshRequest \?\? \{\s*toolName: "erpnext_kanban_get_board",\s*arguments: board\.refreshArguments,/,
+  );
+  assertMatch(
+    source,
+    /setRootFreshEvent\(\+\+rootEventRef\.current\);\s*return boardRefreshPayload\(board\);/,
   );
   assertEquals(
     [...source.matchAll(/acceptCanonicalBoard\(parseBoard\(text\)\)/g)].length,
     2,
   );
   assertEquals(source.includes("updateBoard(parseBoard(text))"), false);
+});
+
+Deno.test("kanban holds the refresh for a drag and until the move queue drains", async () => {
+  const source = await Deno.readTextFile(
+    new URL("../../kanban-viewer/src/KanbanViewer.tsx", import.meta.url),
+  );
+  assertStringIncludes(source, "dragHoldRef.current = refresher.hold();");
+  assertStringIncludes(source, "moveHoldRef.current ??= refresher.hold();");
+  // The reread is asked while still held, so a drag in progress delays it.
+  assertMatch(
+    source,
+    /void refresher\.afterWrite\(\);\s*\}\s*moveHoldRef\.current\?\.\(\);/,
+  );
+  assertStringIncludes(source, "intervalMs: AUTO_REFRESH_INTERVAL_MS,");
+  assertStringIncludes(source, "onError: () => {},");
 });
 
 Deno.test("chart clears inspection before the next root can paint", async () => {

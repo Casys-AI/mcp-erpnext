@@ -29,7 +29,7 @@ Deno.test("live DocViewer keeps refresh and mutation hooks", async () => {
     new URL("../doc-viewer/src/DocViewer.tsx", import.meta.url),
   );
   assertStringIncludes(viewer, "callServerTool");
-  assertStringIncludes(viewer, "REFRESH_INTERVAL_MS");
+  assertStringIncludes(viewer, "useViewerRefresh");
   assertStringIncludes(viewer, "useAttachments");
   assert(viewer.includes("erpnext_doc_submit") || viewer.includes("canSubmit"));
 });

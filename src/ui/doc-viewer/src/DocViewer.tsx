@@ -52,13 +52,7 @@ import { LevelBody } from "~/shared/levels/LevelBody.tsx";
 import { viewerRootKey } from "~/shared/nav-stack.ts";
 import { PathBar } from "~/shared/PathBar.tsx";
 import {
-  beginUiRefresh,
-  canRequestUiRefresh,
-  completeUiRefresh,
-  createUiRefreshSequence,
   extractToolResultText,
-  invalidateUiRefresh,
-  normalizeUiRefreshFailureMessage,
   type ToolResultPayload,
 } from "~/shared/refresh.ts";
 import {
@@ -71,15 +65,19 @@ import {
 import { useViewerLayout } from "~/shared/useViewerLayout.ts";
 import { useViewerNav } from "~/shared/useViewerNav.ts";
 import { useActiveContext } from "~/shared/useActiveContext.ts";
+import { useViewerRefresh } from "~/shared/useViewerRefresh.ts";
+import { DOC_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools.ts";
 import { hasAvailableTool } from "~/shared/viewer-tools.ts";
-import { canonicalReadbackSupersedesMutation } from "./canonical-readback.ts";
+import {
+  canonicalReadbackShown,
+  canonicalReadbackSupersedesMutation,
+} from "./canonical-readback.ts";
 import { DOC_FIXTURE, DOC_FIXTURE_FILES, isFixtureMode } from "./fixture.ts";
 
 const standaloneApp = /* @__PURE__ */ new App({
   name: "ERPNext Document Viewer",
   version: "1.0.0",
 });
-const REFRESH_INTERVAL_MS = 15_000;
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 const CANONICAL_READBACK_DELAY_MS = 1_500;
 
@@ -90,12 +88,23 @@ interface DocumentContentProps {
   fixture: boolean;
   error: string | null;
   refreshing: boolean;
+  /** The shared refresh can read this document again (button, reread). */
+  refreshAvailable: boolean;
   rootFreshEvent: number;
   rootKey: string;
   activeContext: DocumentActiveContext;
   onError: (message: string | null) => void;
+  /** Drops the read on its way; returns the fresh-event clock at that moment. */
   onInvalidateRefresh: () => number;
-  onRefresh: (force?: boolean) => Promise<boolean>;
+  /** Blocks every read until released (the delayed canonical reread). */
+  onHold: () => () => void;
+  /** The refresh button. */
+  onRefresh: () => void;
+  /**
+   * A write is confirmed: resolves `true` when the canonical document, read
+   * after the write, is on screen.
+   */
+  onAfterWrite: () => Promise<boolean>;
 }
 
 export function DocViewer() {
@@ -108,23 +117,22 @@ export function DocViewer() {
   );
   const [loading, setLoading] = useState(!fixture);
   const [connectFailed, setConnectFailed] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rootFreshEvent, setRootFreshEvent] = useState(fixture ? 1 : 0);
   const envelopeRef = useRef(envelope);
-  const refreshSequenceRef = useRef(createUiRefreshSequence());
-  const refreshPromiseRef = useRef<Promise<boolean> | null>(null);
-  const lastRefreshStartedAtRef = useRef(0);
   const rootFreshEventRef = useRef(fixture ? 1 : 0);
 
-  function consumeToolResult(result: ToolResultPayload): boolean {
+  /** The applied envelope, or `null` when the result holds none. */
+  function consumeToolResult(
+    result: ToolResultPayload,
+  ): DocumentEnvelope | null {
     if (result.isError) {
       setError(extractToolResultText(result) ?? t("common.error.tool_failed"));
       setLoading(false);
-      return false;
+      return null;
     }
     const text = extractToolResultText(result);
-    if (!text) return false;
+    if (!text) return null;
     try {
       const next = documentEnvelopeOf(JSON.parse(text));
       if (!next) throw new Error("missing canonical document identity");
@@ -134,117 +142,43 @@ export function DocViewer() {
       setRootFreshEvent(fresh);
       setError(null);
       setLoading(false);
-      return true;
+      return next;
     } catch {
       setError(t("common.error.parse_failed"));
       setLoading(false);
-      return false;
+      return null;
     }
   }
 
-  async function requestRefresh(
-    options: { ignoreInterval?: boolean; force?: boolean } = {},
-  ): Promise<boolean> {
-    if (fixture) return false;
-    const current = refreshSequenceRef.current;
-    if (options.force) {
-      if (current.inFlight !== null) {
-        refreshSequenceRef.current =
-          beginUiRefresh(current, { force: true }).state;
-        return refreshPromiseRef.current ?? false;
-      }
-      refreshSequenceRef.current = {
-        ...invalidateUiRefresh(current),
-        pendingForced: true,
-      };
-    } else if (current.inFlight !== null) {
-      return false;
-    }
+  const refresher = useViewerRefresh({
+    app,
+    acceptedTools: DOC_REFRESH_TOOLS,
+    // No manifest, no read: as `documentCapabilities`, which exposes no action.
+    availableTools: () => envelopeRef.current?.availableTools ?? [],
+    onResult: consumeToolResult,
+    onError: setError,
+    timeoutMs: TOOL_CALL_TIMEOUT_MS,
+    enabled: !fixture,
+  });
 
-    const operation = (async (): Promise<boolean> => {
-      try {
-        while (true) {
-          const sequence = refreshSequenceRef.current;
-          const currentEnvelope = envelopeRef.current;
-          const request = currentEnvelope?.refreshRequest;
-          const capabilities = currentEnvelope
-            ? documentCapabilities(
-              app.getHostCapabilities(),
-              currentEnvelope.availableTools,
-              request,
-            )
-            : null;
-          const forced = sequence.pendingForced;
-          if (
-            !request || !capabilities?.canRefresh ||
-            !canRequestUiRefresh({
-              request,
-              visibilityState: typeof document === "undefined"
-                ? "visible"
-                : document.visibilityState,
-              refreshInFlight: false,
-              now: Date.now(),
-              lastRefreshStartedAt: lastRefreshStartedAtRef.current,
-              minIntervalMs: REFRESH_INTERVAL_MS,
-            }, { ignoreInterval: options.ignoreInterval || forced })
-          ) return false;
-
-          const started = beginUiRefresh(sequence, { force: forced });
-          if (started.generation === null) return false;
-          refreshSequenceRef.current = started.state;
-          lastRefreshStartedAtRef.current = Date.now();
-          setRefreshing(true);
-
-          let result: ToolResultPayload | null = null;
-          let failure: unknown = null;
-          try {
-            result = await app.callServerTool({
-              name: request.toolName,
-              arguments: request.arguments,
-            }, { timeout: TOOL_CALL_TIMEOUT_MS });
-          } catch (cause) {
-            failure = cause;
-          }
-
-          const completed = completeUiRefresh(
-            refreshSequenceRef.current,
-            started.generation,
-          );
-          refreshSequenceRef.current = completed.state;
-          let succeeded = false;
-          if (completed.accept) {
-            if (failure) setError(normalizeUiRefreshFailureMessage(failure));
-            else if (result?.isError) {
-              setError(t("common.error.refresh_failed"));
-            } else if (result) succeeded = consumeToolResult(result);
-          }
-          if (!completed.runPending) return succeeded;
-        }
-      } finally {
-        setRefreshing(false);
-      }
-    })();
-    refreshPromiseRef.current = operation;
-    void operation.finally(() => {
-      if (refreshPromiseRef.current === operation) {
-        refreshPromiseRef.current = null;
-      }
-    });
-    return operation;
+  /** Asks the reread of a write; whether a document was accepted meanwhile. */
+  async function afterWrite(): Promise<boolean> {
+    const before = rootFreshEventRef.current;
+    const result = await refresher.afterWrite();
+    return canonicalReadbackShown(result, rootFreshEventRef.current > before);
   }
 
   function invalidateRefresh() {
-    refreshSequenceRef.current = invalidateUiRefresh(
-      refreshSequenceRef.current,
-    );
+    refresher.invalidate();
     return rootFreshEventRef.current;
   }
 
   useEffect(() => {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
-      invalidateRefresh();
-      consumeToolResult(result);
+      refresher.hostResult(consumeToolResult(result));
+      // An unreadable or failed result drops the read on its way too.
+      refresher.invalidate();
     };
     app.ontoolinputpartial = () => {
       if (!envelopeRef.current) setLoading(true);
@@ -252,20 +186,6 @@ export function DocViewer() {
     app.connect().then(() => bindHostContext(app)).catch(() =>
       setConnectFailed(true)
     );
-  }, [fixture]);
-
-  useEffect(() => {
-    if (fixture) return;
-    const refresh = () => void requestRefresh({ ignoreInterval: true });
-    const visible = () => {
-      if (document.visibilityState === "visible") refresh();
-    };
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", visible);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", visible);
-    };
   }, [fixture]);
 
   if (loading || !envelope) {
@@ -288,12 +208,14 @@ export function DocViewer() {
       envelope={envelope}
       fixture={fixture}
       error={error}
-      refreshing={refreshing}
+      refreshing={refresher.refreshing}
+      refreshAvailable={refresher.canRefresh}
       rootFreshEvent={rootFreshEvent}
       onError={setError}
       onInvalidateRefresh={invalidateRefresh}
-      onRefresh={(force = false) =>
-        requestRefresh({ ignoreInterval: true, force })}
+      onHold={refresher.hold}
+      onRefresh={() => void refresher.manual()}
+      onAfterWrite={afterWrite}
     />
   );
 }
@@ -329,12 +251,15 @@ function DocumentContent({
   fixture,
   error,
   refreshing,
+  refreshAvailable,
   rootFreshEvent,
   rootKey,
   activeContext,
   onError,
   onInvalidateRefresh,
+  onHold,
   onRefresh,
+  onAfterWrite,
 }: DocumentContentProps) {
   const app = useViewerApp(standaloneApp);
   const t = useT();
@@ -349,7 +274,10 @@ function DocumentContent({
   >(null);
   const [mutationCommitted, setMutationCommitted] = useState(false);
   const [mutationBaseline, setMutationBaseline] = useState<number | null>(null);
-  const delayedRefreshRef = useRef<number | null>(null);
+  /** The delayed canonical reread: its timer and the hold that spans it. */
+  const delayedRefreshRef = useRef<
+    { timer: ReturnType<typeof setTimeout>; release: () => void } | null
+  >(null);
   const mountedRef = useRef(true);
   const actionInFlightRef = useRef(false);
   useLayoutEffect(() => {
@@ -404,11 +332,15 @@ function DocumentContent({
     if (!reconcileDocument || !contextDocumentItem) return;
     void reconcileDocument(contextDocumentItem.id, contextCandidates);
   }, [contextView, envelope, reconcileDocument]);
-  const capabilities = documentCapabilities(
-    hostCapabilities,
-    envelope.availableTools,
-    envelope.refreshRequest,
-  );
+  const capabilities = {
+    ...documentCapabilities(
+      hostCapabilities,
+      envelope.availableTools,
+      envelope.refreshRequest,
+    ),
+    // The read is the shared refresh's: only a request it accepts is offered.
+    canRefresh: refreshAvailable,
+  };
   const viewerNav = useViewerNav(app, {
     title: envelope.name,
     kind: "root",
@@ -428,11 +360,15 @@ function DocumentContent({
       setMutationCommitted(false);
     }
   }, [mutationBaseline, rootFreshEvent, rootId]);
-  useEffect(() => () => {
-    if (delayedRefreshRef.current !== null) {
-      clearTimeout(delayedRefreshRef.current);
-    }
-  }, []);
+  // The refresh outlives this document: a hold left behind would block it.
+  const cancelDelayedRefresh = () => {
+    const pending = delayedRefreshRef.current;
+    if (pending === null) return;
+    delayedRefreshRef.current = null;
+    clearTimeout(pending.timer);
+    pending.release();
+  };
+  useEffect(() => cancelDelayedRefresh, []);
 
   const beginCanonicalReadback = () => {
     setMutationBaseline(onInvalidateRefresh());
@@ -440,20 +376,20 @@ function DocumentContent({
 
   const scheduleCanonicalRefresh = () => {
     if (!mountedRef.current) return;
-    if (delayedRefreshRef.current !== null) {
-      clearTimeout(delayedRefreshRef.current);
-    }
-    delayedRefreshRef.current = window.setTimeout(() => {
+    // One hold spans every rescheduling: no read lands while ERPNext settles.
+    const pending = delayedRefreshRef.current;
+    const release = pending?.release ?? onHold();
+    if (pending !== null) clearTimeout(pending.timer);
+    const timer = globalThis.setTimeout(() => {
       delayedRefreshRef.current = null;
-      if (!mountedRef.current) return;
-      void onRefresh(true).then((refreshed) => {
-        if (mountedRef.current && !refreshed) {
-          onError(t("common.error.refresh_failed"));
-        }
-      }, () => {
-        if (mountedRef.current) onError(t("common.error.refresh_failed"));
-      });
+      if (mountedRef.current) {
+        // Asked while still held, so the read starts when the hold lets go. A
+        // failed read reports itself.
+        void onAfterWrite();
+      }
+      release();
     }, CANONICAL_READBACK_DELAY_MS);
+    delayedRefreshRef.current = { timer, release };
   };
 
   const reportChange = (event: DocumentChangeEvent) => {
@@ -625,9 +561,8 @@ function DocumentContent({
             setTimeout(resolve, CANONICAL_READBACK_DELAY_MS)
           );
           if (!mountedRef.current) return;
-          const refreshed = await onRefresh(true);
-          if (!mountedRef.current) return;
-          if (!refreshed) onError(t("common.error.refresh_failed"));
+          // A failed read reports itself.
+          await onAfterWrite();
           return;
         }
         throw cause;
@@ -658,7 +593,7 @@ function DocumentContent({
           setTimeout(resolve, CANONICAL_READBACK_DELAY_MS)
         );
         if (!mountedRef.current) return;
-        const refreshed = await onRefresh(true);
+        const refreshed = await onAfterWrite();
         if (!mountedRef.current) return;
         setActionFeedback(
           decision.claimSubmitted
@@ -691,7 +626,7 @@ function DocumentContent({
         setTimeout(resolve, CANONICAL_READBACK_DELAY_MS)
       );
       if (!mountedRef.current) return;
-      const refreshed = await onRefresh(true);
+      const refreshed = await onAfterWrite();
       if (!mountedRef.current) return;
       setActionFeedback(
         lifecycleRefreshedFeedback(
@@ -827,7 +762,7 @@ function DocumentContent({
           aria-label={t("common.refresh")}
           title={t("common.refresh")}
           disabled={refreshing || actionLoading !== null}
-          onClick={() => void onRefresh()}
+          onClick={onRefresh}
         >
           {refreshing ? "…" : "↻"}
         </ToolButton>

@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useT } from "../i18n-hook.ts";
 import type { DocumentChangeEvent } from "../document-events.ts";
 import { extractToolResultText } from "../refresh.ts";
+import { usePolledRead, usePollPause } from "../usePolledRead.ts";
 import {
   acceptsAttachmentToken,
   type AttachmentsState,
@@ -230,6 +231,66 @@ export function useAttachments({
     name,
     t,
   ]);
+
+  // Nothing is read again while a file is being sent.
+  usePollPause(
+    state.upload === "reading" || state.upload === "uploading" ||
+      state.upload === "relisting",
+  );
+
+  // The list stays current without a word: no loading state, and a list equal to
+  // the one shown changes nothing. An upload, a transfer or any new request of
+  // the user wins: the poll then drops its answer.
+  usePolledRead<readonly DocumentAttachment[]>({
+    key,
+    enabled: !fixtureFiles && capabilities.canListAttachments,
+    read: state.load === "ready" || state.load === "error"
+      ? async (signal) => {
+        const seen = stateRef.current;
+        const token = {
+          documentKey: seen.documentKey,
+          revision: seen.revision,
+          request: seen.nextRequest - 1,
+        };
+        const generation = lifecycleRef.current;
+        const answer = await readAttachmentMetadata(
+          (page) =>
+            app.callServerTool({
+              name: "erpnext_file_list",
+              arguments: {
+                attached_to_doctype: doctype,
+                attached_to_name: name,
+                ...page,
+              },
+            }, { timeout: TOOL_CALL_TIMEOUT_MS, signal }),
+          () =>
+            !signal.aborted && identityRef.current === key &&
+            lifecycleRef.current === generation &&
+            acceptsAttachmentToken(stateRef.current, token),
+        );
+        // Replaced by a newer request while it ran: nothing to show.
+        if (answer === null) throw new Error("attachment poll superseded");
+        return answer;
+      }
+      : undefined,
+    quiet: () =>
+      uploadInFlightRef.current || transferInFlightRef.current !== null ||
+      stateRef.current.load === "loading" ||
+      (stateRef.current.upload !== "idle" &&
+        stateRef.current.upload !== "error"),
+    onResult: (nextFiles) => {
+      if (JSON.stringify(nextFiles) !== JSON.stringify(files)) {
+        setFiles(nextFiles);
+      }
+      // A list that works again clears the error it left, and only that one.
+      if (
+        stateRef.current.load === "error" &&
+        stateRef.current.error?.operation === "list"
+      ) {
+        commitState((current) => ({ ...current, load: "ready", error: null }));
+      }
+    },
+  });
 
   const upload = useCallback(async (
     file: File,

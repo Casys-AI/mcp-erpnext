@@ -8,9 +8,13 @@
 
 import { useCallback, useLayoutEffect, useMemo, useState } from "preact/hooks";
 import { useT } from "./i18n-hook.ts";
+import { usePolledRead } from "./usePolledRead.ts";
+import { fingerprintOfResult } from "./viewer-poll.ts";
+import type { ToolResultPayload } from "./refresh.ts";
 import type { DocumentChangeEvent } from "./document-events.ts";
 import type { Jump, ToolHost } from "./jumps.ts";
 import {
+  applyPolledLevel,
   jumpInto,
   refreshCurrent,
   type StackStore,
@@ -33,7 +37,11 @@ import {
   popToLevel,
   reconcileRoot,
   reportDocumentChange as reportDocumentChangeLevels,
+  stackEpoch,
 } from "./nav-stack.ts";
+
+/** Bound of one level read, as `loadLevelBody` uses. */
+const LEVEL_READ_TIMEOUT_MS = 10_000;
 
 export function useNavStack(host: ToolHost, root: LevelInit) {
   const [stack, setStack] = useState<NavStack>(() => createStack(root));
@@ -103,14 +111,33 @@ export function useNavStack(host: ToolHost, root: LevelInit) {
     );
   }, []);
 
+  // Le niveau ouvert se relit seul, sans rien montrer : la racine a son propre
+  // rafraîchissement, et un niveau en chargement n'est pas à relire.
+  const epoch = stackEpoch(stack);
+  const levelTool = storedCurrent.loading ? undefined : storedCurrent.tool;
+  const levelId = storedCurrent.id;
+  const levelPoll = usePolledRead<ToolResultPayload>({
+    key: `${epoch}|${levelId}|${levelTool?.name}`,
+    read: levelTool
+      ? (signal) =>
+        host.callServerTool(
+          { name: levelTool.name, arguments: levelTool.args },
+          { timeout: LEVEL_READ_TIMEOUT_MS, signal },
+        )
+      : undefined,
+    onResult: (result) => applyPolledLevel(store, levelId, epoch, result),
+    fingerprint: fingerprintOfResult,
+  });
+
   /**
    * Recharge le niveau courant s'il sait comment (un outil) ; la racine
    * relève de la vue, qui garde son propre rafraîchissement.
    */
-  const refreshLevel = useCallback(() => refreshCurrent(store, host), [
-    store,
-    host,
-  ]);
+  const refreshLevel = useCallback(() => {
+    // Une lecture automatique en vol serait plus ancienne que ce clic.
+    levelPoll.invalidate();
+    return refreshCurrent(store, host);
+  }, [store, host, levelPoll]);
 
   const clearStaleLevel = useCallback((id: string) => {
     setStack((s) => clearStale(s, id));

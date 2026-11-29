@@ -3,9 +3,10 @@
  * Kanban Viewer — Direction B v2.
  *
  * Présentation : primitives de ~/shared/ui + markup Tailwind natif.
- * Logique métier : handshake ext-apps, file de déplacements, refresh.
+ * Logique métier : handshake ext-apps, file de déplacements.
  *
- * Aucun import de @mcpview/view.
+ * The data refresh is the shared `useViewerRefresh`. It is held while a card is
+ * dragged and until the move queue drains.
  */
 import { useViewerApp } from "~/shared/viewer-app";
 import type { ComponentChildren, JSX, Ref } from "preact";
@@ -67,19 +68,15 @@ import {
   rollbackMoveFailure,
   takeNextQueuedMove,
 } from "~/shared/kanban/interactions";
-import {
-  canRequestBoardRefresh,
-  type KanbanRefreshRequestData,
-  resolveKanbanRefreshRequest,
-} from "~/shared/kanban/refresh";
 import { clampKanbanFocusIndex } from "~/shared/kanban/layout";
 import {
-  beginUiRefresh,
-  completeUiRefresh,
-  createUiRefreshSequence,
   extractToolResultText,
-  invalidateUiRefresh,
+  type UiRefreshRequestData,
 } from "~/shared/refresh";
+import { usePolledRead } from "~/shared/usePolledRead";
+import { useViewerRefresh } from "~/shared/useViewerRefresh";
+import { fingerprintOfResult } from "~/shared/viewer-poll";
+import { KANBAN_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
 import { jumpFromHint, type NavHint } from "~/shared/jumps";
 import { useViewerNav } from "~/shared/useViewerNav";
 import { useActiveContext } from "~/shared/useActiveContext";
@@ -88,7 +85,11 @@ import { PathBar } from "~/shared/PathBar";
 import { LevelBody } from "~/shared/levels/LevelBody";
 import type { CardDetailState } from "~/shared/kanban/state";
 import { sendTextMessage } from "~/shared/host-message";
-import { canCallViewerTool, hasAvailableTool } from "~/shared/viewer-tools";
+import {
+  canCallViewerTool,
+  hasAvailableTool,
+  readAvailableTools,
+} from "~/shared/viewer-tools";
 import { createSerialQueue } from "~/shared/single-flight";
 import { loadAssignableUsers } from "~/shared/kanban/assignable-users.ts";
 import { formatDate } from "~/shared/format";
@@ -112,7 +113,6 @@ const standaloneApp = /* @__PURE__ */ new App({
   name: "Kanban Viewer",
   version: "1.0.0",
 });
-const AUTO_REFRESH_INTERVAL_MS = 15_000;
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 
 type KanbanDragEvent = JSX.TargetedDragEvent<HTMLElement>;
@@ -889,15 +889,21 @@ function MobileColumnNavWrapper({
 /** Extension runtime de KanbanBoardData : le serveur injecte ce champ via withUiRefreshRequest. */
 type BoardWithHints = KanbanBoardData & {
   _sendMessageHints?: NavHint[];
-  refreshRequest?: KanbanRefreshRequestData;
+  refreshRequest?: UiRefreshRequestData;
 };
 
-function resolvedBoardRefreshRequest(
-  board: KanbanBoardData | null,
-  fallback: KanbanRefreshRequestData | null,
-): KanbanRefreshRequestData | null {
-  return (board as BoardWithHints | null)?.refreshRequest ??
-    resolveKanbanRefreshRequest(board, fallback);
+/**
+ * What names the next reread of a board: the request the server attached, else
+ * the board's own `refreshArguments`. The shared hook checks it against the
+ * tools this viewer accepts.
+ */
+function boardRefreshPayload(board: BoardWithHints) {
+  return {
+    refreshRequest: board.refreshRequest ?? {
+      toolName: "erpnext_kanban_get_board",
+      arguments: board.refreshArguments,
+    },
+  };
 }
 
 /* ────────────────────────────── KanbanBoardWithNav ─────────────────────── */
@@ -953,7 +959,7 @@ function KanbanBoardWithNav({
   inlineError: string | null;
   activeDropColumn: string | null;
   refreshing: boolean;
-  rootRefreshRequest: KanbanRefreshRequestData | null;
+  rootRefreshRequest: UiRefreshRequestData | null;
   rootFreshEvent: number;
   rootMutationEvent: number;
   canRefreshRoot: boolean;
@@ -1411,7 +1417,6 @@ export function KanbanViewer() {
   } = useKanbanBoard(fixture ? KANBAN_FIXTURE : undefined);
   const [liveMessage, setLiveMessage] = useState<KanbanLiveMessage>("");
   const [activeDropColumn, setActiveDropColumn] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
   const [rootFreshEvent, setRootFreshEvent] = useState(0);
   const [rootMutationEvent, setRootMutationEvent] = useState(0);
   const queueRef = useRef<QueuedKanbanMove[]>([]);
@@ -1421,12 +1426,11 @@ export function KanbanViewer() {
     fixture ? KANBAN_FIXTURE : null,
   );
   const draggedCardIdRef = useRef<string | null>(null);
-  const draggingRef = useRef(false);
-  const refreshRequestRef = useRef<KanbanRefreshRequestData | null>(null);
-  const refreshSequenceRef = useRef(createUiRefreshSequence());
+  // Refresh holds: one for a card in the air, one until the move queue drains.
+  const dragHoldRef = useRef<(() => void) | null>(null);
+  const moveHoldRef = useRef<(() => void) | null>(null);
   const rootEventRef = useRef(0);
   const refreshAfterMutationRef = useRef(false);
-  const lastRefreshStartedAtRef = useRef(0);
   const detailFetchCardIdRef = useRef<string | null>(null);
   const detailSaveQueueRef = useRef(createSerialQueue());
   const fixtureDetailsRef = useRef<Record<string, Record<string, unknown>>>({
@@ -1446,12 +1450,9 @@ export function KanbanViewer() {
   }
 
   function acceptCanonicalBoard(board: KanbanBoardData) {
-    refreshRequestRef.current = resolvedBoardRefreshRequest(
-      board,
-      refreshRequestRef.current,
-    );
     updateBoard(board);
     setRootFreshEvent(++rootEventRef.current);
+    return boardRefreshPayload(board);
   }
 
   function parseToolCallResult(
@@ -1475,100 +1476,93 @@ export function KanbanViewer() {
     }
   }
 
-  async function requestBoardRefresh(
-    options: { ignoreInterval?: boolean; force?: boolean } = {},
-  ) {
-    if (fixture) return false;
-    const board = boardRef.current;
-    const request = resolvedBoardRefreshRequest(
-      board,
-      refreshRequestRef.current,
-    );
-
-    if (
-      !request ||
-      !canCallViewerTool(
-        app.getHostCapabilities()?.serverTools,
-        board?._availableTools,
-        request.toolName,
-      )
-    ) {
-      return false;
+  /** A board pushed by the host. `null` when the result holds none. */
+  function consumeToolResult(result: ToolResultPayload): object | null {
+    if (result.isError) {
+      setError(extractToolError(result));
+      return null;
+    }
+    const text = extractTextContent(result);
+    if (!text) {
+      setError(t("kanban.error.no_payload"));
+      return null;
     }
 
-    const sequence = refreshSequenceRef.current;
-    if (sequence.inFlight !== null) {
-      if (options.force) {
-        refreshSequenceRef.current = beginUiRefresh(sequence, {
-          force: true,
-        }).state;
-      }
-      return false;
-    }
-    const forced = Boolean(options.force || sequence.pendingForced);
-
-    if (
-      !canRequestBoardRefresh({
-        board,
-        request,
-        visibilityState: typeof document === "undefined"
-          ? "visible"
-          : document.visibilityState,
-        dragging: draggingRef.current,
-        processingMove: processingRef.current,
-        queuedMoves: queueRef.current.length,
-        refreshInFlight: false,
-        now: Date.now(),
-        lastRefreshStartedAt: lastRefreshStartedAtRef.current,
-        minIntervalMs: AUTO_REFRESH_INTERVAL_MS,
-      }, { ignoreInterval: options.ignoreInterval || forced })
-    ) {
-      return false;
-    }
-
-    const started = beginUiRefresh(sequence, { force: forced });
-    refreshSequenceRef.current = started.state;
-    if (started.generation === null) return false;
-
-    lastRefreshStartedAtRef.current = Date.now();
-    setRefreshing(true);
-
-    let result: ToolResultPayload | null = null;
     try {
-      result = await app.callServerTool({
-        name: request.toolName,
-        arguments: request.arguments,
-      }, { timeout: TOOL_CALL_TIMEOUT_MS });
+      return acceptCanonicalBoard(parseBoard(text));
+    } catch (error) {
+      setError(
+        error instanceof Error ? error.message : t("kanban.error.parse_failed"),
+      );
+      return null;
+    }
+  }
+
+  /** A reread answer. An unusable one is silent and keeps the board. */
+  function consumeRefreshResult(result: ToolResultPayload): object | null {
+    const text = extractTextContent(result);
+    if (!text) return null;
+    try {
+      return acceptCanonicalBoard(parseBoard(text));
     } catch {
-      // Refresh failures are passive; settle the generation before deciding
-      // whether this call is still allowed to affect the visible board.
+      return null;
     }
+  }
 
-    const completed = completeUiRefresh(
-      refreshSequenceRef.current,
-      started.generation,
-    );
-    refreshSequenceRef.current = completed.state;
-    setRefreshing(false);
+  const refresher = useViewerRefresh({
+    app,
+    acceptedTools: KANBAN_REFRESH_TOOLS,
+    availableTools: () => readAvailableTools(boardRef.current),
+    onResult: consumeRefreshResult,
+    // A failed reread stays silent: the board on screen is still usable.
+    onError: () => {},
+    timeoutMs: TOOL_CALL_TIMEOUT_MS,
+    enabled: !fixture,
+  });
 
-    let refreshed = false;
-    if (completed.accept && result && !result.isError) {
+  // The open card reads itself again without a word: no skeleton, no change of
+  // what the user typed (edits live in the modal), and nothing when the card is
+  // unchanged.
+  const polledCardId = state.detail.selectedCardId;
+  usePolledRead<ToolResultPayload>({
+    key: polledCardId ?? "",
+    enabled: !fixture,
+    read: polledCardId && state.detail.cardDetail &&
+        !state.detail.detailLoading && state.board &&
+        kanbanViewerCapabilities(
+          state.board,
+          app.getHostCapabilities()?.serverTools,
+          false,
+        ).canLoadDetail
+      ? (signal) =>
+        app.callServerTool({
+          name: "erpnext_doc_get",
+          arguments: { doctype: state.board!.doctype, name: polledCardId },
+        }, { timeout: TOOL_CALL_TIMEOUT_MS, signal })
+      : undefined,
+    fingerprint: fingerprintOfResult,
+    onResult: (result) => {
+      if (detailFetchCardIdRef.current !== polledCardId) return;
       const text = extractTextContent(result);
-      if (text) {
-        try {
-          acceptCanonicalBoard(parseBoard(text));
-          refreshed = true;
-        } catch {
-          // Keep the current board when a passive refresh payload is invalid.
-        }
-      }
-    }
+      if (!text) throw new Error("card answer holds no body");
+      hydrateDetail(unwrapDoc(JSON.parse(text) as Record<string, unknown>));
+    },
+  });
 
-    if (completed.runPending) {
-      void requestBoardRefresh({ ignoreInterval: true, force: true });
-    }
+  function releaseDragHold() {
+    dragHoldRef.current?.();
+    dragHoldRef.current = null;
+  }
 
-    return refreshed;
+  /** The queue is empty: reread once if a move landed, then let reads run. */
+  function settleMoveQueue() {
+    if (refreshAfterMutationRef.current) {
+      refreshAfterMutationRef.current = false;
+      // Asked while held: it runs once the last hold, a drag included, is gone.
+      void refresher.afterWrite();
+    }
+    moveHoldRef.current?.();
+    moveHoldRef.current = null;
   }
 
   async function processQueue() {
@@ -1578,6 +1572,7 @@ export function KanbanViewer() {
 
     if (!boardRef.current) {
       queueRef.current = restQueue;
+      if (restQueue.length === 0) settleMoveQueue();
       return;
     }
 
@@ -1669,9 +1664,8 @@ export function KanbanViewer() {
       processingRef.current = false;
       if (queueRef.current.length > 0) {
         void processQueue();
-      } else if (refreshAfterMutationRef.current) {
-        refreshAfterMutationRef.current = false;
-        void requestBoardRefresh({ ignoreInterval: true, force: true });
+      } else {
+        settleMoveQueue();
       }
     }
   }
@@ -1731,11 +1725,9 @@ export function KanbanViewer() {
       return;
     }
 
-    // A refresh started before this mutation must not overwrite the optimistic
-    // board while the move queue is being processed.
-    refreshSequenceRef.current = invalidateUiRefresh(
-      refreshSequenceRef.current,
-    );
+    // No read may overwrite the optimistic board until the queue drains. The
+    // hold also drops a read that is already on its way.
+    moveHoldRef.current ??= refresher.hold();
 
     const shouldStartImmediately = !processingRef.current &&
       queueRef.current.length === 0;
@@ -1763,43 +1755,14 @@ export function KanbanViewer() {
 
   useEffect(() => {
     if (fixture) return;
-    app.ontoolinput = (params: { arguments?: Record<string, unknown> }) => {
-      const toolName = app.getHostContext()?.toolInfo?.tool.name;
-      if (toolName && params.arguments) {
-        refreshRequestRef.current = {
-          toolName,
-          arguments: params.arguments,
-        };
-      }
-
+    app.ontoolinput = () => {
       if (!boardRef.current) {
         startLoading();
       }
     };
 
     app.ontoolresult = (result: ToolResultPayload) => {
-      refreshSequenceRef.current = invalidateUiRefresh(
-        refreshSequenceRef.current,
-      );
-      if (result.isError) {
-        setError(extractToolError(result));
-        return;
-      }
-      const text = extractTextContent(result);
-      if (!text) {
-        setError(t("kanban.error.no_payload"));
-        return;
-      }
-
-      try {
-        acceptCanonicalBoard(parseBoard(text));
-      } catch (error) {
-        setError(
-          error instanceof Error
-            ? error.message
-            : t("kanban.error.parse_failed"),
-        );
-      }
+      refresher.hostResult(consumeToolResult(result), result);
     };
 
     app.ontoolinputpartial = () => {
@@ -1811,32 +1774,6 @@ export function KanbanViewer() {
     app.connect().then(() => bindHostContext(app)).catch(() => {
       setError(t("common.error.connect_failed"));
     });
-  }, [fixture]);
-
-  useEffect(() => {
-    if (fixture) return;
-    const intervalId = window.setInterval(() => {
-      void requestBoardRefresh();
-    }, AUTO_REFRESH_INTERVAL_MS);
-
-    function handleWindowFocus() {
-      void requestBoardRefresh({ ignoreInterval: true });
-    }
-
-    function handleVisibilityChange() {
-      if (document.visibilityState === "visible") {
-        void requestBoardRefresh({ ignoreInterval: true });
-      }
-    }
-
-    window.addEventListener("focus", handleWindowFocus);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-
-    return () => {
-      window.clearInterval(intervalId);
-      window.removeEventListener("focus", handleWindowFocus);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
   }, [fixture]);
 
   useEffect(() => {
@@ -1860,7 +1797,10 @@ export function KanbanViewer() {
     event: KanbanDragEvent,
   ) {
     draggedCardIdRef.current = card.id;
-    draggingRef.current = true;
+    // No read while a card is in the air: it would move the board under the
+    // pointer. A hold left by a drag that never ended goes first.
+    releaseDragHold();
+    dragHoldRef.current = refresher.hold();
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData(
@@ -1876,7 +1816,7 @@ export function KanbanViewer() {
 
   function handleDragEnd() {
     draggedCardIdRef.current = null;
-    draggingRef.current = false;
+    releaseDragHold();
     setActiveDropColumn(null);
   }
 
@@ -1917,6 +1857,10 @@ export function KanbanViewer() {
       }
     } catch {
       setError(t("kanban.error.drag_drop"));
+    } finally {
+      // After `requestMove` took its own hold. The dragged node changes column,
+      // so its `dragend` may never arrive.
+      releaseDragHold();
     }
   }
 
@@ -2079,7 +2023,7 @@ export function KanbanViewer() {
       if (detailFetchCardIdRef.current === name) {
         hydrateDetail(canonicalDetail);
       }
-      void requestBoardRefresh({ ignoreInterval: true, force: true });
+      void refresher.afterWrite();
     });
   }
 
@@ -2182,7 +2126,7 @@ export function KanbanViewer() {
         );
       }
     }
-    void requestBoardRefresh({ ignoreInterval: true, force: true });
+    void refresher.afterWrite();
   }
 
   async function handleUnassignDetail(
@@ -2254,7 +2198,7 @@ export function KanbanViewer() {
         );
       }
     }
-    void requestBoardRefresh({ ignoreInterval: true, force: true });
+    void refresher.afterWrite();
   }
 
   // ── Render ──
@@ -2289,16 +2233,8 @@ export function KanbanViewer() {
     );
   }
 
-  const rootRefreshRequest = resolvedBoardRefreshRequest(
-    state.board,
-    refreshRequestRef.current,
-  );
-  const canRefreshRoot = Boolean(
-    !fixture &&
-      rootRefreshRequest &&
-      app.getHostCapabilities()?.serverTools &&
-      state.board._availableTools?.includes(rootRefreshRequest.toolName),
-  );
+  const rootRefreshRequest = refresher.target;
+  const canRefreshRoot = refresher.canRefresh;
 
   return (
     <KanbanBoardWithNav
@@ -2310,21 +2246,18 @@ export function KanbanViewer() {
       liveMessage={kanbanLiveMessageText(liveMessage, t)}
       inlineError={errorPresentation.inlineError}
       activeDropColumn={activeDropColumn}
-      refreshing={refreshing}
+      refreshing={refresher.refreshing}
       rootRefreshRequest={rootRefreshRequest}
       rootFreshEvent={rootFreshEvent}
       rootMutationEvent={rootMutationEvent}
       canRefreshRoot={canRefreshRoot}
-      onRefreshRoot={() =>
-        void requestBoardRefresh({ ignoreInterval: true, force: true })}
+      onRefreshRoot={() => void refresher.manual()}
       onMutationInvalidate={() => {
         setRootMutationEvent(++rootEventRef.current);
-        refreshSequenceRef.current = invalidateUiRefresh(
-          refreshSequenceRef.current,
-        );
+        refresher.invalidate();
       }}
       onMutationRefresh={canRefreshRoot
-        ? () => void requestBoardRefresh({ ignoreInterval: true, force: true })
+        ? () => void refresher.afterWrite()
         : undefined}
       onMove={requestMove}
       onDropCard={handleDropCard}

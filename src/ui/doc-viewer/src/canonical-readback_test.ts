@@ -7,20 +7,15 @@ import {
   reportDocumentChange,
 } from "../../shared/nav-stack.ts";
 import {
-  beginUiRefresh,
-  completeUiRefresh,
-  createUiRefreshSequence,
-  invalidateUiRefresh,
-} from "../../shared/refresh.ts";
-import { canonicalReadbackSupersedesMutation } from "./canonical-readback.ts";
+  canonicalReadbackShown,
+  canonicalReadbackSupersedesMutation,
+} from "./canonical-readback.ts";
 
 Deno.test("child mutation clears root stale only after its canonical readback succeeds", () => {
   let stack = createStack({ title: "Task", kind: "root" });
   stack = pushLevel(stack, { title: "Orders", kind: "list" });
 
   let rootFreshEvent = 4;
-  const preMutationRead = beginUiRefresh(createUiRefreshSequence());
-  assert(preMutationRead.generation !== null);
 
   const mutation: DocumentChangeEvent = {
     doctype: "Sales Order",
@@ -31,36 +26,17 @@ Deno.test("child mutation clears root stale only after its canonical readback su
   };
   stack = reportDocumentChange(stack, "20:00", mutation);
   const mutationBaseline = rootFreshEvent;
-  let sequence = invalidateUiRefresh(preMutationRead.state);
 
-  const rejectedOldRead = completeUiRefresh(
-    sequence,
-    preMutationRead.generation,
-  );
-  assertEquals(rejectedOldRead.accept, false);
+  // The refresh engine applies neither the read that started before the write
+  // nor a failed one (`useViewerRefresh_test.ts`, `refresh_app_test.ts`), so
+  // the clock does not move and the root stays stale.
   assertEquals(
     canonicalReadbackSupersedesMutation(mutationBaseline, rootFreshEvent),
     false,
   );
   assert(stack.levels[0].stale);
 
-  const failedRead = beginUiRefresh(rejectedOldRead.state, { force: true });
-  assert(failedRead.generation !== null);
-  sequence = completeUiRefresh(failedRead.state, failedRead.generation).state;
-  // A tool error or invalid payload is not a fresh canonical document.
-  assertEquals(
-    canonicalReadbackSupersedesMutation(mutationBaseline, rootFreshEvent),
-    false,
-  );
-  assert(stack.levels[0].stale);
-
-  const successfulRead = beginUiRefresh(sequence, { force: true });
-  assert(successfulRead.generation !== null);
-  const accepted = completeUiRefresh(
-    successfulRead.state,
-    successfulRead.generation,
-  );
-  assertEquals(accepted.accept, true);
+  // A successful canonical read advances the clock.
   rootFreshEvent += 1;
   if (
     canonicalReadbackSupersedesMutation(mutationBaseline, rootFreshEvent)
@@ -88,7 +64,11 @@ Deno.test("DocViewer wires child mutations into root invalidation and reread", a
     source,
     "onMutationRefresh={scheduleCanonicalRefresh}",
   );
-  assertStringIncludes(source, "onRefresh(true)");
+  // The reread is the engine's after-write: asked while held, awaited, and
+  // judged by the documents accepted meanwhile.
+  assertStringIncludes(source, "await refresher.afterWrite()");
+  assertStringIncludes(source, "onAfterWrite={afterWrite}");
+  assertStringIncludes(source, "await onAfterWrite()");
   assertStringIncludes(
     source,
     "canonicalReadbackSupersedesMutation(mutationBaseline, rootFreshEvent)",
@@ -148,4 +128,65 @@ Deno.test("DocViewer wires root, child rows, and nested records to one context",
     nested,
     "onActivate: () => void context.toggle(item)",
   );
+});
+
+Deno.test("canonical readback is shown by its own read or by newer data only", () => {
+  assertEquals(canonicalReadbackShown({ status: "fresh" }, true), true);
+  assertEquals(canonicalReadbackShown({ status: "superseded" }, true), true);
+  // Dropped by `invalidate()` with no document accepted since: nothing new.
+  assertEquals(canonicalReadbackShown({ status: "superseded" }, false), false);
+  assertEquals(
+    canonicalReadbackShown({ status: "skipped", reason: "hidden" }, false),
+    false,
+  );
+  assertEquals(
+    canonicalReadbackShown({ status: "skipped", reason: "unsupported" }, false),
+    false,
+  );
+  assertEquals(
+    canonicalReadbackShown({
+      status: "failed",
+      code: "timeout",
+      message: "Refresh timed out",
+    }, false),
+    false,
+  );
+});
+
+Deno.test("DocViewer reads through the shared hook, with no trigger or call of its own", async () => {
+  const source = await Deno.readTextFile(
+    new URL("./DocViewer.tsx", import.meta.url),
+  );
+  assertStringIncludes(source, "acceptedTools: DOC_REFRESH_TOOLS");
+  assertStringIncludes(
+    source,
+    "refresher.hostResult(consumeToolResult(result), result);",
+  );
+  assertStringIncludes(source, "onRefresh={() => void refresher.manual()}");
+  assertEquals(
+    /addEventListener\("(focus|visibilitychange)"|createUiRefreshSequence|app\.callServerTool\(\{\s*name: request\.toolName/
+      .test(source),
+    false,
+  );
+});
+
+Deno.test("DocViewer holds every read across the delayed reread and frees the hold on unmount", async () => {
+  const source = await Deno.readTextFile(
+    new URL("./DocViewer.tsx", import.meta.url),
+  );
+  const start = source.indexOf("const scheduleCanonicalRefresh");
+  const end = source.indexOf("const reportChange");
+  const body = source.slice(start, end);
+  const hold = body.indexOf("onHold()");
+  const timer = body.indexOf("globalThis.setTimeout");
+  const reread = body.indexOf("void onAfterWrite()");
+  const release = body.indexOf("release();", reread);
+  assertEquals(
+    hold > 0 && hold < timer && timer < reread && reread < release,
+    true,
+  );
+  // Rescheduling keeps the one hold; cancelling frees it with the timer.
+  assertStringIncludes(body, "pending?.release ?? onHold()");
+  assertStringIncludes(source, "pending.release();");
+  assertStringIncludes(source, "useEffect(() => cancelDelayedRefresh, []);");
 });

@@ -1,5 +1,10 @@
 # Local MCP Apps host
 
+This host talks to a **real ERPNext** with the root `.env` credentials. Without
+credentials (an agent, CI, a fresh checkout), do not use it: run
+`deno task bench` instead, which needs none and uses a fake ERPNext
+([live test bench](../../../scripts/bench/README.md)).
+
 Run `deno task ui:dev-host`, then open
 [the Company list](http://127.0.0.1:5177/?viewer=doclist). The server needs the
 existing root `.env` with `ERPNEXT_URL`, `ERPNEXT_API_KEY`, and

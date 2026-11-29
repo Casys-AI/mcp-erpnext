@@ -11,3 +11,4 @@ src/ui/node_modules/
 .DS_Store
 **/.DS_Store
 src/ui/.build-meta/
+scripts/bench/.run/

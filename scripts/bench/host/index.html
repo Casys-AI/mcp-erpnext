@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>mcp-erpnext bench</title>
+    <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f6f4;
+      --fg: #1d1d1b;
+      --muted: #6b6b66;
+      --line: #d8d8d2;
+      --bad: #b3261e;
+      --ok: #1b7a3d;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #18181a;
+        --fg: #ececea;
+        --muted: #9a9a94;
+        --line: #34343a;
+        --bad: #ff8a80;
+        --ok: #6fd391;
+      }
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 14px/1.45 system-ui, sans-serif;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      align-items: baseline;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--line);
+    }
+    header strong {
+      font-size: 15px;
+    }
+    #mode,
+    #note {
+      color: var(--muted);
+    }
+    #state {
+      font-weight: 600;
+    }
+    body[data-state="ready"] #state {
+      color: var(--ok);
+    }
+    body[data-state="error"] #state {
+      color: var(--bad);
+    }
+    main {
+      padding: 12px 16px;
+    }
+    #frame {
+      display: block;
+      width: 100%;
+      height: 760px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: Canvas;
+    }
+    #menu,
+    #failure {
+      max-width: 760px;
+    }
+    #failure {
+      color: var(--bad);
+      white-space: pre-wrap;
+    }
+    code {
+      background: color-mix(in srgb, var(--fg) 8%, transparent);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    details {
+      margin: 0 16px 16px;
+    }
+    pre {
+      max-height: 320px;
+      overflow: auto;
+      font-size: 12px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    </style>
+  </head>
+  <body data-state="loading">
+    <header>
+      <strong>mcp-erpnext bench</strong>
+      <span id="mode"></span>
+      <span id="state">loading</span>
+      <span id="note"></span>
+    </header>
+    <main>
+      <div id="menu" hidden></div>
+      <pre id="failure" hidden></pre>
+      <iframe id="frame" title="MCP App under test" hidden
+        sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups"></iframe>
+    </main>
+    <details>
+      <summary>Host journal</summary>
+      <pre id="log"></pre>
+    </details>
+    <script type="module" src="/host.js"></script>
+  </body>
+</html>

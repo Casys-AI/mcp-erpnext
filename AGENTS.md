@@ -96,6 +96,17 @@ cd src/ui && npm run dev:kanban    # also: dev:invoice, dev:stock, dev:doclist
 - Hard gate: if the change affects the build pipeline or published surfaces,
   `scripts/build-node.sh` must be tested.
 
+## Live test bench (verify viewers end to end)
+
+`deno task bench` starts the real server and built viewers against a fake
+ERPNext with deterministic data, a host page and a JSON control API; no real ERP
+or credentials are involved. Without credentials, use it rather than
+`deno task ui:dev-host` (which needs the real `.env`). Use it to check viewer
+behaviour (auto-refresh, Submit refused on a changed document, ...) in a browser
+or headlessly. Exact steps, the control API and two worked scenarios:
+`scripts/bench/README.md`. CI runs `deno task bench:smoke`. Build the viewers
+first (`deno task ui:build`).
+
 ## Architecture
 
 ### Dual-runtime design

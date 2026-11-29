@@ -40,6 +40,9 @@ jobs:
       - name: Release script tests (publish guard, third-party notices)
         run: deno task test:scripts
 
+      - name: Live test bench smoke (real server and viewers, fake ERP)
+        run: deno task bench:smoke
+
       - name: Built Buy App bundle
         run: deno task check:buy-evidence-bundle
 

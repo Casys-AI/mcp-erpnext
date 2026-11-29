@@ -4,6 +4,8 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 
 ## [Unreleased]
 
+## [4.0.0-beta.6] - 2026-11-29
+
 - Code Mode errors carry a code and a recovery in the
   `[execute] CODE: … Recovery: …` format: `CALL_LIMIT`, `PROGRAM_TIMEOUT`,
   `UNKNOWN_OPERATION`, `PROGRAM_FAILED`, `UNAWAITED_CALLS`, `CHANGE_CANCELLED`

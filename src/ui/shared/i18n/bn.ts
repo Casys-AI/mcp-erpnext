@@ -72,6 +72,8 @@ export const bn: Record<string, string> = {
   "document.table.no_columns": "দেখানোর মতো কোনো কলাম নেই",
   "document.json": "মূল নথির JSON",
   "document.action.refresh_pending": "পরিবর্তন সংরক্ষিত — রিফ্রেশ এখনও বাকি",
+  "document.action.changed":
+    "দেখানোর পর নথিটি বদলে গেছে — কিছুই পাঠানো হয়নি। বর্তমান মানগুলো যাচাই করে আবার চেষ্টা করুন।",
   "document.company.general": "কোম্পানির পরিচিতি",
   "document.company.advanced": "উন্নত সেটিংস",
   "document.company.field.company_name": "নাম",

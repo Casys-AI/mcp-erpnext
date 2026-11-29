@@ -71,6 +71,8 @@ export const zhHant: Record<string, string> = {
   "document.table.no_columns": "無可顯示的欄位",
   "document.json": "原始單據 JSON",
   "document.action.refresh_pending": "變更已提交 — 重新整理尚待處理",
+  "document.action.changed":
+    "文件在顯示後已被更改 — 未傳送任何內容。請核對目前數值後再試一次。",
   "document.company.general": "公司概況",
   "document.company.advanced": "進階設定",
   "document.company.field.company_name": "名稱",

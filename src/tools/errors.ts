@@ -21,6 +21,8 @@ export const TOOL_INPUT_ERROR_CODES = [
   "INVALID_FILTER",
   /** `limit` / `offset` are invalid alone or in combination. */
   "INVALID_PAGINATION",
+  /** `expected_modified` differs from the document's current `modified`. */
+  "DOCUMENT_CHANGED",
 ] as const;
 
 export type ToolInputErrorCode = typeof TOOL_INPUT_ERROR_CODES[number];

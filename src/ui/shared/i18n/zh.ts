@@ -72,6 +72,8 @@ export const zh: Record<string, string> = {
   "document.table.no_columns": "无可显示的列",
   "document.json": "原始单据 JSON",
   "document.action.refresh_pending": "已提交更改 — 刷新仍待处理",
+  "document.action.changed":
+    "文档在显示后已被更改 — 未发送任何内容。请核对当前数值后重试。",
   "document.company.general": "公司概况",
   "document.company.advanced": "高级设置",
   "document.company.field.company_name": "名称",

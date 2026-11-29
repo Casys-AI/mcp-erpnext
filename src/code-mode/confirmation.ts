@@ -243,21 +243,30 @@ function terminalError(
   original?: unknown,
 ): SuspendCodeMode | undefined {
   const { sent, failed, rejected } = outcomes(journal);
-  if (!sent.length && !failed.length && !rejected.length) {
-    // No write to report: a caller with a plain suspension keeps its own text.
-    if (plain !== undefined) return new SuspendCodeMode(plain);
-    if (!unsent) return undefined;
-    // A coded failure keeps its code and recovery; only say what was not sent.
+  if (!sent.length && !failed.length) {
+    if (!rejected.length) {
+      // No write to report: a caller with a plain suspension keeps its own text.
+      if (plain !== undefined) return new SuspendCodeMode(plain);
+      if (!unsent) return undefined;
+    }
+    // Nothing reached ERPNext and the failure is coded: keep its tool, code and
+    // recovery (the agent acts on them), and only add what was not sent.
     const coded = parseToolInputError(
       original instanceof Error ? original.message : "",
     );
     if (coded) {
-      return new SuspendCodeMode(formatToolError(
-        "execute",
-        coded.code,
-        `${coded.message}; ${unsent.operation} was ${
+      const notSent = [
+        rejected.length &&
+        `${rejected.join(", ")} was rejected before reaching ERPNext`,
+        unsent &&
+        `${unsent.operation} was ${
           unsent.approved ? "approved but" : "requested but"
         } never sent`,
+      ].filter(Boolean).join("; ");
+      return new SuspendCodeMode(formatToolError(
+        coded.tool,
+        coded.code,
+        `${coded.message}; ${notSent}`,
         coded.recovery,
         true,
       ));

@@ -76,6 +76,8 @@ export const fr: Record<string, string> = {
   "document.json": "JSON brut du document",
   "document.action.refresh_pending":
     "Modification enregistrée — le rafraîchissement reste en attente",
+  "document.action.changed":
+    "Le document a changé depuis son affichage — rien n'a été envoyé. Vérifiez les valeurs actuelles, puis recommencez.",
   "document.company.general": "Identité de la société",
   "document.company.advanced": "Paramètres avancés",
   "document.company.field.company_name": "Nom",

@@ -72,6 +72,8 @@ export const hi: Record<string, string> = {
   "document.table.no_columns": "कोई दिखाने योग्य कॉलम नहीं",
   "document.json": "मूल दस्तावेज़ JSON",
   "document.action.refresh_pending": "बदलाव सहेजा गया — रीफ़्रेश अभी बाकी है",
+  "document.action.changed":
+    "दिखाए जाने के बाद दस्तावेज़ बदल गया — कुछ भी नहीं भेजा गया। मौजूदा मान जाँचें, फिर दोबारा कोशिश करें।",
   "document.company.general": "कंपनी का परिचय",
   "document.company.advanced": "उन्नत सेटिंग्स",
   "document.company.field.company_name": "नाम",

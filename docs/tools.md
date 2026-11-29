@@ -241,6 +241,16 @@ those prerequisites.
 | `erpnext_file_download` | Download  | Hidden, MCP Apps clients only, authenticated and bounded download        |
 | `erpnext_method_call`   | Call      | Escape hatch for whitelisted Frappe methods (deny-by-default, see below) |
 
+**Submit and cancel guard.** `erpnext_doc_submit`, `erpnext_doc_cancel`,
+`erpnext_sales_order_submit`, `erpnext_sales_order_cancel` and
+`erpnext_sales_invoice_submit` accept an optional string `expected_modified`:
+the `modified` value of the document as you read it. When present it is compared
+exactly with `modified` of a fresh, uncached read. A difference fails with
+`[<tool>] DOCUMENT_CHANGED: ... Recovery: ...` and nothing is sent to ERPNext.
+An empty or non-string value fails with `INVALID_INPUT` before any call.
+Omitted, the tools behave as before. Submit compares the same document it then
+submits; cancel reads the document only when the argument is present.
+
 `erpnext_file_list` requires `attached_to_doctype` and `attached_to_name`. Its
 optional `limit` is an integer from 1 to 500 and defaults to 50.
 

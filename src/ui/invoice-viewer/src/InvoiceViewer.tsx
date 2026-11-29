@@ -33,6 +33,11 @@ import {
 import type { DocumentChangeEvent } from "~/shared/document-events";
 import { AttachmentsSection } from "~/shared/document/AttachmentsSection";
 import { documentCapabilities } from "~/shared/document/capabilities";
+import {
+  documentChangedRefusal,
+  documentModifiedOf,
+  withExpectedModified,
+} from "~/shared/document/expected-modified";
 import type {
   ContextInteractionTarget,
   DocumentContextController,
@@ -453,6 +458,16 @@ export function InvoiceViewer() {
       }
       write.callEnded();
       if (!targetIsCurrent()) return;
+      if (documentChangedRefusal(result)) {
+        // Nothing was sent: no lock, no pending state, no write to read back.
+        write.cancel();
+        setActionIsError(true);
+        setActionMessage(t("document.action.changed"));
+        // A poll started before the click would answer with the old version.
+        refresher.invalidate();
+        void refresher.manual();
+        return;
+      }
       const decision = interpretHostPurchaseInvoiceSubmit(toolName, args, {
         result,
       });
@@ -1215,7 +1230,9 @@ function InvoiceContent({
         canonicalRefreshPending ||
         attachmentMutationBusy}
       title={fixture ? previewTitle : t("invoice.btn.submit.title")}
-      onClick={() =>
+      onClick={() => {
+        // The version the user is looking at as the sheet opens.
+        const seen = documentModifiedOf(data);
         confirm.request({
           subject: lifecycleConfirmSubject(doctype, data.name),
           key: "submit",
@@ -1245,13 +1262,14 @@ function InvoiceContent({
             void callAction(
               "submit",
               mutations.submit.toolName,
-              mutations.submit.args,
+              withExpectedModified(mutations.submit.args, seen),
               t("invoice.action.submitted"),
               { doctype, name: data.name },
               nav.reportDocumentChange,
             );
           },
-        })}
+        });
+      }}
     >
       {actionLoading === "submit" ? "…" : t("invoice.btn.submit.label")}
     </Button>
@@ -1270,7 +1288,9 @@ function InvoiceContent({
         canonicalRefreshPending ||
         attachmentMutationBusy}
       title={fixture ? previewTitle : t("invoice.btn.cancel.title")}
-      onClick={() =>
+      onClick={() => {
+        // The version the user is looking at as the sheet opens.
+        const seen = documentModifiedOf(data);
         confirm.request({
           subject: lifecycleConfirmSubject(doctype, data.name),
           key: "cancel",
@@ -1286,13 +1306,14 @@ function InvoiceContent({
             void callAction(
               "cancel",
               mutations.cancel.toolName,
-              mutations.cancel.args,
+              withExpectedModified(mutations.cancel.args, seen),
               t("invoice.action.cancelled"),
               { doctype, name: data.name },
               nav.reportDocumentChange,
             );
           },
-        })}
+        });
+      }}
     >
       {actionLoading === "cancel" ? "…" : t("invoice.btn.cancel.label")}
     </Button>

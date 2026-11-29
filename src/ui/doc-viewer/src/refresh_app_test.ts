@@ -1399,3 +1399,215 @@ test("a poll in flight while a file is sent is dropped", async (viewer) => {
     "no poll while the file is being sent",
   );
 });
+
+/* ── expected_modified: the version the user was looking at ──────────────── */
+
+const CANCEL_TOOL = "erpnext_doc_cancel";
+const SEEN = "2026-08-24 16:42:00.123456";
+const NEWER = "2026-08-24 16:47:30.654321";
+const CHANGED_TEXT = "changed since it was shown";
+
+/** A document as ERPNext reads it: `modified` and the amount that moved. */
+function versioned(
+  modified: string | null,
+  subject: string,
+  docstatus = 0,
+  extra: Record<string, unknown> = {},
+) {
+  const value = payload({
+    _availableTools: [GET_TOOL, SUBMIT_TOOL, CANCEL_TOOL],
+  }, subject);
+  Object.assign(value.data, extra);
+  if (modified !== null) Object.assign(value.data, { modified });
+  value.data.docstatus = docstatus;
+  value.data.status = docstatus === 1 ? "Submitted" : "Open";
+  return value;
+}
+
+const refusal = (tool: string, current = NEWER) =>
+  ({
+    isError: true,
+    content: [{
+      type: "text",
+      text: `[${tool}] DOCUMENT_CHANGED: Task TASK-1 changed since you read ` +
+        `it (expected_modified "${SEEN}", current modified "${current}"); ` +
+        `nothing was sent to ERPNext. Recovery: reread the document, show ` +
+        `the user its current values, then retry with expected_modified set ` +
+        `to the new modified value.`,
+    }],
+  }) as ToolResultPayload;
+
+test("a submit sends the modified of the document on screen", async (viewer) => {
+  await viewer.host(data(versioned(SEEN, "First")));
+  await viewer.submit();
+  assertEquals(viewer.of(SUBMIT_TOOL).length, 1);
+  assertEquals(viewer.of(SUBMIT_TOOL)[0].arguments, {
+    doctype: "Task",
+    name: "TASK-1",
+    expected_modified: SEEN,
+  });
+});
+
+test("a cancel sends the modified of the document on screen", async (viewer) => {
+  await viewer.host(data(versioned(SEEN, "Posted", 1)));
+  await viewer.cancel();
+  assertEquals(viewer.of(CANCEL_TOOL)[0].arguments, {
+    doctype: "Task",
+    name: "TASK-1",
+    expected_modified: SEEN,
+  });
+});
+
+test("a document with no modified is submitted as before", async (viewer) => {
+  await viewer.host(data(versioned(null, "First")));
+  await viewer.submit();
+  assertEquals(viewer.of(SUBMIT_TOOL)[0].arguments, {
+    doctype: "Task",
+    name: "TASK-1",
+  });
+});
+
+test("a newer version under the open sheet closes it: nothing is sent", async (viewer) => {
+  await viewer.host(data(versioned(SEEN, "First")));
+  await viewer.click(buttonNamed(viewer, "Submit document"));
+  await viewer.host(data(versioned(NEWER, "Edited elsewhere")));
+  assert(
+    !viewer.buttons().some((b) =>
+      b.textContent?.trim() === "Submit the document"
+    ),
+    "the sheet is closed",
+  );
+  assertEquals(viewer.of(SUBMIT_TOOL).length, 0);
+});
+
+test("the value sent is the one captured when the sheet opened", async (viewer) => {
+  await viewer.host(data(versioned(SEEN, "First")));
+  await viewer.click(buttonNamed(viewer, "Submit document"));
+  // The same version arrives again (a poll): still the one the user saw.
+  await viewer.host(data(versioned(SEEN, "First")));
+  await viewer.click(buttonBy(viewer, "Submit the document"));
+  assertEquals(viewer.of(SUBMIT_TOOL)[0].arguments.expected_modified, SEEN);
+});
+
+function buttonNamed(viewer: Viewer, label: string) {
+  const found = viewer.buttons().find((b) =>
+    b.getAttribute("aria-label") === label
+  );
+  assert(found, `missing button ${label}`);
+  return found;
+}
+
+function buttonBy(viewer: Viewer, text: string) {
+  const found = viewer.buttons().find((b) => b.textContent?.trim() === text);
+  assert(found, `missing button ${text}`);
+  return found;
+}
+
+/** Nothing is locked, pending or counted as sent. */
+function assertFreeAfterRefusal(
+  viewer: Viewer,
+  success: "Submitted" | "Cancelled" = "Submitted",
+) {
+  assertEquals(viewer.pauses(), 0, "no read-back pause");
+  for (const button of viewer.buttons()) {
+    const label = button.getAttribute("aria-label");
+    if (label !== "Submit document" && label !== "Cancel document") continue;
+    assert(!button.hasAttribute("disabled"), `${label} is not disabled`);
+    assertEquals(button.getAttribute("aria-busy"), "false");
+    assertEquals(button.textContent?.trim().includes("…"), false);
+  }
+  assert(!viewer.text().includes(success), "not a success");
+  assert(!viewer.text().includes("refresh is still pending"));
+  assert(!viewer.text().includes("unconfirmed"), "not an unknown outcome");
+}
+
+test("a refused submit says nothing was sent, reads again, and offers the submit again", async (viewer) => {
+  await viewer.host(data(versioned(SEEN, "First", 0, { amount: 100 })));
+  await viewer.submit();
+  await viewer.answer(viewer.of(SUBMIT_TOOL)[0], refusal(SUBMIT_TOOL));
+  assert(viewer.text().includes(CHANGED_TEXT), viewer.text());
+  assert(viewer.text().toLowerCase().includes("nothing was sent"));
+  assertFreeAfterRefusal(viewer);
+  // The read is immediate: nothing was written, so nothing is waited for.
+  assertEquals(viewer.reads().length, 1);
+  assertEquals(viewer.reads()[0].arguments, ARGS);
+  await viewer.answer(
+    viewer.reads()[0],
+    data(versioned(NEWER, "Edited elsewhere", 0, { amount: 500 })),
+  );
+  assert(viewer.text().includes("Edited elsewhere"), "the new version shows");
+  assertFreeAfterRefusal(viewer);
+  // The action is available again, with the version now on screen.
+  await viewer.submit();
+  assertEquals(viewer.of(SUBMIT_TOOL).length, 2);
+  assertEquals(viewer.of(SUBMIT_TOOL)[1].arguments.expected_modified, NEWER);
+});
+
+test("a poll in flight when the refusal arrives cannot leave the old version on screen", async (viewer) => {
+  await viewer.host(data(versioned(SEEN, "First", 0, { amount: 100 })));
+  await viewer.advance(POLL_MS);
+  assertEquals(viewer.reads().length, 1, "a poll is in flight");
+  await viewer.submit();
+  await viewer.answer(viewer.of(SUBMIT_TOOL)[0], refusal(SUBMIT_TOOL));
+  // The poll started before the refusal: it is dropped and a new read starts.
+  assertEquals(viewer.reads().length, 2, "a reread of its own");
+  assert(viewer.reads()[0].signal?.aborted, "the old poll is dropped");
+  await viewer.answer(
+    viewer.reads()[0],
+    data(versioned(SEEN, "First", 0, { amount: 100 })),
+  );
+  await viewer.answer(
+    viewer.reads()[1],
+    data(versioned(NEWER, "Edited elsewhere", 0, { amount: 500 })),
+  );
+  assert(viewer.text().includes("Edited elsewhere"), "the new version shows");
+  await viewer.submit();
+  assertEquals(viewer.of(SUBMIT_TOOL)[1].arguments.expected_modified, NEWER);
+});
+
+test("a refused cancel says nothing was sent, reads again, and offers the cancel again", async (viewer) => {
+  await viewer.host(data(versioned(SEEN, "Posted", 1)));
+  await viewer.cancel();
+  await viewer.answer(viewer.of(CANCEL_TOOL)[0], refusal(CANCEL_TOOL));
+  assert(viewer.text().includes(CHANGED_TEXT), viewer.text());
+  assertFreeAfterRefusal(viewer, "Cancelled");
+  assertEquals(viewer.reads().length, 1);
+  await viewer.answer(
+    viewer.reads()[0],
+    data(versioned(NEWER, "Posted again", 1)),
+  );
+  assert(viewer.text().includes("Posted again"));
+  await viewer.cancel();
+  assertEquals(viewer.of(CANCEL_TOOL).length, 2);
+  assertEquals(viewer.of(CANCEL_TOOL)[1].arguments.expected_modified, NEWER);
+});
+
+test("a refused Purchase Invoice submit is neither a success nor an unknown outcome", async (viewer) => {
+  const pi = (modified: string, subject: string) => {
+    const value = purchaseInvoice() as Record<string, unknown> & {
+      data: Record<string, unknown>;
+    };
+    value.data.modified = modified;
+    value.data.subject = subject;
+    return value;
+  };
+  await viewer.host(data(pi(SEEN, "PINV first")));
+  await viewer.submit();
+  await viewer.answer(viewer.of(SUBMIT_TOOL)[0], refusal(SUBMIT_TOOL));
+  assert(viewer.text().includes(CHANGED_TEXT), viewer.text());
+  assertFreeAfterRefusal(viewer);
+  assertEquals(viewer.reads().length, 1);
+  await viewer.answer(viewer.reads()[0], data(pi(NEWER, "PINV second")));
+  assert(viewer.text().includes("PINV second"));
+  assert(submitDocumentButton(viewer), "the submit is offered again");
+});
+
+test("a refusal then a failed reread keeps the message and the action", async (viewer) => {
+  await viewer.host(data(versioned(SEEN, "First")));
+  await viewer.submit();
+  await viewer.answer(viewer.of(SUBMIT_TOOL)[0], refusal(SUBMIT_TOOL));
+  await viewer.fail(viewer.reads()[0], new Error("Timed out"));
+  assert(viewer.text().includes(CHANGED_TEXT), viewer.text());
+  assertFreeAfterRefusal(viewer);
+  assert(submitDocumentButton(viewer), "the submit is offered again");
+});

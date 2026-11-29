@@ -76,6 +76,8 @@ export const ta: Record<string, string> = {
   "document.json": "மூல ஆவண JSON",
   "document.action.refresh_pending":
     "மாற்றம் சேமிக்கப்பட்டது — புதுப்பிப்பு நிலுவையில் உள்ளது",
+  "document.action.changed":
+    "காட்டப்பட்ட பிறகு ஆவணம் மாறிவிட்டது — எதுவும் அனுப்பப்படவில்லை. தற்போதைய மதிப்புகளைச் சரிபார்த்து, மீண்டும் முயற்சிக்கவும்.",
   "document.company.general": "நிறுவன விவரங்கள்",
   "document.company.advanced": "மேம்பட்ட அமைப்புகள்",
   "document.company.field.company_name": "பெயர்",

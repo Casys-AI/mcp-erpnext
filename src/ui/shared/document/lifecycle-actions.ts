@@ -201,15 +201,28 @@ export function lifecycleFeedbackClass(tone: LifecycleFeedbackTone): string {
  * Issue d'une action d'inspecteur : `true` = fait et relu ; `unconfirmed` /
  * `transport` = le serveur n'a pas confirmé (Purchase Invoice) ; `error` = le
  * serveur a refusé, avec son texte quand il en a un ; `refreshPending` = fait
- * mais la relecture a échoué (le document affiché est périmé) ; `false` = refus local
- * (capacité, cible périmée) sans texte à montrer.
+ * mais la relecture a échoué (le document affiché est périmé) ; `documentChanged`
+ * = le serveur a refusé parce que le document a changé depuis son affichage,
+ * rien n'a été envoyé ; `false` = refus local (capacité, cible périmée) sans
+ * texte à montrer.
  */
 export type LifecycleOutcome =
   | boolean
   | { unconfirmed: true }
   | { transport: true }
   | { refreshPending: true }
+  | { documentChanged: true }
   | { error: string | null };
+
+/**
+ * Le refus `DOCUMENT_CHANGED` : ni un succès ni un résultat inconnu, et rien
+ * n'est verrouillé. Un avertissement, pas une erreur du serveur.
+ */
+export function documentChangedFeedback(
+  translate: typeof Translate,
+): LifecycleFeedback {
+  return { tone: "warn", text: translate("document.action.changed") };
+}
 
 /** Le retour affiché sous les boutons pour une issue d'action. */
 export function lifecycleOutcomeFeedback(
@@ -231,6 +244,7 @@ export function lifecycleOutcomeFeedback(
         text: translate("document.purchase_invoice.submit.transport"),
       };
     }
+    if ("documentChanged" in outcome) return documentChangedFeedback(translate);
     if ("refreshPending" in outcome) {
       return {
         tone: "warn",

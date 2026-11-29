@@ -12,6 +12,11 @@ import type { DocumentChangeEvent } from "~/shared/document-events.ts";
 import { AttachmentsSection } from "~/shared/document/AttachmentsSection.tsx";
 import { documentCapabilities } from "~/shared/document/capabilities.ts";
 import {
+  documentChangedRefusal,
+  documentModifiedOf,
+  withExpectedModified,
+} from "~/shared/document/expected-modified.ts";
+import {
   childRowNavigationAsks,
   childRowNavigationJumps,
 } from "~/shared/document/child-row-navigation.ts";
@@ -26,6 +31,7 @@ import {
 import { DocumentSurface } from "~/shared/document/DocumentSurface.tsx";
 import { LifecycleActions } from "~/shared/document/LifecycleActions.tsx";
 import {
+  documentChangedFeedback,
   type LifecycleAction,
   lifecycleConfirmIsStale,
   lifecycleConfirmRequest,
@@ -561,7 +567,14 @@ function DocumentContent({
       : undefined;
   };
 
-  async function mutate(mutation: "submit" | "cancel") {
+  /**
+   * `expectedModified` is the `modified` of the document the user was looking
+   * at when the confirmation opened, not of whatever is held by now.
+   */
+  async function mutate(
+    mutation: "submit" | "cancel",
+    expectedModified: string | null,
+  ) {
     if (
       fixture || actionInFlightRef.current || mutationCommitted ||
       !mountedRef.current
@@ -570,7 +583,10 @@ function DocumentContent({
       ? "erpnext_doc_submit"
       : "erpnext_doc_cancel";
     if (!hasAvailableTool(envelope.availableTools, toolName)) return;
-    const args = { doctype: envelope.doctype, name: envelope.name };
+    const args = withExpectedModified(
+      { doctype: envelope.doctype, name: envelope.name },
+      expectedModified,
+    );
     const write = onBeginWrite({
       doctype: envelope.doctype,
       name: envelope.name,
@@ -611,6 +627,15 @@ function DocumentContent({
       }
       write.callEnded();
       if (!mountedRef.current) return;
+      if (documentChangedRefusal(result)) {
+        // Nothing was sent: no lock, no pending state, no write to read back.
+        write.cancel();
+        setActionFeedback(documentChangedFeedback(t));
+        // A poll started before the click would answer with the old version.
+        onInvalidateRefresh();
+        onRefresh();
+        return;
+      }
       const decision = interpretHostPurchaseInvoiceSubmit(toolName, args, {
         result,
       });
@@ -755,7 +780,9 @@ function DocumentContent({
                 documentSnapshot: confirmSnapshot,
                 amount: action === "submit" ? submitAmount : undefined,
                 translate: t,
-                onConfirm: () => void mutate(action),
+                onConfirm: (
+                  (seen) => () => void mutate(action, seen)
+                )(documentModifiedOf(envelope.document)),
               }),
             )}
         />

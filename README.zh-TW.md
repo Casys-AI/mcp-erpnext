@@ -30,7 +30,7 @@ Code、VS Code Copilot 或自訂代理）。
 > 即可依指引查找可用操作、開啟發票清單與明細。若主機支援匯入 ZIP
 > 技能檔，可到對應的
 > [Code Mode 測試版發行頁面](https://github.com/Casys-AI/mcp-erpnext/releases)下載
-> `erpnext-code-mode-skill.zip`。
+> `erpnext-code-mode-skill.zip`。安裝方式請參閱[這裡](#安裝-code-mode-技能)。
 >
 > 查完發票後，跟助理說「把這份查詢存起來，星期一再用」，即可看到儲存確認。說「列出我的程式片段」可開啟清單，依名稱或說明搜尋，也能查看儲存的
 > JavaScript。下次用同一個連線開新對話，只要說「再查一次星期一那份發票清單，門檻改成
@@ -175,6 +175,30 @@ Code、VS Code Copilot 或自訂代理）。
 若需要多個用戶端共用一個常駐伺服器，而非每個用戶端各自啟動一個行程：
 [如何執行 HTTP 伺服器](docs/http-deployment.md)。 請注意，3.0.0 對 2026 年前的
 HTTP 用戶端屬於破壞性變更。
+
+### 安裝 Code Mode 技能
+
+測試版套件包含選用技能，路徑為 `skills/erpnext-code-mode/SKILL.md`。
+
+**ChatGPT 網頁版。** 在「Plugins」選擇「Add custom MCP
+server」，輸入您自己的測試版伺服器 HTTPS `/mcp` 網址，然後建立並安裝外掛程式。
+請參閱
+[ChatGPT MCP 連線設定](https://developers.openai.com/api/docs/guides/custom-mcp-server)。
+
+在「Skills」分頁選擇「Create → Upload from your computer」，匯入套件中的
+`SKILL.md` 或
+[GitHub 預發行版本](https://github.com/Casys-AI/mcp-erpnext/releases)中的
+`erpnext-code-mode-skill.zip`。請參閱
+[ChatGPT 技能說明](https://help.openai.com/en/articles/20001066-skills-in-chatgpt)。
+
+**支援 Agent Skills 的本機用戶端。** 在專案目錄中使用 Vercel Skills CLI。以下以
+Codex 為例。若使用其他受支援的用戶端，請將 `-a` 設為該用戶端的識別名稱。請參閱
+[Skills CLI 指令說明](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)。
+
+```sh
+npm install -D @casys/mcp-erpnext@next
+npx --yes skills add ./node_modules/@casys/mcp-erpnext/skills/erpnext-code-mode -a codex -y
+```
 
 ### 類別篩選
 

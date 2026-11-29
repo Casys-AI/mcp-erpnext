@@ -37,6 +37,9 @@ deno test --allow-all src/
 echo "[release-check] release script tests (guard + third-party notices)"
 deno task test:scripts
 
+echo "[release-check] live test bench smoke"
+deno task bench:smoke
+
 echo "[release-check] built Buy App bundle"
 deno task check:buy-evidence-bundle
 

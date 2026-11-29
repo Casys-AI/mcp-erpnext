@@ -15,6 +15,8 @@
     "compile": "deno compile -A --include src/ui/dist --output mcp-erpnext server.ts",
     "test": "deno test --allow-all src/",
     "test:scripts": "deno test --allow-all scripts/",
+    "bench:smoke": "deno test --allow-all scripts/bench/smoke_check.ts",
+    "bench": "deno run --no-prompt --allow-net=127.0.0.1 --allow-read=src/ui,scripts/bench --allow-write=scripts/bench/.run --allow-run=deno,node --allow-env=PATH,HOME,DENO_DIR,XDG_CACHE_HOME,LOCALAPPDATA scripts/bench/main.ts",
     "notices:write": "node scripts/third-party-notices.mjs --write",
     "notices:check": "node scripts/third-party-notices.mjs --check",
     "ui:build": "cd src/ui && node build-all.mjs",

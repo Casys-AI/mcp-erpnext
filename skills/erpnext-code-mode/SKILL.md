@@ -176,6 +176,24 @@ cancel. Report success only when ERPNext returns the completed result. If a
 response is interrupted, check the record's state before starting a fresh
 program that would repeat the change.
 
+A write started from an opened view is approved in that view, with its Approve
+and Cancel buttons. A write your program starts is approved the way the host
+supports it: a confirmation form, or those same buttons.
+
+An opened view keeps itself current. While it is visible it re-reads its
+documents every 15 seconds and when the window regains focus, without a click. A
+refresh does not interrupt a confirmation or typing, and a view the user cannot
+see updates when it is shown again. The Submit and Cancel buttons of an invoice
+or document view send `expected_modified`, the `modified` value of the version
+the user was looking at. If someone changed the document since, nothing is
+changed: the call fails with `DOCUMENT_CHANGED` and the view says that the
+document changed since it was shown and nothing was sent. Tell the user nothing
+was submitted or cancelled, that the view now shows the current values, and ask
+them to check those values and submit again. When you call submit or cancel
+yourself from a program, pass `expected_modified` the same way if you read the
+document earlier; on `DOCUMENT_CHANGED`, read the document again and ask the
+user before retrying.
+
 When a caller already has a large argument object such as an attachment, the
 optional `input` field on `execute` can carry that object. The JavaScript
 program calls `return await erp.callWithInput("erpnext_file_upload")`. ERPNext

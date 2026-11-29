@@ -24,6 +24,12 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
   own call only saw the pending confirmation. This includes a decision answered
   after a new result replaced the view. Overlapping decisions are all kept: one
   outcome never replaces another.
+- Write journals report only what they know. A Kanban move ERPNext refused
+  without any update request (`ok: false`) is listed as rejected, not sent; the
+  program still receives the original result. Record IDs keep their exact
+  whitespace (quoted when it is not plain). Retrying a decision after a lost
+  reply publishes that the approval may have been applied instead of an "already
+  used" error, and a lost cancellation is reported as never sent.
 - Errors that carry their code and recovery as properties, such as Buy capture
   errors, keep them in tool results and inside programs: a program's `catch`
   receives an `Error` with `code` and `recovery`.

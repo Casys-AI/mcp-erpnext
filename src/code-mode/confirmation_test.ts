@@ -863,3 +863,74 @@ Deno.test("a flat receipt names its record in the cancellation", async () => {
   );
   assertEquals(error.context.sent, ["erpnext_doc_delete (ToDo TODO-DELETED)"]);
 });
+
+Deno.test("a resolved ok:false that sent no request is reported as rejected, not applied", async () => {
+  const flow = new WriteConfirmations();
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, false, async (write) => {
+      const refused = await write(
+        { name: "erpnext_kanban_move_card", args: { card_id: "T-1" } },
+        async () => {
+          const result = { ok: false, cardId: "T-1", errorMessage: "moved" };
+          markNotSent(result);
+          return result;
+        },
+      );
+      assertEquals((refused as { ok: boolean }).ok, false);
+      return await write(todo(2), created("TODO-2"));
+    });
+  const alice = http("alice", true);
+  const first = formId(await program(alice));
+  const second = formId(
+    await program({
+      ...alice,
+      retryVerified: true,
+      inputResponses: { [first]: yes },
+    }),
+  );
+  const error = await assertRejects(
+    () =>
+      program({
+        ...alice,
+        retryVerified: true,
+        inputResponses: { [second]: { action: "decline" } },
+      }),
+    CodeModeError,
+  );
+  assertEquals(error.context.sent, []);
+  assertEquals(error.context.rejected, ["erpnext_kanban_move_card"]);
+  assert(error.message.includes("No ERPNext change was made"));
+});
+
+Deno.test("a record ID keeps its exact whitespace in the journal", async () => {
+  const flow = new WriteConfirmations();
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, false, async (write) => {
+      await write(
+        { name: "erpnext_doc_update", args: { n: 1 } },
+        async () => ({ data: { doctype: "Customer", name: "North  Region" } }),
+      );
+      return await write(todo(2), created("TODO-2"));
+    });
+  const alice = http("alice", true);
+  const first = formId(await program(alice));
+  const second = formId(
+    await program({
+      ...alice,
+      retryVerified: true,
+      inputResponses: { [first]: yes },
+    }),
+  );
+  const error = await assertRejects(
+    () =>
+      program({
+        ...alice,
+        retryVerified: true,
+        inputResponses: { [second]: { action: "decline" } },
+      }),
+    CodeModeError,
+  );
+  assertEquals(error.context.sent, [
+    'erpnext_doc_update (Customer "North  Region")',
+  ]);
+});

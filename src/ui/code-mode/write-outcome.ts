@@ -92,18 +92,34 @@ export function interruptedApproval(
 
 /**
  * The result when a decision was sent but its answer never arrived (the view
- * was replaced, or the transport failed): the write may have been applied.
+ * was replaced, or the transport failed). A lost approval may have been
+ * applied. A lost cancellation never was: the server's cancel path exits
+ * before any replay or dispatch, so only its acknowledgement is missing.
  */
 export function lostDecision(
   writes: readonly WriteStatus[],
   operation: string,
   decision: "approve" | "cancel",
 ): ConfirmedResult & { isError: true } {
+  if (decision === "cancel") {
+    const detail = [
+      `The user cancelled ${operation}`,
+      ...journalSentences(writes),
+      `the acknowledgement of that cancellation never arrived, but ${operation} was never sent to ERPNext`,
+    ].join("; ");
+    return {
+      isError: true,
+      content: [{
+        type: "text",
+        text: touched(writes)
+          ? `[execute] CHANGE_CANCELLED: ${detail}. Recovery: Check these records in ERPNext and tell the user what changed; do not repeat them, and ask before proposing another change.`
+          : `[execute] CHANGE_CANCELLED: ${detail}. Recovery: Ask the user before proposing this change again.`,
+      }],
+    };
+  }
   const detail = [
     ...journalSentences(writes),
-    `the user's ${
-      decision === "approve" ? "approval" : "cancellation"
-    } of ${operation} was sent, but its answer never arrived, so ${operation} may or may not have been applied`,
+    `the user's approval of ${operation} was sent, but its answer never arrived, so ${operation} may or may not have been applied`,
   ].join("; ");
   return {
     isError: true,

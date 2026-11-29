@@ -191,3 +191,17 @@ Deno.test("a long journal error keeps every write and its recovery in the model 
   assert(long.endsWith("Recovery: Fix it."));
   assert(long.length < 1_100);
 });
+
+Deno.test("a lost cancellation says the write was never sent", () => {
+  const { message, status } = writeOutcomeContext(
+    lostDecision(
+      [{ operation: "erpnext_doc_create", status: "sent", record: "ToDo T-1" }],
+      "erpnext_doc_update",
+      "cancel",
+    ),
+  ).structuredContent.erpnextWriteOutcome;
+  assertEquals(status, "cancelled");
+  assert(message.includes("erpnext_doc_update was never sent to ERPNext"));
+  assert(message.includes("ERPNext already received erpnext_doc_create"));
+  assert(!message.includes("may or may not"));
+});

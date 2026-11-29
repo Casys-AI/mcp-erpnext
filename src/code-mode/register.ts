@@ -95,6 +95,14 @@ async function snippetWorkspace(url: string, apiKey: string): Promise<string> {
 }
 
 /** Bind the selected business operations to programs and native viewer callbacks. */
+export const isBusinessFailure = (value: unknown): boolean => {
+  if (!value || typeof value !== "object") return false;
+  const { ok, structuredContent } = value as Record<string, unknown>;
+  return ok === false || (!!structuredContent &&
+    typeof structuredContent === "object" &&
+    (structuredContent as Record<string, unknown>).ok === false);
+};
+
 export function registerCodeModeTools(
   server: Pick<McpApp, "registerTool" | "registerAppOnlyTool">,
   client: ErpNextToolsClient,
@@ -134,7 +142,15 @@ export function registerCodeModeTools(
       const outcome = await trackMutationDispatch(async () =>
         await handlers.get(tool.name)!(args, ctx)
       );
-      if (outcome.ok) return outcome.value;
+      if (outcome.ok) {
+        // A business failure returned as a value (a refused Kanban move) that
+        // sent no mutating request: the program keeps it, the journal calls
+        // the write rejected rather than sent.
+        if (!outcome.dispatched && isBusinessFailure(outcome.value)) {
+          markNotSent(outcome.value);
+        }
+        return outcome.value;
+      }
       if (!outcome.dispatched) markNotSent(outcome.error);
       throw outcome.error;
     };

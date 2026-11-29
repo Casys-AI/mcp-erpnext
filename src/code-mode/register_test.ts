@@ -2,7 +2,7 @@ import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import type { MCPTool, ToolHandler } from "@mcpview/server";
 import { buildAuthProvider } from "../auth/config.ts";
 import { allTools, ErpNextToolsClient, ToolFilterError } from "../client.ts";
-import { registerCodeModeTools } from "./register.ts";
+import { isBusinessFailure, registerCodeModeTools } from "./register.ts";
 
 Deno.test("the beta shares its filtered operation surface with viewers and fails closed for text callbacks", () => {
   const client = new ErpNextToolsClient({
@@ -259,4 +259,12 @@ Deno.test("durable snippets separate ERP connections and verified HTTP credentia
     else Deno.env.set("XDG_STATE_HOME", previousState);
     await Deno.remove(directory, { recursive: true });
   }
+});
+
+Deno.test("isBusinessFailure recognises resolved ok:false values only", () => {
+  assertEquals(isBusinessFailure({ ok: false }), true);
+  assertEquals(isBusinessFailure({ structuredContent: { ok: false } }), true);
+  assertEquals(isBusinessFailure({ ok: true }), false);
+  assertEquals(isBusinessFailure(null), false);
+  assertEquals(isBusinessFailure("x"), false);
 });

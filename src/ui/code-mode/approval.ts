@@ -1,7 +1,7 @@
 import type { App } from "@modelcontextprotocol/ext-apps";
 
 import { t } from "../shared/i18n.ts";
-import type { WriteStatus } from "./write-outcome.ts";
+import { lostDecision, type WriteStatus } from "./write-outcome.ts";
 
 type HostResult = Awaited<ReturnType<App["callServerTool"]>>;
 
@@ -33,6 +33,13 @@ function writesFrom(value: unknown): WriteStatus[] {
   });
 }
 
+const CODED = /^\[[^\]]+\] [A-Z][A-Z0-9_]*: .*\. Recovery: .*$/s;
+const isCodedMessage = (text: string) => CODED.test(text);
+const textOf = (result: HostResult) =>
+  (result.content ?? []).flatMap((block) =>
+    block.type === "text" && typeof block.text === "string" ? [block.text] : []
+  ).join("\n").trim();
+
 function confirmationFrom(result: HostResult): WriteConfirmation | undefined {
   if (result.isError) return;
   const meta = result._meta?.["io.casys/erpnext-write-confirmation"];
@@ -50,6 +57,13 @@ function confirmationFrom(result: HostResult): WriteConfirmation | undefined {
     arguments: entry.arguments as Record<string, unknown>,
     writes: writesFrom(entry.writes),
   };
+}
+
+interface WriteDecisionState {
+  decision: boolean;
+  failed?: "approve" | "cancel";
+  /** An approval left for this ticket, whatever came of it. */
+  approved?: boolean;
 }
 
 export interface WriteApprovalOptions {
@@ -115,7 +129,7 @@ export function createWriteApproval(
   async function ask(
     request: WriteConfirmation,
     signal: AbortSignal,
-    sent: { decision: boolean; failed?: "approve" | "cancel" },
+    sent: WriteDecisionState,
   ): Promise<HostResult> {
     signal.throwIfAborted();
     close?.();
@@ -177,6 +191,7 @@ export function createWriteApproval(
         status.textContent = t("code_mode.waiting");
         // From here on a closed dialog can no longer say the write was unsent.
         sent.decision = true;
+        if (decision === "approve") sent.approved = true;
         try {
           const result = await host.callServerTool({
             name: "erpnext_confirm_write",
@@ -186,6 +201,22 @@ export function createWriteApproval(
             options.onLateResult?.(result, confirmationFrom(result));
             return;
           }
+          // An earlier attempt may have reached the server, which then refuses
+          // this one as already used: that refusal says nothing about the write.
+          if (
+            sent.failed && result.isError &&
+            !isCodedMessage(textOf(result))
+          ) {
+            finish();
+            resolve(
+              lostDecision(
+                request.writes,
+                request.operation,
+                sent.approved ? "approve" : "cancel",
+              ) as HostResult,
+            );
+            return;
+          }
           finish();
           resolve(result);
         } catch (error) {
@@ -193,13 +224,13 @@ export function createWriteApproval(
             options.onDecisionLost?.(
               request.writes,
               request.operation,
-              decision,
+              sent.approved ? "approve" : "cancel",
             );
             return;
           }
           // The server may have received it: remember it as unknown in case
           // the dialog closes before another attempt answers.
-          sent.failed = decision;
+          sent.failed = sent.approved ? "approve" : "cancel";
           status.textContent = error instanceof Error
             ? error.message
             : String(error);
@@ -219,7 +250,7 @@ export function createWriteApproval(
       let current = result;
       let request = confirmationFrom(current);
       while (request) {
-        const sent: { decision: boolean; failed?: "approve" | "cancel" } = {
+        const sent: WriteDecisionState = {
           decision: false,
         };
         try {
@@ -231,7 +262,7 @@ export function createWriteApproval(
             options.onDecisionLost?.(
               request.writes,
               request.operation,
-              sent.failed,
+              sent.approved ? "approve" : "cancel",
             );
           } else if (!sent.decision && request.writes.length && aborted) {
             // Undecided: the earlier writes stand, this one was never sent. A

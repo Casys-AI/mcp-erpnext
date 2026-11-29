@@ -239,3 +239,61 @@ Deno.test("closing the first prompt reports nothing: no write was applied", () =
     await pending.catch(() => {});
     assertEquals(calls, 0);
   }));
+
+Deno.test("retrying after a lost approval publishes the uncertainty, not the already-used error", () =>
+  withDocument(async (root) => {
+    let calls = 0;
+    const approval = createWriteApproval(root, {
+      callServerTool() {
+        calls++;
+        if (calls === 1) return Promise.reject(new Error("transport closed"));
+        return Promise.resolve({
+          content: [{
+            type: "text" as const,
+            text:
+              "ERPNext confirmation is unavailable, expired or already used.",
+          }],
+          isError: true,
+        });
+      },
+    });
+    const writes = [{ operation: "erpnext_doc_create", status: "sent" }];
+    const result = approval.resolve(
+      request("first", writes),
+      new AbortController().signal,
+    );
+    const panel = root.previousElementSibling as HTMLElement;
+    const [approve, cancel] = panel.querySelectorAll("button");
+    approve.click();
+    await until(
+      () => panel.textContent?.includes("transport closed") ?? false,
+      "error shown",
+    );
+    cancel.click();
+    const final = await result;
+    const text = (final.content[0] as { text: string }).text;
+    assert(text.includes("WRITE_APPLIED_THEN_FAILED"));
+    assert(text.includes("may or may not have been applied"));
+    assert(text.includes("erpnext_doc_create"));
+  }));
+
+Deno.test("a lost cancellation alone is reported as never sent", () =>
+  withDocument(async (root) => {
+    const lost: unknown[] = [];
+    const approval = createWriteApproval(
+      root,
+      { callServerTool: () => Promise.reject(new Error("closed")) as never },
+      { onDecisionLost: (...args) => lost.push(args) },
+    );
+    const delivery = new AbortController();
+    const pending = approval.resolve(request("first"), delivery.signal);
+    const panel = root.previousElementSibling as HTMLElement;
+    (panel.querySelectorAll("button")[1] as HTMLButtonElement).click();
+    await until(
+      () => panel.textContent?.includes("closed") ?? false,
+      "error shown",
+    );
+    delivery.abort();
+    await pending.catch(() => {});
+    assertEquals(lost, [[[], "erpnext_doc_update", "cancel"]]);
+  }));

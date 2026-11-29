@@ -8,12 +8,7 @@ import {
   decodeBase64File,
 } from "../api/frappe-client.ts";
 import { ProgramFailedAfterWrite, SuspendCodeMode } from "./sandbox.ts";
-import {
-  bounded,
-  CodeModeError,
-  codeModeMessage,
-  describeCause,
-} from "./errors.ts";
+import { CodeModeError, codeModeMessage, describeCause } from "./errors.ts";
 import { formatToolError, parseToolInputError } from "../tools/errors.ts";
 
 type Args = Record<string, unknown>;
@@ -77,8 +72,9 @@ const MAX_LAPSED = 128;
 const rejectedLocally = new WeakSet<object>();
 
 /**
- * Mark a failure of an approved write as raised before any request reached
- * ERPNext (input rejected by the handler), so no report calls it "sent".
+ * Mark a failure of an approved write, or a resolved business failure
+ * (`ok: false`) that issued no mutating request, as never sent to ERPNext, so
+ * no report calls it "sent".
  */
 export function markNotSent(error: unknown): void {
   if (error && typeof error === "object") rejectedLocally.add(error);
@@ -86,6 +82,28 @@ export function markNotSent(error: unknown): void {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
+
+const MAX_RECORD = 400;
+
+/**
+ * Display a record identity without changing it: ERPNext IDs may hold runs of
+ * spaces or control characters, and `North  Region` is not `North Region`.
+ * Plain identities stay as they are; any other is JSON-quoted per part.
+ */
+function escapedRecord(text: string, doctypeLength: number): string {
+  const plain = (part: string) =>
+    /^[^\s\p{C}"\\]+(?: [^\s\p{C}"\\]+)*$/u.test(part)
+      ? part
+      : JSON.stringify(part);
+  const shown = doctypeLength
+    ? `${plain(text.slice(0, doctypeLength))} ${
+      plain(text.slice(doctypeLength + 1))
+    }`
+    : plain(text);
+  return shown.length > MAX_RECORD
+    ? `${shown.slice(0, MAX_RECORD - 1)}…`
+    : shown;
+}
 
 /** The `doctype name` a write receipt identifies, if it identifies one. */
 function recordOf(result: unknown): string | undefined {
@@ -98,8 +116,9 @@ function recordOf(result: unknown): string | undefined {
     if (!isRecord(candidate)) continue;
     const { name, doctype } = candidate;
     if (typeof name !== "string" || !name) continue;
-    return bounded(
+    return escapedRecord(
       typeof doctype === "string" && doctype ? `${doctype} ${name}` : name,
+      typeof doctype === "string" && doctype ? doctype.length : 0,
     );
   }
   return undefined;
@@ -189,9 +208,9 @@ const label = (step: Outcome) =>
  */
 function outcomes(journal: readonly Outcome[]) {
   return {
-    sent: journal.filter((step) => !step.error).map(label),
+    sent: journal.filter((step) => !step.error && !step.notSent).map(label),
     failed: journal.filter((step) => step.error && !step.notSent).map(label),
-    rejected: journal.filter((step) => step.error && step.notSent).map(label),
+    rejected: journal.filter((step) => step.notSent).map(label),
   };
 }
 
@@ -199,7 +218,7 @@ function outcomes(journal: readonly Outcome[]) {
 function statuses(journal: readonly Outcome[]): WriteStatus[] {
   return journal.map((step) => ({
     operation: step.operation,
-    status: !step.error ? "sent" : step.notSent ? "rejected" : "failed",
+    status: step.notSent ? "rejected" : !step.error ? "sent" : "failed",
     ...(step.record && { record: step.record }),
   }));
 }
@@ -472,6 +491,8 @@ export class WriteConfirmations {
           operation: operation.name,
           signature: key,
           error: false,
+          // A resolved `ok: false` that issued no request never reached ERPNext.
+          notSent: rejectedLocally.has(result as object),
           // Never replayed: the program stops here when the receipt is dropped.
           result: tooLarge ? "null" : stored,
           record: recordOf(result),

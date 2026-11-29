@@ -34,7 +34,11 @@ import { applyCasysTheme, themeFromSearch } from "../shared/casys-theme.ts";
 import { bindHostContext } from "../shared/host-context-hook.ts";
 import { UI_VIEWERS } from "../viewers.ts";
 import { createWriteApproval } from "./approval.ts";
-import { createWriteOutcomePublisher } from "./write-outcome.ts";
+import { supportedContextUpdate } from "./context-format.ts";
+import {
+  createWriteOutcomePublisher,
+  interruptedApproval,
+} from "./write-outcome.ts";
 import { mountComponent } from "./mount.ts";
 import { SnippetPanel } from "./SnippetPanel.tsx";
 import { type SnippetEvent, snippetEvent } from "./snippet-contract.ts";
@@ -97,6 +101,11 @@ const approval = createWriteApproval(root, host, {
       delivery.signal,
     );
   },
+  // The user approved earlier writes, then a new result closed the prompt of a
+  // later one: no response is coming for it, so report what stands.
+  onInterrupted(applied, awaiting) {
+    reportWriteOutcome(interruptedApproval(applied, awaiting), delivery.signal);
+  },
 });
 const snippetRoot = document.createElement("div");
 const viewRoot = document.createElement("div");
@@ -107,7 +116,14 @@ contextStatus.hidden = true;
 root.append(snippetRoot, contextStatus, viewRoot);
 
 const sendContext: App["updateModelContext"] = async (value, options) => {
-  const response = await host.updateModelContext(value, options);
+  // A host that advertises only some formats rejects an update carrying others.
+  const response = await host.updateModelContext(
+    supportedContextUpdate(
+      value,
+      host.getHostCapabilities()?.updateModelContext,
+    ),
+    options,
+  );
   if (!("isError" in response && response.isError)) contextStatus.hidden = true;
   return response;
 };

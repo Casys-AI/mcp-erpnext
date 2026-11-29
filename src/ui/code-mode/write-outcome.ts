@@ -34,6 +34,32 @@ export interface WriteOutcomeContext {
   };
 }
 
+const MAX_NAMED = 10;
+
+/**
+ * The result a program gets when a new result replaced the view while a later
+ * write still awaited its decision: the writes already approved are reported,
+ * and the one that was never decided is named as not sent.
+ */
+export function interruptedApproval(
+  applied: readonly string[],
+  awaiting: string,
+): ConfirmedResult & { isError: true } {
+  const shown = applied.slice(0, MAX_NAMED);
+  const more = applied.length - shown.length;
+  const names = `${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  return {
+    isError: true,
+    content: [{
+      type: "text",
+      text:
+        `[execute] WRITE_APPLIED_THEN_FAILED: The user approved ${names}, and ERPNext completed ${
+          applied.length === 1 ? "it" : "them"
+        }; then a new result replaced this view before ${awaiting} was decided, so ${awaiting} was not sent. Recovery: Check these records in ERPNext before running the program again, and do not repeat these writes.`,
+    }],
+  };
+}
+
 /** Panel ID prefix under which outcomes join the view's merged context. */
 export const WRITE_OUTCOME_CONTEXT_ID = "erpnext-write-outcome";
 

@@ -98,3 +98,47 @@ Deno.test("a decision answered after the dialog closed is handed back instead of
     await until(() => late.length === 2, "second late result");
     assertEquals(late[1][1], true);
   }));
+
+Deno.test("an interrupted follow-up prompt names the writes already applied and lists them in the prompt", () =>
+  withDocument(async (root) => {
+    const interrupted: Array<[readonly string[], string]> = [];
+    const approval = createWriteApproval(
+      root,
+      { callServerTool: () => Promise.resolve(request("second")) },
+      {
+        onInterrupted: (applied, awaiting) =>
+          interrupted.push([applied, awaiting]),
+      },
+    );
+    const delivery = new AbortController();
+    const pending = approval.resolve(request("first"), delivery.signal);
+    const panel = root.previousElementSibling as HTMLElement;
+    (panel.querySelector("button") as HTMLButtonElement).click();
+    await until(
+      () =>
+        panel.textContent?.includes("erpnext_doc_update, ") !== true &&
+        panel.querySelector(".erp-write-approval-applied:not([hidden])") !==
+          null,
+      "second prompt with the earlier write listed",
+    );
+    assert(panel.textContent?.includes("erpnext_doc_update"));
+    // A new result replaces the view before the second prompt is decided.
+    delivery.abort();
+    await pending.catch(() => {});
+    assertEquals(interrupted, [[["erpnext_doc_update"], "erpnext_doc_update"]]);
+  }));
+
+Deno.test("closing the first prompt reports nothing: no write was applied", () =>
+  withDocument(async (root) => {
+    let calls = 0;
+    const approval = createWriteApproval(
+      root,
+      { callServerTool: () => Promise.reject(new Error("unused")) },
+      { onInterrupted: () => calls++ },
+    );
+    const delivery = new AbortController();
+    const pending = approval.resolve(request("first"), delivery.signal);
+    delivery.abort();
+    await pending.catch(() => {});
+    assertEquals(calls, 0);
+  }));

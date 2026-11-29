@@ -17,6 +17,7 @@ export const zh: Record<string, string> = {
   "code_mode.confirm_change": "确认 ERPNext 更改",
   "code_mode.approve": "批准",
   "code_mode.waiting": "正在等待 ERPNext 响应…",
+  "code_mode.applied_before": "此程序已应用：",
   "code_mode.snippet_updated": "代码片段已更新",
   "code_mode.move_panel": "移动{name}",
   "code_mode.layout_pending": "正在准备布局，以便在下一条消息中使用…",

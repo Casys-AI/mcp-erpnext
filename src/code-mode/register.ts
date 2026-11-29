@@ -17,11 +17,13 @@ import { allowedMethod } from "../tools/method-allowlist.ts";
 import { assertNonEmptySelection } from "../tools/selection.ts";
 import {
   isAppsHost,
+  markNotSent,
   type Operation,
   WriteConfirmations,
 } from "./confirmation.ts";
 import { STAGE_BOARD_LAYOUT_TOOL } from "./board-layout.ts";
 import { createCodeModeExecute } from "./execute.ts";
+import { dispatchedRequestCount } from "../api/frappe-client.ts";
 
 type CodeModeView = Pick<
   Parameters<typeof createCodeModeExecute>[0],
@@ -126,7 +128,17 @@ export function registerCodeModeTools(
     }
     schemas.validateOrThrow(tool.name, args);
     if (tool.name === "erpnext_method_call") allowedMethod(args.method);
-    const invoke = async () => await handlers.get(tool.name)!(args, ctx);
+    const invoke = async () => {
+      const before = dispatchedRequestCount();
+      try {
+        return await handlers.get(tool.name)!(args, ctx);
+      } catch (error) {
+        // Approved writes run one at a time, so an unchanged count means the
+        // handler rejected the call before any request left for ERPNext.
+        if (dispatchedRequestCount() === before) markNotSent(error);
+        throw error;
+      }
+    };
     if (
       tool.annotations?.readOnlyHint === true &&
       tool.annotations.destructiveHint !== true

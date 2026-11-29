@@ -7,8 +7,13 @@ import {
   configuredUploadLimit,
   decodeBase64File,
 } from "../api/frappe-client.ts";
-import { SuspendCodeMode } from "./sandbox.ts";
-import { CodeModeError, codeModeMessage, describeCause } from "./errors.ts";
+import { ProgramFailedAfterWrite, SuspendCodeMode } from "./sandbox.ts";
+import {
+  bounded,
+  CodeModeError,
+  codeModeMessage,
+  describeCause,
+} from "./errors.ts";
 
 type Args = Record<string, unknown>;
 export type Operation = { name: string; args: Args };
@@ -22,6 +27,10 @@ type Entry = {
   signature: string;
   result: string;
   error: boolean;
+  /** Record the receipt names (`Task TASK-1`), when it names one. */
+  record?: string;
+  /** The failure happened before any request left for ERPNext. */
+  notSent?: boolean;
 };
 type Rail = "app" | "form";
 interface Ticket {
@@ -40,6 +49,36 @@ const CONFIRM_META = "io.casys/erpnext-write-confirmation";
 const MAX_PENDING = 128;
 const MAX_BYTES = 16 * 1024 * 1024;
 const TTL = 5 * 60_000;
+
+const rejectedLocally = new WeakSet<object>();
+
+/**
+ * Mark a failure of an approved write as raised before any request reached
+ * ERPNext (input rejected by the handler), so no report calls it "sent".
+ */
+export function markNotSent(error: unknown): void {
+  if (error && typeof error === "object") rejectedLocally.add(error);
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+/** The `doctype name` a write receipt identifies, if it identifies one. */
+function recordOf(result: unknown): string | undefined {
+  if (!isRecord(result)) return undefined;
+  const structured = isRecord(result.structuredContent)
+    ? result.structuredContent.data
+    : undefined;
+  for (const candidate of [result.data, structured, result]) {
+    if (!isRecord(candidate)) continue;
+    const { name, doctype } = candidate;
+    if (typeof name !== "string" || !name) continue;
+    return bounded(
+      typeof doctype === "string" && doctype ? `${doctype} ${name}` : name,
+    );
+  }
+  return undefined;
+}
 
 class NeedApproval extends SuspendCodeMode {
   constructor(readonly result: object) {
@@ -114,16 +153,48 @@ function formCapable(ctx?: ToolHandlerContext): boolean {
     ("form" in cap || !Object.keys(cap).length);
 }
 
+const label = (step: Entry) =>
+  step.record ? `${step.operation} (${step.record})` : step.operation;
+
 /**
- * Approved writes of this program that ERPNext already received. A failed one
- * may still have committed part of its work (a task created before its
- * assignment failed), so it is reported apart, never as "nothing changed".
+ * Approved writes of this program, by what is known of each. A failed one may
+ * still have committed part of its work (a task created before its
+ * assignment failed), so it is reported apart, never as "nothing changed". One
+ * that failed before any request left is `rejected`: ERPNext never saw it.
  */
 function outcomes(journal: readonly Entry[]) {
   return {
-    sent: journal.filter((step) => !step.error).map((step) => step.operation),
-    failed: journal.filter((step) => step.error).map((step) => step.operation),
+    sent: journal.filter((step) => !step.error).map(label),
+    failed: journal.filter((step) => step.error && !step.notSent).map(label),
+    rejected: journal.filter((step) => step.error && step.notSent).map(label),
   };
+}
+
+/**
+ * The terminal error of a program that stopped after approved writes: every
+ * write of the journal, plus the approved one (`unsent`) that was never sent.
+ * `undefined` when no write reached ERPNext, so a plain restart is safe.
+ */
+function appliedThenFailed(
+  journal: readonly Entry[],
+  cause: string,
+  unsent?: string,
+): SuspendCodeMode | undefined {
+  const { sent, failed, rejected } = outcomes(journal);
+  if (!sent.length && !failed.length) return undefined;
+  const detail = [
+    sent.length && `ERPNext already received ${sent.join(", ")}`,
+    failed.length &&
+    `${failed.join(", ")} failed after being sent and may have applied in part`,
+    rejected.length &&
+    `${rejected.join(", ")} was rejected before reaching ERPNext`,
+    unsent && `${unsent} was approved but never sent`,
+  ].filter(Boolean).join("; ");
+  return new SuspendCodeMode(codeModeMessage(
+    "WRITE_APPLIED_THEN_FAILED",
+    `${detail} in this program, but the program could not finish (${cause})`,
+    "Check these records in ERPNext before proposing another run, and do not repeat these writes",
+  ));
 }
 
 /**
@@ -132,7 +203,7 @@ function outcomes(journal: readonly Entry[]) {
  * them nor reports that nothing changed.
  */
 function cancelled(ticket: Ticket): CodeModeError {
-  const { sent, failed } = outcomes(ticket.journal);
+  const { sent, failed, rejected } = outcomes(ticket.journal);
   const touched = sent.length > 0 || failed.length > 0;
   return new CodeModeError(
     "CHANGE_CANCELLED",
@@ -142,13 +213,15 @@ function cancelled(ticket: Ticket): CodeModeError {
       `Already sent to ERPNext in this program: ${sent.join(", ")}`,
       failed.length &&
       `Sent but failed, possibly in part: ${failed.join(", ")}`,
+      rejected.length &&
+      `Rejected before reaching ERPNext: ${rejected.join(", ")}`,
       !touched && "No ERPNext change was made",
     ].filter(Boolean).join(". "),
     {
       recovery: touched
         ? "Check these records in ERPNext and tell the user what changed; do not repeat them, and ask before proposing another change"
         : "Ask the user before proposing this change again",
-      context: { declined: ticket.operation, sent, failed },
+      context: { declined: ticket.operation, sent, failed, rejected },
     },
   );
 }
@@ -235,12 +308,20 @@ export class WriteConfirmations {
     const journal = grant?.journal ?? [];
     let index = 0;
     let used = false;
+    // Set when the approved write was never requested again by the replay.
+    let unsent: string | undefined;
     const write: Invoke = async (operation, invoke) => {
       const key = await digest(new TextEncoder().encode(canonical(operation)));
       const previous = journal[index++];
       if (previous) {
         if (previous.signature !== key) {
-          throw new SuspendCodeMode(
+          // A replay reads records the earlier approvals already changed, so
+          // it can plan different writes. The approved ones stay reported.
+          throw appliedThenFailed(
+            journal,
+            "a replay planned different ERPNext operations than the approved ones",
+            grant?.operation,
+          ) ?? new SuspendCodeMode(
             "ERPNext operations changed. Restart to confirm the new plan.",
           );
         }
@@ -249,7 +330,11 @@ export class WriteConfirmations {
       }
       if (grant && !used) {
         if (grant.signature !== key) {
-          throw new SuspendCodeMode(
+          throw appliedThenFailed(
+            journal,
+            "a replay computed different arguments for the approved operation",
+            grant.operation,
+          ) ?? new SuspendCodeMode(
             "ERPNext arguments changed. Restart to confirm this operation.",
           );
         }
@@ -262,6 +347,7 @@ export class WriteConfirmations {
             operation: operation.name,
             signature: key,
             error: true,
+            notSent: rejectedLocally.has(error as object),
             result: error instanceof Error ? error.message : String(error),
           });
           throw error;
@@ -279,6 +365,7 @@ export class WriteConfirmations {
           signature: key,
           error: false,
           result: stored,
+          record: recordOf(result),
         });
         return result;
       }
@@ -374,6 +461,7 @@ export class WriteConfirmations {
     try {
       const result = await run(write);
       if (grant && !used) {
+        unsent = grant.operation;
         throw new Error(
           "The program no longer requests the approved ERPNext change.",
         );
@@ -381,27 +469,16 @@ export class WriteConfirmations {
       return result;
     } catch (error) {
       if (error instanceof NeedApproval) return error.result;
-      if (error instanceof SuspendCodeMode) throw error;
       // A replay re-runs the program's reads against records that earlier
       // approvals already changed, so it can fail before it reaches those
-      // writes again. Never let that read as "safe to rerun".
-      const { sent, failed } = outcomes(journal);
-      if (!sent.length && !failed.length) throw error;
-      throw new SuspendCodeMode(codeModeMessage(
-        "WRITE_APPLIED_THEN_FAILED",
-        `${
-          [
-            sent.length && `ERPNext already received ${sent.join(", ")}`,
-            failed.length &&
-            `${
-              failed.join(", ")
-            } failed after being sent and may have applied in part`,
-          ].filter(Boolean).join("; ")
-        } in this program, but the program could not finish (${
-          describeCause(error)
-        })`,
-        "Check these records in ERPNext before retrying, and do not repeat these writes",
-      ));
+      // writes again. Never let that read as "safe to rerun". The journal,
+      // not the last write the caller saw, says what was sent.
+      if (error instanceof SuspendCodeMode) {
+        if (!(error instanceof ProgramFailedAfterWrite)) throw error;
+        throw appliedThenFailed(journal, describeCause(error.cause), unsent) ??
+          error;
+      }
+      throw appliedThenFailed(journal, describeCause(error), unsent) ?? error;
     }
   }
 }

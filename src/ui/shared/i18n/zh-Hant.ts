@@ -15,6 +15,7 @@ export const zhHant: Record<string, string> = {
   "code_mode.confirm_change": "確認 ERPNext 變更",
   "code_mode.approve": "核准",
   "code_mode.waiting": "正在等待 ERPNext 回應…",
+  "code_mode.applied_before": "此程式已套用：",
   "code_mode.snippet_updated": "程式碼片段已更新",
   "code_mode.move_panel": "移動{name}",
   "code_mode.layout_pending": "正在準備版面配置，以供下一則訊息使用…",

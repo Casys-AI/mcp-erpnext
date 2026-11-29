@@ -2,6 +2,7 @@ import { assert, assertEquals } from "@std/assert";
 import { createPanelContexts } from "@mcpview/compose/code-mode/board";
 import {
   createWriteOutcomePublisher,
+  interruptedApproval,
   writeOutcomeContext,
 } from "./write-outcome.ts";
 
@@ -110,4 +111,18 @@ Deno.test("overlapping confirmations both stay in the model context", async () =
   delivery.abort();
   await contexts.clear();
   assertEquals(sent.at(-1)?.structuredContent, {});
+});
+
+Deno.test("an interrupted approval names every applied write and the one never sent", () => {
+  const context = writeOutcomeContext(
+    interruptedApproval(
+      ["erpnext_doc_create", "erpnext_doc_update"],
+      "erpnext_doc_submit",
+    ),
+  );
+  const { status, code, message } =
+    context.structuredContent.erpnextWriteOutcome;
+  assertEquals([status, code], ["failed", "WRITE_APPLIED_THEN_FAILED"]);
+  assert(message.includes("erpnext_doc_create, erpnext_doc_update"));
+  assert(message.includes("erpnext_doc_submit was not sent"));
 });

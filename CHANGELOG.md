@@ -27,6 +27,27 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 - Errors that carry their code and recovery as properties, such as Buy capture
   errors, keep them in tool results and inside programs: a program's `catch`
   receives an `Error` with `code` and `recovery`.
+- **Breaking (4.0 beta):** a tool failure inside a program now rejects with an
+  `Error`, where it used to reject with a string. A saved snippet that treats
+  the rejection as text, such as `catch (e) { return e.includes("x") }`, fails
+  with `PROGRAM_FAILED: not a function`. Read `e.message` for the text and
+  `e.code` / `e.recovery` for the code and the recovery instead. The contract is
+  not versioned: re-save snippets that read the rejection as a string.
+- A terminal error after approved writes lists every write of the program, with
+  the record the receipt names (`erpnext_doc_update (Task TASK-1)`), the writes
+  that failed after being sent and may have applied in part, and the approved
+  write that was never sent. This includes a replay that plans different
+  operations than the ones approved: the agent is told to check ERPNext before
+  proposing another run, not to restart. A write the handler rejected before any
+  request left for ERPNext is reported as rejected, not as sent.
+- When a new result replaces the app before a later write is decided, the writes
+  already approved are reported to the model, and the prompt of a follow-up
+  write lists them. Context updates keep to the formats the host advertises, so
+  a text-only or structured-only host still receives the outcome.
+- Argument serialization cannot exceed the call budget, and a blank program
+  fails with `PROGRAM_FAILED` instead of an uncoded message.
+- The npm job publishes the tarball that passed the smoke and notices checks
+  instead of rebuilding it.
 - CI runs the installed-package Code Mode smoke and the third-party notices
   check on every pull request and before publishing to JSR or npm. The smoke
   accepts a stable version on the `latest` channel.

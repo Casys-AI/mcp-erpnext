@@ -20,6 +20,17 @@ const MAX_JSON = 1024 * 1024;
 /** A trusted host suspension bypasses guest catch handlers and destroys this VM. */
 export class SuspendCodeMode extends Error {}
 
+/**
+ * The program or its views failed after an approved write reached ERPNext.
+ * `cause` is the original failure: a caller that keeps a journal of the
+ * approved writes rebuilds the message from it, so every write is reported.
+ */
+export class ProgramFailedAfterWrite extends SuspendCodeMode {
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
+  }
+}
+
 export interface SelectedErpResult<T> {
   readonly native: T;
   readonly name: string;
@@ -56,8 +67,10 @@ export async function runCodeProgram<T extends { readonly data: unknown }>(
   params: Record<string, unknown> = {},
 ): Promise<ProgramResult<T>> {
   if (typeof code !== "string" || !code.trim() || code.length > MAX_CODE) {
-    throw new Error(
-      "Supply a JavaScript function body of at most 16,384 characters.",
+    throw new CodeModeError(
+      "PROGRAM_FAILED",
+      "Supply a JavaScript function body of at most 16,384 characters",
+      { recovery: PROGRAM_RECOVERY },
     );
   }
   engine ??= newQuickJSWASMModuleFromVariant(variant);
@@ -185,6 +198,7 @@ export async function runCodeProgram<T extends { readonly data: unknown }>(
       // program never awaits is never sent, whatever it awaits afterwards.
       const declared = new Map<number, DeclaredCall>();
       let nextCall = 0;
+      let slots = 0;
       /**
        * Validate and detach a call when the program creates it, so a later
        * edit of its argument object cannot change what is sent.
@@ -195,8 +209,10 @@ export async function runCodeProgram<T extends { readonly data: unknown }>(
         fromInput: boolean,
       ): number {
         // Count at creation: each declared call holds detached arguments (up
-        // to the JSON limit) in the host, consumed or not.
-        if (nextCall >= MAX_CALLS) throw callLimit();
+        // to the JSON limit) in the host, consumed or not. The slot is taken
+        // before any guest code runs (a toJSON in the arguments can declare
+        // calls itself) and given back if this declaration fails.
+        if (slots >= MAX_CALLS) throw callLimit();
         if (!nameHandle || vm.typeof(nameHandle) !== "string") {
           throw new Error("Use erp.call(name, args).");
         }
@@ -209,19 +225,27 @@ export async function runCodeProgram<T extends { readonly data: unknown }>(
           throw new Error("Use erp.call(name, args).");
         }
         const name = vm.getString(nameHandle);
-        // External inputs such as attachments stay in the host until sent.
-        const args = fromInput ? input : fromGuest(argsHandle!);
-        if (typeof args !== "object" || args === null || Array.isArray(args)) {
-          throw new Error("Expected an argument object.");
+        slots++;
+        try {
+          // External inputs such as attachments stay in the host until sent.
+          const args = fromInput ? input : fromGuest(argsHandle!);
+          if (
+            typeof args !== "object" || args === null || Array.isArray(args)
+          ) {
+            throw new Error("Expected an argument object.");
+          }
+          const id = nextCall++;
+          declared.set(id, {
+            name,
+            mutating: mutations.has(name),
+            args: args as Record<string, unknown>,
+            fromInput,
+          });
+          return id;
+        } catch (error) {
+          slots--;
+          throw error;
         }
-        const id = nextCall++;
-        declared.set(id, {
-          name,
-          mutating: mutations.has(name),
-          args: args as Record<string, unknown>,
-          fromInput,
-        });
-        return id;
       }
       // Both bindings enter the same queue, budget and authorization path.
       function enqueue(id: number): QuickJSHandle {

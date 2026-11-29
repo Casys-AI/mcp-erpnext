@@ -1,6 +1,10 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import type { ToolHandlerContext } from "@mcpview/server";
-import { type Operation, WriteConfirmations } from "./confirmation.ts";
+import {
+  markNotSent,
+  type Operation,
+  WriteConfirmations,
+} from "./confirmation.ts";
 import { CodeModeError } from "./errors.ts";
 import { SuspendCodeMode } from "./sandbox.ts";
 import { parseToolInputError } from "../tools/errors.ts";
@@ -250,13 +254,14 @@ Deno.test("a declined write tells the agent which approved writes already reache
   assertEquals(error.code, "CHANGE_CANCELLED");
   assertEquals(error.context, {
     declined: "erpnext_doc_submit",
-    sent: ["erpnext_doc_create"],
+    sent: ["erpnext_doc_create (SINV-1)"],
     failed: [],
+    rejected: [],
   });
   assertEquals(parseToolInputError(error.message)?.code, "CHANGE_CANCELLED");
   assert(
     error.message.includes(
-      "Already sent to ERPNext in this program: erpnext_doc_create",
+      "Already sent to ERPNext in this program: erpnext_doc_create (SINV-1)",
     ),
   );
   assertEquals(writes, ["create"]);
@@ -283,6 +288,7 @@ Deno.test("a declined write tells the agent which approved writes already reache
     declined: "erpnext_doc_cancel",
     sent: [],
     failed: [],
+    rejected: [],
   });
   assert(declined.message.includes("No ERPNext change was made"));
 });
@@ -328,6 +334,7 @@ Deno.test("a write that failed after reaching ERPNext is never reported as no ch
     declined: "erpnext_task_assign",
     sent: [],
     failed: ["erpnext_task_create"],
+    rejected: [],
   });
   assert(
     error.message.includes(
@@ -367,4 +374,166 @@ Deno.test("a program that fails after an approved write tells the agent not to r
   assert(parsed?.message.includes("INVALID_INPUT: SINV-1 is not a draft"));
   assert(!parsed?.message.includes("Pick a draft"));
   assertEquals(creates, 1);
+});
+
+/** Drive a form-rail program through each approval, returning the last answer. */
+async function approveAll(
+  _flow: WriteConfirmations,
+  program: (ctx: ToolHandlerContext) => Promise<unknown>,
+  approvals: number,
+) {
+  const alice = http("alice", true);
+  let answer = await program(alice);
+  for (let i = 0; i < approvals; i++) {
+    answer = await program({
+      ...alice,
+      retryVerified: true,
+      inputResponses: { [formId(answer)]: yes },
+    });
+  }
+  return answer;
+}
+
+Deno.test("a replay that drifts after a committed write reports it and the write that was never sent", async () => {
+  const flow = new WriteConfirmations();
+  let description = "before";
+  const sent: string[] = [];
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, false, async (write) => {
+      // Reads the record, then appends to it: the replay sees the append.
+      await write(
+        { name: "erpnext_doc_update", args: { text: `${description}+x` } },
+        async () => {
+          sent.push("update");
+          description += "+x";
+          return { data: { doctype: "Task", name: "TASK-1" } };
+        },
+      );
+      return await write(
+        { name: "erpnext_doc_create", args: { doctype: "ToDo" } },
+        async () => {
+          sent.push("create");
+          return {};
+        },
+      );
+    });
+  const first = formId(await program(http("alice", true)));
+  const second = formId(
+    await program({
+      ...http("alice", true),
+      retryVerified: true,
+      inputResponses: { [first]: yes },
+    }),
+  );
+  const error = await assertRejects(
+    () =>
+      program({
+        ...http("alice", true),
+        retryVerified: true,
+        inputResponses: { [second]: yes },
+      }),
+    SuspendCodeMode,
+  );
+  const parsed = parseToolInputError(error.message);
+  assertEquals(parsed?.code, "WRITE_APPLIED_THEN_FAILED");
+  assert(
+    parsed?.message.includes(
+      "ERPNext already received erpnext_doc_update (Task TASK-1)",
+    ),
+  );
+  assert(
+    parsed?.message.includes("erpnext_doc_create was approved but never sent"),
+  );
+  assert(parsed?.recovery.includes("do not repeat"));
+  assert(!error.message.includes("Restart to confirm"));
+  assertEquals(sent, ["update"]);
+});
+
+Deno.test("a terminal error reports every approved write with its record, not only the last", async () => {
+  const flow = new WriteConfirmations();
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, false, async (write) => {
+      await write(
+        { name: "erpnext_doc_create", args: { doctype: "ToDo" } },
+        async () => ({ data: { doctype: "ToDo", name: "TODO-1" } }),
+      );
+      try {
+        await write(
+          { name: "erpnext_task_create", args: { project: "P" } },
+          async () => {
+            throw new Error("assignment failed after the task was created");
+          },
+        );
+      } catch (error) {
+        if (error instanceof SuspendCodeMode) throw error;
+      }
+      await write(
+        { name: "erpnext_doc_update", args: { name: "TODO-1" } },
+        async () => ({ data: { doctype: "ToDo", name: "TODO-1" } }),
+      );
+      throw new Error("summary could not be built");
+    });
+  const error = await assertRejects(
+    async () => await approveAll(flow, program, 3),
+    SuspendCodeMode,
+  );
+  const message = parseToolInputError(error.message)?.message ?? "";
+  assert(message.includes("erpnext_doc_create (ToDo TODO-1)"));
+  assert(message.includes("erpnext_doc_update (ToDo TODO-1)"));
+  assert(
+    message.includes(
+      "erpnext_task_create failed after being sent and may have applied in part",
+    ),
+  );
+  assert(message.includes("summary could not be built"));
+});
+
+Deno.test("a write rejected before any request is not reported as sent", async () => {
+  const flow = new WriteConfirmations();
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, false, async (write) => {
+      try {
+        await write(
+          { name: "erpnext_task_create", args: { project: "P", subject: "" } },
+          async () => {
+            const error = new Error(
+              "[erpnext_task_create] 'subject' is required",
+            );
+            markNotSent(error);
+            throw error;
+          },
+        );
+      } catch (error) {
+        if (error instanceof SuspendCodeMode) throw error;
+      }
+      return await write(named("erpnext_doc_cancel"), async () => ({}));
+    });
+  const named = (name: string): Operation => ({ name, args: { doc: "X" } });
+  const alice = http("alice", true);
+  const first = formId(await program(alice));
+  const second = formId(
+    await program({
+      ...alice,
+      retryVerified: true,
+      inputResponses: { [first]: yes },
+    }),
+  );
+  const error = await assertRejects(
+    () =>
+      program({
+        ...alice,
+        retryVerified: true,
+        inputResponses: { [second]: { action: "decline" } },
+      }),
+    CodeModeError,
+  );
+  assertEquals(error.context, {
+    declined: "erpnext_doc_cancel",
+    sent: [],
+    failed: [],
+    rejected: ["erpnext_task_create"],
+  });
+  assert(!error.message.includes("Sent but failed"));
+  assert(error.message.includes("Rejected before reaching ERPNext"));
+  assert(error.message.includes("No ERPNext change was made"));
 });

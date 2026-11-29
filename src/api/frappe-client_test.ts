@@ -9,6 +9,7 @@
 
 import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import {
+  dispatchedRequestCount,
   FrappeAPIError,
   FrappeClient,
   getFrappeClient,
@@ -183,6 +184,23 @@ Deno.test("FrappeClient - sends correct auth header", async () => {
   assertEquals(capturedHeaders["authorization"], "token test-key:test-secret");
 
   globalThis.fetch = original;
+});
+
+Deno.test("FrappeClient - counts a request when it leaves, not when it is rejected locally", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = () =>
+    Promise.resolve(
+      new Response(JSON.stringify({ data: [] }), {
+        headers: { "content-type": "application/json" },
+      }),
+    );
+  try {
+    const before = dispatchedRequestCount();
+    await makeClient().list("Customer");
+    assertEquals(dispatchedRequestCount(), before + 1);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 // ── list() ────────────────────────────────────────────────────────────────────

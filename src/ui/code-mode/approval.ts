@@ -35,6 +35,21 @@ export interface WriteApprovalOptions {
    * `needsAnotherApproval` is true when the answer asks for a further write.
    */
   onLateResult?(result: HostResult, needsAnotherApproval: boolean): void;
+  /**
+   * The dialog closed while a later write of the same program awaited its
+   * decision. `applied` lists the writes the user had already approved and
+   * ERPNext had completed; `awaiting` is the one that was never decided.
+   */
+  onInterrupted?(applied: readonly string[], awaiting: string): void;
+}
+
+/** At most this many earlier writes are named in a follow-up prompt. */
+const MAX_LISTED = 5;
+
+function summary(applied: readonly string[]): string {
+  const shown = applied.slice(-MAX_LISTED);
+  const hidden = applied.length - shown.length;
+  return `${hidden > 0 ? `… (+${hidden}) ` : ""}${shown.join(", ")}`;
 }
 
 export function createWriteApproval(
@@ -51,6 +66,7 @@ export function createWriteApproval(
   async function ask(
     request: WriteConfirmation,
     signal: AbortSignal,
+    applied: readonly string[],
   ): Promise<HostResult> {
     signal.throwIfAborted();
     close?.();
@@ -62,6 +78,12 @@ export function createWriteApproval(
       operation.textContent = request.operation;
       const args = document.createElement("pre");
       args.textContent = JSON.stringify(request.arguments, null, 2);
+      const earlier = document.createElement("p");
+      earlier.className = "erp-write-approval-applied";
+      earlier.textContent = applied.length
+        ? `${t("code_mode.applied_before")} ${summary(applied)}`
+        : "";
+      earlier.hidden = !applied.length;
       const status = document.createElement("p");
       status.setAttribute("role", "alert");
       const approve = document.createElement("button");
@@ -70,7 +92,15 @@ export function createWriteApproval(
       const cancel = document.createElement("button");
       cancel.type = "button";
       cancel.textContent = t("common.cancel");
-      panel.replaceChildren(title, operation, args, status, approve, cancel);
+      panel.replaceChildren(
+        title,
+        earlier,
+        operation,
+        args,
+        status,
+        approve,
+        cancel,
+      );
       panel.hidden = false;
       root.inert = true;
       cancel.focus();
@@ -127,9 +157,24 @@ export function createWriteApproval(
     ): Promise<HostResult> {
       let current = result;
       let request = confirmationFrom(current);
+      // A decision that is answered with another request was an approval, and
+      // ERPNext completed that write before asking for the next one.
+      const applied: string[] = [];
       while (request) {
-        current = await ask(request, signal);
-        request = confirmationFrom(current);
+        try {
+          current = await ask(request, signal, applied);
+        } catch (error) {
+          if (
+            applied.length && error instanceof DOMException &&
+            error.name === "AbortError"
+          ) {
+            options.onInterrupted?.(applied, request.operation);
+          }
+          throw error;
+        }
+        const next = confirmationFrom(current);
+        if (next) applied.push(request.operation);
+        request = next;
       }
       return current;
     },

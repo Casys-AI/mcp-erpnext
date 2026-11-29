@@ -418,5 +418,11 @@ Deno.test("publish.yml wires the guard and exposes the maintenance choice", () =
   const recheck = workflow.indexOf("release-guard.mjs tag");
   assert(recheck > 0);
   assert(recheck < workflow.indexOf("npm dist-tag add"));
-  assert(recheck < workflow.indexOf("npm publish --access public"));
+  // The npm job publishes the tarball that passed the gate, never a rebuild.
+  const publish = workflow.indexOf('npm publish "$TARBALL" --access public');
+  assert(recheck < publish);
+  assert(workflow.includes("name: npm-tarball"));
+  assert(
+    !workflow.slice(workflow.indexOf("publish-npm:")).includes("build-node.sh"),
+  );
 });

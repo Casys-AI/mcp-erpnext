@@ -405,3 +405,44 @@ Deno.test("a program that only starts a write reports it unsent rather than a se
   );
   assertEquals(error.code, "UNAWAITED_CALLS");
 });
+
+Deno.test("argument serialization cannot spend more declaration slots than the budget", async () => {
+  // One slot is left; a toJSON in the arguments takes it. The outer call was
+  // checked before serialization, so it used to be stored as a 13th call.
+  assertEquals(
+    await runCodeProgram(
+      `
+      for (let i = 0; i < 11; i++) erp.call("read", {});
+      let code = null;
+      try {
+        erp.call("read", { toJSON() { erp.call("read", {}); return {}; } });
+      } catch (e) { code = e.code; }
+      return code;
+    `,
+      [],
+      read,
+    ),
+    { value: "CALL_LIMIT" },
+  );
+  // A declaration that fails gives its slot back.
+  assertEquals(
+    await runCodeProgram(
+      `
+      for (let i = 0; i < 11; i++) erp.call("read", {});
+      try { erp.call("read", { toJSON() { throw new Error("no"); } }); } catch {}
+      erp.call("read", {});
+      return "ok";
+    `,
+      [],
+      read,
+    ),
+    { value: "ok" },
+  );
+});
+
+Deno.test("whitespace-only code leaves the sandbox with a code and a recovery", async () => {
+  const error = await assertRejects(() => runCodeProgram("   ", [], read));
+  const parsed = parseToolInputError((error as Error).message);
+  assertEquals(parsed?.code, "PROGRAM_FAILED");
+  assertEquals(typeof parsed?.recovery, "string");
+});

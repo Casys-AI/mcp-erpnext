@@ -391,6 +391,16 @@ export function normalizeFrappeSiteUrl(baseUrl: string): string {
   return `${url.protocol}//${url.host}${path}`;
 }
 
+let requestsDispatched = 0;
+
+/**
+ * How many requests have left for ERPNext in this process. A caller that sees
+ * the count unchanged around a failed call knows nothing was sent.
+ */
+export function dispatchedRequestCount(): number {
+  return requestsDispatched;
+}
+
 export class FrappeAPIError extends Error {
   /**
    * @param message - Human-readable error description
@@ -631,6 +641,7 @@ export class FrappeClient {
     const url = `${this.baseUrl}${path}`;
 
     let response: Response;
+    requestsDispatched++;
     try {
       response = await fetch(url, {
         method,

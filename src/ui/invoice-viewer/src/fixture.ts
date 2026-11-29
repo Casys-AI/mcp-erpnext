@@ -20,6 +20,8 @@ export const INVOICE_FIXTURE: InvoicePayload = {
     total_taxes_and_charges: 360,
     outstanding_amount: 2160,
     currency: "EUR",
+    // The version a submit or a cancel is guarded with (`expected_modified`).
+    modified: "2026-08-24 16:42:00",
     contact_email: "billing@acme.test",
     items: [
       {

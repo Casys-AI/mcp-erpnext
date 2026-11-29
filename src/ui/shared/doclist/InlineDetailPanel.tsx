@@ -6,11 +6,15 @@
 import { DisclosureChevron } from "@mcpview/components/preact/controls";
 import type { App } from "@modelcontextprotocol/ext-apps";
 import type { ComponentChildren } from "preact";
-import { useEffect, useLayoutEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ConfirmSheet, useConfirm } from "~/shared/confirm";
 import { usePollPause } from "~/shared/usePolledRead";
 import { AttachmentsSection } from "~/shared/document/AttachmentsSection.tsx";
 import { documentCapabilities } from "~/shared/document/capabilities.ts";
+import {
+  documentModifiedOf,
+  withExpectedModified,
+} from "~/shared/document/expected-modified.ts";
 import type {
   ContextInteractionTarget,
   DocumentContextController,
@@ -214,6 +218,8 @@ function InlineDocument({
   const t = useT();
   const confirm = useConfirm();
   const [actLoading, setActLoading] = useState<LifecycleAction | null>(null);
+  /** One submit or cancel at a time, whatever the render the click met. */
+  const actInFlightRef = useRef(false);
   // Nothing is read again while a submit or a cancel is under way.
   usePollPause(actLoading !== null);
   const [actFeedback, setActFeedback] = useState<LifecycleFeedback | null>(
@@ -330,17 +336,25 @@ function InlineDocument({
     }
   }, [confirm.pending, lifecycle.submit, lifecycle.cancel, confirmSnapshot]);
 
-  async function act(action: LifecycleAction) {
+  /**
+   * `expectedModified` is the `modified` of the document the user was looking
+   * at when the confirmation opened, not of whatever is held by now.
+   */
+  async function act(action: LifecycleAction, expectedModified: string | null) {
     if (fixture) return;
     const allowed = action === "submit"
       ? capabilities.canSubmit
       : capabilities.canCancel;
-    if (!allowed) return;
+    if (!allowed || actInFlightRef.current) return;
+    actInFlightRef.current = true;
     setActLoading(action);
     setActFeedback(null);
     const outcome = await onAction(
       action === "submit" ? "erpnext_doc_submit" : "erpnext_doc_cancel",
-      { doctype: envelope.doctype, name: envelope.name },
+      withExpectedModified(
+        { doctype: envelope.doctype, name: envelope.name },
+        expectedModified,
+      ),
     );
     setActFeedback(
       lifecycleOutcomeFeedback(
@@ -353,6 +367,7 @@ function InlineDocument({
         t,
       ),
     );
+    actInFlightRef.current = false;
     setActLoading(null);
   }
 
@@ -384,7 +399,9 @@ function InlineDocument({
                 documentSnapshot: confirmSnapshot,
                 amount: action === "submit" ? submitAmount : undefined,
                 translate: t,
-                onConfirm: () => void act(action),
+                onConfirm: (
+                  (seen) => () => void act(action, seen)
+                )(documentModifiedOf(envelope.document)),
               }),
             )}
         />

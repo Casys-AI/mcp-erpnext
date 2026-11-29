@@ -76,6 +76,8 @@ export const en: Record<string, string> = {
   "document.json": "Raw document JSON",
   "document.action.refresh_pending":
     "Change committed — refresh is still pending",
+  "document.action.changed":
+    "This document changed since it was shown — nothing was sent. Check the current values, then try again.",
   "document.company.general": "Company overview",
   "document.company.advanced": "Advanced settings",
   "document.company.field.company_name": "Name",

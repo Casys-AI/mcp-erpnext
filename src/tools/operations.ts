@@ -33,6 +33,13 @@ import {
   removeAssignment,
   validateAssignees,
 } from "./assignment.ts";
+import {
+  assertModifiedMatches,
+  EXPECTED_MODIFIED_NOTE,
+  EXPECTED_MODIFIED_PROPERTY,
+  parseExpectedModified,
+  verifyBeforeCancel,
+} from "./expected-modified.ts";
 import { allowedMethod } from "./method-allowlist.ts";
 import {
   DOC_LIST_DEFAULT_LIMIT,
@@ -536,7 +543,8 @@ export const operationsTools: ErpNextTool[] = [
     description:
       "Submit any ERPNext document (changes status from Draft to Submitted). " +
       "Applies to submittable DocTypes like Sales Order, Purchase Order, Sales Invoice, etc. " +
-      "Calls frappe.client.submit via the Frappe method API.",
+      "Calls frappe.client.submit via the Frappe method API." +
+      EXPECTED_MODIFIED_NOTE,
     category: "operations",
     inputSchema: {
       type: "object",
@@ -550,6 +558,7 @@ export const operationsTools: ErpNextTool[] = [
           type: "string",
           description: "Document name/ID to submit (e.g. 'SO-00001')",
         },
+        expected_modified: EXPECTED_MODIFIED_PROPERTY,
       },
       required: ["doctype", "name"],
     },
@@ -560,6 +569,10 @@ export const operationsTools: ErpNextTool[] = [
       if (!input.name) {
         throw new Error("[erpnext_doc_submit] 'name' is required");
       }
+      const expected = parseExpectedModified(
+        "erpnext_doc_submit",
+        input.expected_modified,
+      );
 
       return await withPiAccountHintsIfNeeded(input.doctype, async () => {
         // Fetch fresh doc first — frappe.client.submit requires `modified` for optimistic
@@ -569,6 +582,17 @@ export const operationsTools: ErpNextTool[] = [
           input.name as string,
           { skipCache: true },
         );
+        // The document compared is the document submitted: one read, so
+        // ERPNext's own `modified` lock covers what follows.
+        if (expected !== undefined) {
+          assertModifiedMatches(
+            "erpnext_doc_submit",
+            input.doctype as string,
+            input.name as string,
+            expected,
+            doc,
+          );
+        }
         const docWithDoctype = { ...doc, doctype: input.doctype as string };
         const patchedDoc = withRoundedTotalFallback(docWithDoctype);
         const result = await ctx.client.callMethod("frappe.client.submit", {
@@ -600,7 +624,8 @@ export const operationsTools: ErpNextTool[] = [
     description:
       "Cancel any ERPNext submitted document (changes status to Cancelled). " +
       "Applies to submittable DocTypes like Sales Order, Purchase Order, Sales Invoice, etc. " +
-      "Calls frappe.client.cancel via the Frappe method API.",
+      "Calls frappe.client.cancel via the Frappe method API." +
+      EXPECTED_MODIFIED_NOTE,
     category: "operations",
     inputSchema: {
       type: "object",
@@ -614,6 +639,7 @@ export const operationsTools: ErpNextTool[] = [
           type: "string",
           description: "Document name/ID to cancel (e.g. 'SO-00001')",
         },
+        expected_modified: EXPECTED_MODIFIED_PROPERTY,
       },
       required: ["doctype", "name"],
     },
@@ -624,6 +650,17 @@ export const operationsTools: ErpNextTool[] = [
       if (!input.name) {
         throw new Error("[erpnext_doc_cancel] 'name' is required");
       }
+      const expected = parseExpectedModified(
+        "erpnext_doc_cancel",
+        input.expected_modified,
+      );
+      await verifyBeforeCancel(
+        "erpnext_doc_cancel",
+        ctx.client,
+        input.doctype as string,
+        input.name as string,
+        expected,
+      );
 
       const result = await ctx.client.callMethod("frappe.client.cancel", {
         doctype: input.doctype as string,

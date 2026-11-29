@@ -75,6 +75,8 @@ export const ur: Record<string, string> = {
   "document.json": "اصل دستاویز JSON",
   "document.action.refresh_pending":
     "تبدیلی محفوظ ہو گئی — ریفریش ابھی باقی ہے",
+  "document.action.changed":
+    "دکھائے جانے کے بعد دستاویز بدل گئی — کچھ نہیں بھیجا گیا۔ موجودہ اقدار چیک کریں، پھر دوبارہ کوشش کریں۔",
   "document.company.general": "کمپنی کا تعارف",
   "document.company.advanced": "اعلیٰ ترتیبات",
   "document.company.field.company_name": "نام",

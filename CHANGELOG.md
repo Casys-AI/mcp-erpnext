@@ -4,6 +4,26 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 
 ## [Unreleased]
 
+- Submit and cancel can now refuse to act on a document that changed since you
+  read it. `erpnext_doc_submit`, `erpnext_doc_cancel`,
+  `erpnext_sales_order_submit`, `erpnext_sales_order_cancel` and
+  `erpnext_sales_invoice_submit` accept an optional `expected_modified`, the
+  `modified` value of the document as you saw it. If the document is different
+  when the action runs, including after a Code Mode confirmation, the call fails
+  with `DOCUMENT_CHANGED` and nothing is sent to ERPNext. For submit, ERPNext's
+  own lock also covers the instant that follows the check. Cancel cannot be
+  locked by ERPNext, so a change made between the check and the cancellation is
+  not caught. Without `expected_modified`, nothing changes.
+- In Code Mode, an approved write that is refused before anything reaches
+  ERPNext now keeps its own `[tool] CODE: … Recovery: …` message, followed by
+  what was not sent, instead of being wrapped in `PROGRAM_FAILED`.
+- The document, invoice and document-list viewers now use it: Submit and Cancel
+  send the version of the document you were looking at when you opened the
+  confirmation, in every viewer that offers them (including a followed invoice
+  and the detail of an open list row). If the document changed since it was
+  shown, the viewer says so ("nothing was sent"), reads the document again and
+  offers the action again. It is not reported as done and nothing stays locked.
+  A document shown without a `modified` value is still submitted as before.
 - All eight viewers (chart, document list, document, funnel, invoice, kanban,
   KPI and stock) now update automatically every 15 seconds while they are
   visible, and still on focus. The refresh button is unchanged. The update is

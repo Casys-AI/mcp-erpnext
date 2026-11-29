@@ -616,3 +616,20 @@ Deno.test("lifecycle : l'eyebrow de la confirmation est « DOCTYPE NOM », le m�
   assertEquals(invoice.includes("subject: data.name"), false);
   assertStringIncludes(invoice, "lifecycleConfirmSubject(doctype, data.name)");
 });
+
+Deno.test("lifecycle : un document modifié est un avertissement, ni un succès ni un résultat inconnu", () => {
+  const feedback = lifecycleOutcomeFeedback(
+    { documentChanged: true },
+    "Submitted",
+    en,
+  );
+  assertEquals(feedback.tone, "warn");
+  assertEquals(feedback.text, en("document.action.changed"));
+  assert(feedback.text !== "Submitted");
+  assert(feedback.text !== en("document.purchase_invoice.submit.unconfirmed"));
+  assert(feedback.text !== en("document.action.refresh_pending"));
+  assertEquals(
+    lifecycleOutcomeFeedback({ documentChanged: true }, "Soumis", fr).text,
+    fr("document.action.changed"),
+  );
+});

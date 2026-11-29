@@ -230,6 +230,8 @@ async function mount() {
   return {
     calls,
     of,
+    root: () => root,
+    click,
     reads: () => of(GET_TOOL),
     text: () => root.textContent ?? "",
     pauses: () => pauses.size,
@@ -1298,4 +1300,239 @@ withInvoice("a failed poll keeps the invoice on screen", async (viewer) => {
   await viewer.advance(15_000);
   await viewer.fail(viewer.reads()[0], new Error("down"));
   assert(viewer.text().includes("First"));
+});
+
+/* ── expected_modified: the version the user was looking at ──────────────── */
+
+const DOC_CANCEL = "erpnext_doc_cancel";
+const DOC_SUBMIT = "erpnext_doc_submit";
+const SEEN = "2026-08-24 16:42:00.123456";
+const NEWER = "2026-08-24 16:47:30.654321";
+const CHANGED_TEXT = "changed since it was shown";
+
+/** An invoice as ERPNext reads it: its version, state and total. */
+function versioned(
+  name: string,
+  modified: string | null,
+  party: string,
+  docstatus = 0,
+  grandTotal = 100,
+  overrides: Record<string, unknown> = {},
+) {
+  const value = payload(name, party, {
+    _availableTools: [...TOOLS, DOC_SUBMIT, DOC_CANCEL],
+    ...overrides,
+  });
+  Object.assign(value.data, {
+    docstatus,
+    status: docstatus === 0 ? "Draft" : "Unpaid",
+    grand_total: grandTotal,
+  });
+  if (modified !== null) Object.assign(value.data, { modified });
+  return data(value);
+}
+
+const refusal = (tool: string, name = "SINV-1") =>
+  ({
+    isError: true,
+    content: [{
+      type: "text",
+      text: `[${tool}] DOCUMENT_CHANGED: Sales Invoice ${name} changed ` +
+        `since you read it (expected_modified "${SEEN}", current modified ` +
+        `"${NEWER}"); nothing was sent to ERPNext. Recovery: reread the ` +
+        `document, then retry with the new modified value.`,
+    }],
+  }) as ToolResultPayload;
+
+async function cancelInvoice(viewer: Viewer) {
+  const button = viewer.root().querySelectorAll("button");
+  const open = [...button].find((b) =>
+    b.getAttribute("title") === "Cancel invoice"
+  );
+  assert(open, "missing button Cancel invoice");
+  await viewer.click(open);
+  const confirm = [...viewer.root().querySelectorAll("button")].find((b) =>
+    b.textContent?.trim() === "Cancel the invoice"
+  );
+  assert(confirm, "missing button Cancel the invoice");
+  await viewer.click(confirm);
+}
+
+/** Nothing is locked, pending or counted as sent. */
+function assertFreeAfterRefusal(viewer: Viewer, success: string) {
+  assertEquals(viewer.pauses(), 0, "no read-back pause");
+  assert(!viewer.text().includes("refresh failed"));
+  assert(!viewer.text().includes("unconfirmed"), "not an unknown outcome");
+  assert(!viewer.text().includes(success), "not a success");
+  for (const button of viewer.root().querySelectorAll("button")) {
+    const title = button.getAttribute("title");
+    if (title !== "Submit invoice" && title !== "Cancel invoice") continue;
+    assert(!button.hasAttribute("disabled"), `${title} is not disabled`);
+  }
+}
+
+test("a submit sends the modified of the invoice on screen", async (viewer) => {
+  await viewer.host(versioned("SINV-1", SEEN, "First"));
+  await viewer.submit();
+  assertEquals(viewer.of(SUBMIT_TOOL)[0].arguments, {
+    name: "SINV-1",
+    expected_modified: SEEN,
+  });
+});
+
+test("a generic submit sends the doctype, the name and the modified", async (viewer) => {
+  await viewer.host(versioned("SINV-1", SEEN, "First", 0, 100, {
+    _availableTools: [GET_TOOL, DOC_SUBMIT],
+  }));
+  await viewer.submit();
+  assertEquals(viewer.of(DOC_SUBMIT)[0].arguments, {
+    doctype: "Sales Invoice",
+    name: "SINV-1",
+    expected_modified: SEEN,
+  });
+});
+
+test("a cancel sends the modified of the invoice on screen", async (viewer) => {
+  await viewer.host(versioned("SINV-1", SEEN, "Posted", 1));
+  await cancelInvoice(viewer);
+  assertEquals(viewer.of(DOC_CANCEL)[0].arguments, {
+    doctype: "Sales Invoice",
+    name: "SINV-1",
+    expected_modified: SEEN,
+  });
+});
+
+test("an invoice with no modified is submitted as before", async (viewer) => {
+  await viewer.host(versioned("SINV-1", null, "First"));
+  await viewer.submit();
+  assertEquals(viewer.of(SUBMIT_TOOL)[0].arguments, { name: "SINV-1" });
+});
+
+test("a followed invoice sends its own modified, not the first one's", async (viewer) => {
+  await viewer.host(versioned("SINV-1", SEEN, "First"));
+  await viewer.follow("SINV-2");
+  await viewer.answer(
+    viewer.reads()[0],
+    versioned("SINV-2", NEWER, "Second"),
+  );
+  assert(viewer.text().includes("Second"));
+  await viewer.submit();
+  assertEquals(viewer.of(SUBMIT_TOOL)[0].arguments, {
+    name: "SINV-2",
+    expected_modified: NEWER,
+  });
+});
+
+test("a refused submit says nothing was sent, reads again, and offers the submit again", async (viewer) => {
+  await viewer.host(versioned("SINV-1", SEEN, "First", 0, 100));
+  await viewer.submit();
+  await viewer.answer(viewer.of(SUBMIT_TOOL)[0], refusal(SUBMIT_TOOL));
+  assert(viewer.text().includes(CHANGED_TEXT), viewer.text());
+  assert(viewer.text().toLowerCase().includes("nothing was sent"));
+  assertFreeAfterRefusal(viewer, "Submitted");
+  // Read at once: nothing was written, so nothing is waited for.
+  assertEquals(viewer.reads().length, 1);
+  assertEquals(viewer.reads()[0].arguments, { name: "SINV-1" });
+  await viewer.answer(
+    viewer.reads()[0],
+    versioned("SINV-1", NEWER, "Edited elsewhere", 0, 500),
+  );
+  assert(viewer.text().includes("Edited elsewhere"), "the new version shows");
+  assertFreeAfterRefusal(viewer, "Submitted");
+  assert(viewer.submitButton(), "the submit is offered again");
+  await viewer.submit();
+  assertEquals(viewer.of(SUBMIT_TOOL).length, 2);
+  assertEquals(viewer.of(SUBMIT_TOOL)[1].arguments.expected_modified, NEWER);
+});
+
+test("a poll in flight when the refusal arrives cannot leave the old version on screen", async (viewer) => {
+  await viewer.host(versioned("SINV-1", SEEN, "First", 0, 100));
+  await viewer.advance(15_000);
+  assertEquals(viewer.reads().length, 1, "a poll is in flight");
+  await viewer.submit();
+  await viewer.answer(viewer.of(SUBMIT_TOOL)[0], refusal(SUBMIT_TOOL));
+  // The poll started before the refusal: it is dropped and a new read starts.
+  assertEquals(viewer.reads().length, 2, "a reread of its own");
+  assert(viewer.reads()[0].signal?.aborted, "the old poll is dropped");
+  await viewer.answer(
+    viewer.reads()[0],
+    versioned("SINV-1", SEEN, "First", 0, 100),
+  );
+  await viewer.answer(
+    viewer.reads()[1],
+    versioned("SINV-1", NEWER, "Edited elsewhere", 0, 500),
+  );
+  assert(viewer.text().includes("Edited elsewhere"), "the new version shows");
+  await viewer.submit();
+  assertEquals(viewer.of(SUBMIT_TOOL)[1].arguments.expected_modified, NEWER);
+});
+
+test("a refused cancel says nothing was sent, reads again, and offers the cancel again", async (viewer) => {
+  await viewer.host(versioned("SINV-1", SEEN, "Posted", 1));
+  await cancelInvoice(viewer);
+  await viewer.answer(viewer.of(DOC_CANCEL)[0], refusal(DOC_CANCEL));
+  assert(viewer.text().includes(CHANGED_TEXT), viewer.text());
+  assertFreeAfterRefusal(viewer, "Cancelled");
+  assertEquals(viewer.reads().length, 1);
+  await viewer.answer(
+    viewer.reads()[0],
+    versioned("SINV-1", NEWER, "Posted again", 1),
+  );
+  assert(viewer.text().includes("Posted again"));
+  await cancelInvoice(viewer);
+  assertEquals(viewer.of(DOC_CANCEL).length, 2);
+  assertEquals(viewer.of(DOC_CANCEL)[1].arguments.expected_modified, NEWER);
+});
+
+test("a refusal on a followed invoice reads that invoice again", async (viewer) => {
+  await viewer.host(versioned("SINV-1", SEEN, "First"));
+  await viewer.follow("SINV-2");
+  await viewer.answer(
+    viewer.reads()[0],
+    versioned("SINV-2", SEEN, "Second"),
+  );
+  await viewer.submit();
+  await viewer.answer(
+    viewer.of(SUBMIT_TOOL)[0],
+    refusal(SUBMIT_TOOL, "SINV-2"),
+  );
+  assert(viewer.text().includes(CHANGED_TEXT), viewer.text());
+  assertEquals(viewer.reads().length, 2);
+  assertEquals(viewer.reads()[1].arguments, { name: "SINV-2" });
+  await viewer.answer(
+    viewer.reads()[1],
+    versioned("SINV-2", NEWER, "Second edited"),
+  );
+  assert(viewer.text().includes("Second edited"));
+  assert(viewer.submitButton(), "the submit is offered again");
+});
+
+test("a refused Purchase Invoice submit is neither a success nor an unknown outcome", async (viewer) => {
+  const pinv = (modified: string, party: string) => {
+    const value = versioned("PINV-1", modified, party, 0, 100, {
+      refreshRequest: { toolName: GET_TOOL, arguments: { name: "PINV-1" } },
+      _availableTools: [GET_TOOL, DOC_SUBMIT],
+    });
+    const body = value.structuredContent as {
+      data: Record<string, unknown>;
+    };
+    body.data.doctype = "Purchase Invoice";
+    delete body.data.customer;
+    body.data.supplier = party;
+    return value;
+  };
+  await viewer.host(pinv(SEEN, "Supplier one"));
+  await viewer.submit();
+  assertEquals(viewer.of(DOC_SUBMIT)[0].arguments, {
+    doctype: "Purchase Invoice",
+    name: "PINV-1",
+    expected_modified: SEEN,
+  });
+  await viewer.answer(viewer.of(DOC_SUBMIT)[0], refusal(DOC_SUBMIT, "PINV-1"));
+  assert(viewer.text().includes(CHANGED_TEXT), viewer.text());
+  assertFreeAfterRefusal(viewer, "Submitted");
+  assertEquals(viewer.reads().length, 1);
+  await viewer.answer(viewer.reads()[0], pinv(NEWER, "Supplier two"));
+  assert(viewer.text().includes("Supplier two"));
+  assert(viewer.submitButton(), "the submit is offered again");
 });

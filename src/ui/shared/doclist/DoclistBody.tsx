@@ -18,6 +18,7 @@ import type {
   ContextInteractionTarget,
   DocumentContextController,
 } from "../document/context-interaction.ts";
+import { documentChangedRefusal } from "../document/expected-modified.ts";
 import type { LifecycleOutcome } from "../document/lifecycle-actions.ts";
 import { interpretHostPurchaseInvoiceSubmit } from "../document/purchase-invoice.ts";
 import { documentModelOf } from "../document/model.ts";
@@ -592,6 +593,45 @@ export function DoclistBody(
     }
   }
 
+  /**
+   * A refused submit or cancel wrote nothing: the row is read again at once,
+   * with no pause, no hold and no write to read back, so the version that
+   * replaced the one shown is on screen and the action is offered again.
+   */
+  async function rereadRowAfterRefusal(
+    currentEnvelope: DocumentEnvelope,
+  ): Promise<void> {
+    if (!rowAction || !actionTargetIsCurrent(currentEnvelope)) return;
+    const currentId = currentEnvelope.name;
+    try {
+      const readBack = await app.callServerTool({
+        name: rowAction.toolName,
+        arguments: {
+          ...rowAction.extraArgs,
+          [rowAction.argName]: currentId,
+        },
+      }, { timeout: TOOL_CALL_TIMEOUT_MS });
+      if (!actionTargetIsCurrent(currentEnvelope)) return;
+      if (readBack.isError) throw new Error("document re-read failed");
+      const text = extractToolResultText(readBack);
+      if (!text) throw new Error("document re-read is empty");
+      const envelope = recordOf(JSON.parse(text), {
+        doctype: currentEnvelope.doctype,
+        name: currentId,
+      });
+      if (
+        !envelope || envelope.doctype !== currentEnvelope.doctype ||
+        envelope.name !== currentId
+      ) throw new Error("document envelope is invalid");
+      setExpanded({ id: currentId, data: envelope, loading: false });
+      onError(null);
+    } catch {
+      if (!actionTargetIsCurrent(currentEnvelope)) return;
+      // The refusal already said the shown version is old: say the read failed.
+      onError(t("doclist.error.load_details"));
+    }
+  }
+
   async function handleDetailAction(
     toolName: string,
     args: Record<string, unknown>,
@@ -623,6 +663,11 @@ export function DoclistBody(
         return { error: cause instanceof Error ? cause.message : null };
       }
       if (!actionTargetIsCurrent(actionEnvelope)) return false;
+      if (documentChangedRefusal(result)) {
+        // The message shows now; the new version follows when it is read.
+        void rereadRowAfterRefusal(actionEnvelope);
+        return { documentChanged: true };
+      }
       const decision = interpretHostPurchaseInvoiceSubmit(toolName, args, {
         result,
       });

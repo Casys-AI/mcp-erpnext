@@ -452,3 +452,148 @@ test("the open row is not polled while a submit waits for its answer", async (vi
   assertEquals(viewer.of(PO_GET).length, 1, "the submit is in flight");
   assertEquals(viewer.of(PO_LIST).length, 0);
 });
+
+/* ── expected_modified: the version the user was looking at ──────────────── */
+
+const DOC_CANCEL = "erpnext_doc_cancel";
+const SEEN = "2026-08-24 16:42:00.123456";
+const NEWER = "2026-08-24 16:47:30.654321";
+const CHANGED_TEXT = "changed since it was shown";
+
+/** The open row as ERPNext reads it, with the version and an amount. */
+const poVersion = (
+  modified: string | null,
+  docstatus: number,
+  grandTotal: number,
+) => {
+  const value = poRecord(docstatus) as {
+    structuredContent: {
+      data: Record<string, unknown>;
+      _availableTools: string[];
+    };
+  };
+  const body = value.structuredContent;
+  body.data.grand_total = grandTotal;
+  if (modified !== null) body.data.modified = modified;
+  body._availableTools = [PO_GET, DOC_SUBMIT, DOC_CANCEL];
+  return data(body);
+};
+
+async function openVersioned(
+  viewer: Viewer,
+  modified: string | null,
+  docstatus: number,
+  grandTotal = 100,
+) {
+  await viewer.host(poList(docstatus ? "To Receive" : "Draft"));
+  const row = viewer.root.querySelector("tbody [data-visual-item]") ??
+    viewer.root.querySelector("[data-visual-item]");
+  assert(row, "missing row");
+  await viewer.click(row);
+  if (!viewer.of(PO_GET).length) {
+    await viewer.click(row.querySelector("td") as Element);
+  }
+  await viewer.answer(
+    viewer.of(PO_GET)[0],
+    poVersion(modified, docstatus, grandTotal),
+  );
+}
+
+function press(viewer: Viewer, matches: (button: Element) => boolean) {
+  const button = viewer.buttons().find(matches);
+  assert(button, "missing button");
+  return viewer.click(button);
+}
+
+const requestAction = (viewer: Viewer, label: string) =>
+  press(viewer, (b) => b.getAttribute("aria-label") === label);
+const confirmAction = (viewer: Viewer, text: string) =>
+  press(viewer, (b) => b.textContent?.trim() === text);
+
+const refusal = (tool: string) =>
+  ({
+    isError: true,
+    content: [{
+      type: "text",
+      text: `[${tool}] DOCUMENT_CHANGED: Purchase Order PO-1 changed since ` +
+        `you read it (expected_modified "${SEEN}", current modified ` +
+        `"${NEWER}"); nothing was sent to ERPNext. Recovery: reread the ` +
+        `document, then retry with the new modified value.`,
+    }],
+  }) as ToolResultPayload;
+
+test("a row submit sends the modified of the row on screen", async (viewer) => {
+  await openVersioned(viewer, SEEN, 0);
+  await requestAction(viewer, "Submit document");
+  await confirmAction(viewer, "Submit the document");
+  assertEquals(viewer.of(DOC_SUBMIT)[0].arguments, {
+    doctype: "Purchase Order",
+    name: "PO-1",
+    expected_modified: SEEN,
+  });
+});
+
+test("a row cancel sends the modified of the row on screen", async (viewer) => {
+  await openVersioned(viewer, SEEN, 1);
+  await requestAction(viewer, "Cancel document");
+  await confirmAction(viewer, "Cancel the document");
+  assertEquals(viewer.of(DOC_CANCEL)[0].arguments, {
+    doctype: "Purchase Order",
+    name: "PO-1",
+    expected_modified: SEEN,
+  });
+});
+
+test("a row with no modified is submitted as before", async (viewer) => {
+  await openVersioned(viewer, null, 0);
+  await requestAction(viewer, "Submit document");
+  await confirmAction(viewer, "Submit the document");
+  assertEquals(viewer.of(DOC_SUBMIT)[0].arguments, {
+    doctype: "Purchase Order",
+    name: "PO-1",
+  });
+});
+
+test("a refused row submit says nothing was sent, reads the row again, and offers the submit again", async (viewer) => {
+  await openVersioned(viewer, SEEN, 0, 100);
+  await requestAction(viewer, "Submit document");
+  await confirmAction(viewer, "Submit the document");
+  await viewer.answer(viewer.of(DOC_SUBMIT)[0], refusal(DOC_SUBMIT));
+  assert(viewer.text().includes(CHANGED_TEXT), viewer.text());
+  assert(viewer.text().toLowerCase().includes("nothing was sent"));
+  // Read at once: nothing was written, so nothing is waited for.
+  assertEquals(viewer.pauses(), 0);
+  assertEquals(viewer.of(PO_GET).length, 2, "the row is read again");
+  assertEquals(viewer.of(PO_GET)[1].arguments, { name: "PO-1" });
+  await viewer.answer(viewer.of(PO_GET)[1], poVersion(NEWER, 0, 500));
+  assert(viewer.text().includes("500"), "the new version is on screen");
+  assert(!viewer.text().includes("To Receive"), "not a success");
+  assert(!viewer.text().includes("refresh is still pending"));
+  assert(!viewer.text().includes("unconfirmed"));
+  const submit = viewer.buttons().find((b) =>
+    b.getAttribute("aria-label") === "Submit document"
+  );
+  assert(submit, "the submit is offered again");
+  assert(!submit.hasAttribute("disabled"), "not locked");
+  await requestAction(viewer, "Submit document");
+  await confirmAction(viewer, "Submit the document");
+  assertEquals(viewer.of(DOC_SUBMIT).length, 2);
+  assertEquals(viewer.of(DOC_SUBMIT)[1].arguments.expected_modified, NEWER);
+});
+
+test("a refused row cancel says nothing was sent and offers the cancel again", async (viewer) => {
+  await openVersioned(viewer, SEEN, 1, 100);
+  await requestAction(viewer, "Cancel document");
+  await confirmAction(viewer, "Cancel the document");
+  await viewer.answer(viewer.of(DOC_CANCEL)[0], refusal(DOC_CANCEL));
+  assert(viewer.text().includes(CHANGED_TEXT), viewer.text());
+  assertEquals(viewer.pauses(), 0);
+  assertEquals(viewer.of(PO_GET).length, 2, "the row is read again");
+  await viewer.answer(viewer.of(PO_GET)[1], poVersion(NEWER, 1, 500));
+  assert(viewer.text().includes("500"), "the new version is on screen");
+  const cancel = viewer.buttons().find((b) =>
+    b.getAttribute("aria-label") === "Cancel document"
+  );
+  assert(cancel, "the cancel is offered again");
+  assert(!cancel.hasAttribute("disabled"), "not locked");
+});

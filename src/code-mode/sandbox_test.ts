@@ -1,4 +1,4 @@
-import { assertEquals, assertRejects } from "@std/assert";
+import { assert, assertEquals, assertRejects } from "@std/assert";
 import { runCodeProgram, SuspendCodeMode } from "./sandbox.ts";
 import { parseToolInputError } from "../tools/errors.ts";
 import { CodeModeError } from "./errors.ts";
@@ -445,4 +445,31 @@ Deno.test("whitespace-only code leaves the sandbox with a code and a recovery", 
   const parsed = parseToolInputError((error as Error).message);
   assertEquals(parsed?.code, "PROGRAM_FAILED");
   assertEquals(typeof parsed?.recovery, "string");
+});
+
+Deno.test("a serialization error that says interrupted is not reported as a timeout", async () => {
+  const error = await assertRejects(() =>
+    runCodeProgram(
+      `return { toJSON() { throw new Error("Export interrupted by user"); } };`,
+      [],
+      read,
+    )
+  );
+  const parsed = parseToolInputError((error as Error).message);
+  assertEquals(parsed?.code, "PROGRAM_FAILED");
+  assert(parsed?.message.includes("Export interrupted by user"));
+});
+
+Deno.test("a real budget interrupt during serialization is still a timeout", async () => {
+  const error = await assertRejects(() =>
+    runCodeProgram(
+      `return { toJSON() { for (;;) {} } };`,
+      [],
+      read,
+    )
+  );
+  assertEquals(
+    parseToolInputError((error as Error).message)?.code,
+    "PROGRAM_TIMEOUT",
+  );
 });

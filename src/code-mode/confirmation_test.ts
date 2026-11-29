@@ -6,7 +6,7 @@ import {
   WriteConfirmations,
 } from "./confirmation.ts";
 import { CodeModeError } from "./errors.ts";
-import { SuspendCodeMode } from "./sandbox.ts";
+import { runCodeProgram, SuspendCodeMode } from "./sandbox.ts";
 import { parseToolInputError } from "../tools/errors.ts";
 
 const source = { name: "execute", args: { code: "fixture program" } };
@@ -536,4 +536,299 @@ Deno.test("a write rejected before any request is not reported as sent", async (
   assert(!error.message.includes("Sent but failed"));
   assert(error.message.includes("Rejected before reaching ERPNext"));
   assert(error.message.includes("No ERPNext change was made"));
+});
+
+const todo = (n: number): Operation => ({
+  name: "erpnext_doc_create",
+  args: { doctype: "ToDo", n },
+});
+const created = (name: string) => async () => ({
+  data: { doctype: "ToDo", name },
+});
+
+Deno.test("a receipt too large for the sandbox still names every committed write and its record", async () => {
+  const flow = new WriteConfirmations();
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, false, (write) =>
+      runCodeProgram(
+        `await erp.call("erpnext_doc_create", { n: 1 });
+         return await erp.call("erpnext_doc_create", { n: 2 });`,
+        [],
+        async (name, args) => {
+          const data = await write(
+            { name, args },
+            async () =>
+              args.n === 1 ? { data: { doctype: "ToDo", name: "TODO-1" } } : {
+                data: {
+                  doctype: "ToDo",
+                  name: "TODO-2",
+                  blob: "x".repeat(1024 * 1024 + 1),
+                },
+              },
+          );
+          return data as { data: unknown };
+        },
+        new Set(["erpnext_doc_create"]),
+      ));
+  const error = await assertRejects(
+    async () => await approveAll(flow, program, 2),
+    SuspendCodeMode,
+  );
+  const parsed = parseToolInputError(error.message);
+  assertEquals(parsed?.code, "WRITE_APPLIED_THEN_FAILED");
+  assert(parsed?.message.includes("erpnext_doc_create (ToDo TODO-1)"));
+  assert(parsed?.message.includes("erpnext_doc_create (ToDo TODO-2)"));
+  assert(parsed?.recovery.includes("do not repeat"));
+});
+
+Deno.test("a receipt too large to keep is journaled and reported with its record", async () => {
+  const flow = new WriteConfirmations();
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, false, async (write) => {
+      await write(todo(1), created("TODO-1"));
+      return await write(todo(2), async () => ({
+        data: {
+          doctype: "ToDo",
+          name: "TODO-2",
+          blob: "x".repeat(17 * 1024 * 1024),
+        },
+      }));
+    });
+  const error = await assertRejects(
+    async () => await approveAll(flow, program, 2),
+    SuspendCodeMode,
+  );
+  const message = parseToolInputError(error.message)?.message ?? "";
+  assert(message.includes("erpnext_doc_create (ToDo TODO-1)"));
+  assert(message.includes("erpnext_doc_create (ToDo TODO-2)"));
+  assert(message.includes("too large to keep"));
+});
+
+Deno.test("capacity reached after a committed write never advises retrying the program", async () => {
+  const flow = new WriteConfirmations();
+  let filled = false;
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, false, async (write) => {
+      await write(todo(1), created("TODO-1"));
+      if (!filled) {
+        filled = true;
+        // Other principals take every pending slot after the first commit.
+        for (let i = 0; i < 128; i++) {
+          await flow.run(
+            http(`user-${i}`, true),
+            source,
+            false,
+            (other) => other(todo(1), created("X")),
+          );
+        }
+      }
+      return await write(todo(2), created("TODO-2"));
+    });
+  const alice = http("alice", true);
+  const first = formId(await program(alice));
+  const error = await assertRejects(
+    () =>
+      program({
+        ...alice,
+        retryVerified: true,
+        inputResponses: { [first]: yes },
+      }),
+    SuspendCodeMode,
+  );
+  const parsed = parseToolInputError(error.message);
+  assertEquals(parsed?.code, "WRITE_APPLIED_THEN_FAILED");
+  assert(parsed?.message.includes("erpnext_doc_create (ToDo TODO-1)"));
+  assert(
+    parsed?.message.includes("erpnext_doc_create was requested but never sent"),
+  );
+  assert(!error.message.includes("Retry after"), error.message);
+  assert(parsed?.recovery.includes("do not repeat"));
+});
+
+Deno.test("an early replay failure after earlier writes also reports the newly approved write as unsent", async () => {
+  const flow = new WriteConfirmations();
+  let reads = 0;
+  const sent: string[] = [];
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, false, async (write) => {
+      // A dependency read that fails on the third run of the program.
+      if (++reads === 3) throw new Error("404 dependency is gone");
+      await write(todo(1), async () => {
+        sent.push("create");
+        return { data: { doctype: "ToDo", name: "TODO-1" } };
+      });
+      return await write(todo(2), async () => {
+        sent.push("update");
+        return {};
+      });
+    });
+  const alice = http("alice", true);
+  const first = formId(await program(alice));
+  const second = formId(
+    await program({
+      ...alice,
+      retryVerified: true,
+      inputResponses: { [first]: yes },
+    }),
+  );
+  const error = await assertRejects(
+    () =>
+      program({
+        ...alice,
+        retryVerified: true,
+        inputResponses: { [second]: yes },
+      }),
+    SuspendCodeMode,
+  );
+  const parsed = parseToolInputError(error.message);
+  assertEquals(parsed?.code, "WRITE_APPLIED_THEN_FAILED");
+  assert(parsed?.message.includes("erpnext_doc_create (ToDo TODO-1)"));
+  assert(
+    parsed?.message.includes("erpnext_doc_create was approved but never sent"),
+  );
+  assertEquals(sent, ["create"]);
+});
+
+Deno.test("a replay that fails before the first approved write says that it was never sent", async () => {
+  const flow = new WriteConfirmations();
+  let read = 0;
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, false, async (write) => {
+      if (++read > 1) throw new Error("404 dependency is gone");
+      return await write(todo(1), created("TODO-1"));
+    });
+  const alice = http("alice", true);
+  const first = formId(await program(alice));
+  const error = await assertRejects(
+    () =>
+      program({
+        ...alice,
+        retryVerified: true,
+        inputResponses: { [first]: yes },
+      }),
+    SuspendCodeMode,
+  );
+  const parsed = parseToolInputError(error.message);
+  assert(
+    parsed?.message.includes("erpnext_doc_create was approved but never sent"),
+  );
+  assert(parsed?.message.includes("404 dependency is gone"));
+  assert(parsed?.message.includes("No write reached ERPNext"));
+});
+
+Deno.test("a follow-up prompt carries the journal status of every earlier write", async () => {
+  const flow = new WriteConfirmations();
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, true, async (write) => {
+      try {
+        await write(
+          { name: "erpnext_task_create", args: { subject: "" } },
+          async () => {
+            const error = new Error(
+              "[erpnext_task_create] 'subject' is required",
+            );
+            markNotSent(error);
+            throw error;
+          },
+        );
+      } catch (error) {
+        if (error instanceof SuspendCodeMode) throw error;
+      }
+      return await write(todo(2), created("TODO-2"));
+    });
+  const run = (_entry: Operation, ctx: ToolHandlerContext) => program(ctx);
+  const alice = http("alice");
+  const first = appTicket(await program(alice));
+  const next = await flow.confirmInApp(
+    { ticket: first, decision: "approve" },
+    alice,
+    run,
+  ) as {
+    _meta: Record<string, { writes: unknown }>;
+  };
+  assertEquals(next._meta["io.casys/erpnext-write-confirmation"].writes, [
+    { operation: "erpnext_task_create", status: "rejected" },
+  ]);
+});
+
+Deno.test("an expired follow-up approval still reports what the program already committed", async () => {
+  let now = 0;
+  const flow = new WriteConfirmations(() => now);
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, true, async (write) => {
+      await write(todo(1), created("TODO-1"));
+      return await write(todo(2), created("TODO-2"));
+    });
+  const run = (_entry: Operation, ctx: ToolHandlerContext) => program(ctx);
+  const alice = http("alice");
+  const first = appTicket(await program(alice));
+  const second = appTicket(
+    await flow.confirmInApp({ ticket: first, decision: "approve" }, alice, run),
+  );
+  now += 300_001;
+  const error = await assertRejects(
+    () =>
+      flow.confirmInApp({ ticket: second, decision: "approve" }, alice, run),
+    Error,
+  );
+  const parsed = parseToolInputError(error.message);
+  assertEquals(parsed?.code, "WRITE_APPLIED_THEN_FAILED");
+  assert(parsed?.message.includes("erpnext_doc_create (ToDo TODO-1)"));
+  assert(parsed?.message.includes("never sent"));
+  // The summary is not an executable grant, owner-scoped and single-use.
+  await assertRejects(
+    () =>
+      flow.confirmInApp({ ticket: second, decision: "approve" }, alice, run),
+    Error,
+    "unavailable",
+  );
+  const third = appTicket(await program(alice));
+  now += 300_001;
+  await assertRejects(
+    () =>
+      flow.confirmInApp(
+        { ticket: third, decision: "approve" },
+        http("bob"),
+        run,
+      ),
+    Error,
+    "unavailable",
+  );
+});
+
+Deno.test("a flat receipt names its record in the cancellation", async () => {
+  const flow = new WriteConfirmations();
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, false, async (write) => {
+      await write(
+        {
+          name: "erpnext_doc_delete",
+          args: { doctype: "ToDo", name: "TODO-DELETED" },
+        },
+        async () => ({
+          content: [{ type: "text", text: "deleted" }],
+          structuredContent: { doctype: "ToDo", name: "TODO-DELETED" },
+        }),
+      );
+      return await write(todo(2), created("TODO-2"));
+    });
+  const alice = http("alice", true);
+  const first = formId(await program(alice));
+  const second = formId(
+    await program({
+      ...alice,
+      retryVerified: true,
+      inputResponses: { [first]: yes },
+    }),
+  );
+  const error = await assertRejects(
+    () =>
+      program({
+        ...alice,
+        retryVerified: true,
+        inputResponses: { [second]: { action: "decline" } },
+      }),
+    CodeModeError,
+  );
+  assertEquals(error.context.sent, ["erpnext_doc_delete (ToDo TODO-DELETED)"]);
 });

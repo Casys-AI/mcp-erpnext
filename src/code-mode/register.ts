@@ -23,7 +23,7 @@ import {
 } from "./confirmation.ts";
 import { STAGE_BOARD_LAYOUT_TOOL } from "./board-layout.ts";
 import { createCodeModeExecute } from "./execute.ts";
-import { dispatchedRequestCount } from "../api/frappe-client.ts";
+import { trackMutationDispatch } from "../api/frappe-client.ts";
 
 type CodeModeView = Pick<
   Parameters<typeof createCodeModeExecute>[0],
@@ -129,15 +129,14 @@ export function registerCodeModeTools(
     schemas.validateOrThrow(tool.name, args);
     if (tool.name === "erpnext_method_call") allowedMethod(args.method);
     const invoke = async () => {
-      const before = dispatchedRequestCount();
-      try {
-        return await handlers.get(tool.name)!(args, ctx);
-      } catch (error) {
-        // Approved writes run one at a time, so an unchanged count means the
-        // handler rejected the call before any request left for ERPNext.
-        if (dispatchedRequestCount() === before) markNotSent(error);
-        throw error;
-      }
+      // Track the writes this approved invocation dispatches itself: a failed
+      // preflight read (a GET) or an unrelated concurrent request never counts.
+      const outcome = await trackMutationDispatch(async () =>
+        await handlers.get(tool.name)!(args, ctx)
+      );
+      if (outcome.ok) return outcome.value;
+      if (!outcome.dispatched) markNotSent(outcome.error);
+      throw outcome.error;
     };
     if (
       tool.annotations?.readOnlyHint === true &&

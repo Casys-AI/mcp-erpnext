@@ -258,7 +258,9 @@ export function createCodeModeExecute(options: CodeModeExecuteOptions): {
     inputSchema: {
       type: "object",
       properties: {
-        code: { type: "string", minLength: 1, maxLength: 16_384 },
+        // No minLength: a blank program is answered with PROGRAM_FAILED and its
+        // recovery by the handler, not by an uncoded schema rejection.
+        code: { type: "string", maxLength: 16_384 },
         input: {
           type: "object",
           additionalProperties: true,

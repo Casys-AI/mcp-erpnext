@@ -422,6 +422,8 @@ Deno.test("publish.yml wires the guard and exposes the maintenance choice", () =
   const publish = workflow.indexOf('npm publish "$TARBALL" --access public');
   assert(recheck < publish);
   assert(workflow.includes("name: npm-tarball"));
+  // npm parses a bare `dir/file.tgz` as a GitHub shorthand: pass an absolute path.
+  assert(workflow.includes('TARBALL="$PWD/${TARBALLS[0]}"'));
   assert(
     !workflow.slice(workflow.indexOf("publish-npm:")).includes("build-node.sh"),
   );

@@ -38,6 +38,7 @@ import { supportedContextUpdate } from "./context-format.ts";
 import {
   createWriteOutcomePublisher,
   interruptedApproval,
+  lostDecision,
 } from "./write-outcome.ts";
 import { mountComponent } from "./mount.ts";
 import { SnippetPanel } from "./SnippetPanel.tsx";
@@ -95,16 +96,25 @@ const host = new App({ name: "ERPNext", version: "1.0.0" }, {});
 const approval = createWriteApproval(root, host, {
   // A decision sent before a new result replaced this view still reached the
   // server: report it to the model instead of dropping it.
-  onLateResult(result, needsAnotherApproval) {
+  onLateResult(result, next) {
     reportWriteOutcome(
-      needsAnotherApproval ? INTERRUPTED_APPROVAL : result,
+      // A further prompt nobody will answer: the server's journal says what
+      // the decided write did, and the pending one was never sent.
+      next ? interruptedApproval(next.writes, next.operation) : result,
       delivery.signal,
     );
   },
   // The user approved earlier writes, then a new result closed the prompt of a
-  // later one: no response is coming for it, so report what stands.
-  onInterrupted(applied, awaiting) {
-    reportWriteOutcome(interruptedApproval(applied, awaiting), delivery.signal);
+  // later one before any decision: report what stands and what was not sent.
+  onInterrupted(writes, awaiting) {
+    reportWriteOutcome(interruptedApproval(writes, awaiting), delivery.signal);
+  },
+  // A decision left, and its call failed instead of answering: unknown.
+  onDecisionLost(writes, operation, decision) {
+    reportWriteOutcome(
+      lostDecision(writes, operation, decision),
+      delivery.signal,
+    );
   },
 });
 const snippetRoot = document.createElement("div");
@@ -198,15 +208,6 @@ function resultText(result: HostResult): string {
  * Publish the outcome of an in-app confirmation to the model. It joins the
  * merged panel context and is dropped by the next delivery's clear.
  */
-const INTERRUPTED_APPROVAL: HostResult = {
-  isError: true,
-  content: [{
-    type: "text",
-    text:
-      "[execute] WRITE_APPLIED_THEN_FAILED: The user approved an ERPNext change, then a new result replaced this view before the next approval. Recovery: Check the record in ERPNext before running the program again.",
-  }],
-};
-
 // The delivery whose outcomes are in the model context, until a clear is acknowledged.
 let outcomeSignal: AbortSignal | undefined;
 const publishWriteOutcome = createWriteOutcomePublisher(panelContexts.forPanel);

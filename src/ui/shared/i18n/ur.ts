@@ -17,6 +17,9 @@ export const ur: Record<string, string> = {
   "code_mode.approve": "منظور کریں",
   "code_mode.waiting": "ERPNext کے جواب کا انتظار ہے…",
   "code_mode.applied_before": "اس پروگرام میں پہلے ہی لاگو ہو چکا ہے:",
+  "code_mode.failed_before":
+    "بھیجا گیا لیکن ناکام، ممکنہ طور پر جزوی طور پر لاگو:",
+  "code_mode.rejected_before": "مسترد، ERPNext کو کبھی نہیں بھیجا گیا:",
   "code_mode.snippet_updated": "اسنیپٹ اپ ڈیٹ ہو گیا",
   "code_mode.move_panel": "{name} کو منتقل کریں",
   "code_mode.layout_pending": "اگلے پیغام کے لیے ترتیب تیار کی جا رہی ہے…",

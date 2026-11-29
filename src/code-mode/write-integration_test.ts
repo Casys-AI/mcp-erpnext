@@ -10,7 +10,11 @@ import {
   type ToolHandler,
   type ToolHandlerContext,
 } from "@mcpview/server";
-import { type FrappeClient, setFrappeClient } from "../api/frappe-client.ts";
+import {
+  type FrappeClient,
+  FrappeClient as RealFrappeClient,
+  setFrappeClient,
+} from "../api/frappe-client.ts";
 import { ErpNextToolsClient } from "../client.ts";
 import { registerCodeModeTools } from "./register.ts";
 
@@ -322,5 +326,91 @@ Deno.test("a local Apps host confirms a 10 MiB upload passed through execute.inp
     assertEquals(uploads, 1);
   } finally {
     setFrappeClient(null);
+  }
+});
+
+Deno.test("an approved submit whose preflight read fails is reported as never sent, whatever else is in flight", async () => {
+  const callbacks = new Map<string, ToolHandler>();
+  const previous = Object.entries({
+    ERPNEXT_URL: "http://localhost/frappe",
+    ERPNEXT_API_KEY: "erp-key",
+  }).map(([name, value]) => {
+    const old = Deno.env.get(name);
+    Deno.env.set(name, value);
+    return [name, old] as const;
+  });
+  const original = globalThis.fetch;
+  const requests: string[] = [];
+  try {
+    registerCodeModeTools(
+      {
+        registerTool: () => {},
+        registerAppOnlyTool: (tool, handler) =>
+          callbacks.set(tool.name, handler),
+      },
+      new ErpNextToolsClient({ categories: ["operations"] }),
+      { resourceUri: "ui://test", mountableResourceUris: [] },
+    );
+    setFrappeClient(
+      new RealFrappeClient({
+        baseUrl: "http://localhost:8000",
+        apiKey: "k",
+        apiSecret: "s",
+        retryBackoffMs: 1,
+      }),
+    );
+    globalThis.fetch = (input, init) => {
+      const method = init?.method ?? "GET";
+      requests.push(`${method} ${String(input)}`);
+      return Promise.resolve(
+        new Response(JSON.stringify({ exc_type: "DoesNotExistError" }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    };
+    const ctx: ToolHandlerContext = {
+      toolName: "erpnext_doc_submit",
+      clientCapabilities: {
+        extensions: {
+          "io.modelcontextprotocol/ui": {
+            mimeTypes: ["text/html;profile=mcp-app"],
+          },
+        },
+      },
+    } as ToolHandlerContext;
+    const args = { doctype: "Sales Order", name: "SO-MISSING" };
+    const pending = await callbacks.get("erpnext_doc_submit")!(args, ctx) as {
+      _meta: Record<string, { ticket: string }>;
+    };
+    const ticket = pending._meta["io.casys/erpnext-write-confirmation"].ticket;
+    // An unrelated write elsewhere in the process must not count as ours.
+    const unrelated = new RealFrappeClient({
+      baseUrl: "http://localhost:8000",
+      apiKey: "k",
+      apiSecret: "s",
+      retryBackoffMs: 1,
+    }).callMethod("frappe.client.set_value", {}).catch(() => {});
+    const error = await assertRejects(() =>
+      callbacks.get("erpnext_confirm_write")!(
+        { ticket, decision: "approve" },
+        ctx,
+      ) as Promise<unknown>
+    );
+    await unrelated;
+    const message = (error as Error).message;
+    assertStringIncludes(
+      message,
+      "erpnext_doc_submit was rejected before reaching ERPNext",
+    );
+    assert(!message.includes("may have applied"), message);
+    // Only the unrelated request was a write: our preflight was a GET.
+    assertEquals(requests.filter((r) => r.startsWith("POST")).length, 1);
+  } finally {
+    globalThis.fetch = original;
+    for (const [name, value] of previous) {
+      if (value === undefined) Deno.env.delete(name);
+      else Deno.env.set(name, value);
+    }
   }
 });

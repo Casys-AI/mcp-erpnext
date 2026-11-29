@@ -13,6 +13,8 @@ import {
 } from "./kpi-period.ts";
 import { SuspendCodeMode } from "./sandbox.ts";
 import { WriteConfirmations } from "./confirmation.ts";
+import { parseToolInputError } from "../tools/errors.ts";
+import { SchemaValidator } from "@mcpview/server";
 
 const table = "ui://erpnext/table";
 const detail = "ui://erpnext/detail";
@@ -986,4 +988,21 @@ Deno.test("a program that throws after two approved writes reports both, with th
   assert(error.message.includes("create (ToDo T-1)"));
   assert(error.message.includes("update (ToDo T-1)"));
   assert(error.message.includes("summary failed"));
+});
+
+Deno.test("an empty program passes schema validation and gets the coded PROGRAM_FAILED answer", async () => {
+  const { tool, handler } = createCodeModeExecute({
+    tools: [list, get],
+    mountableResourceUris: [table, detail],
+    call: () => Promise.resolve({ content: [] }),
+  });
+  const schemas = new SchemaValidator();
+  schemas.addSchema("execute", tool.inputSchema);
+  schemas.validateOrThrow("execute", { code: "" });
+  for (const code of ["", "   "]) {
+    const error = await assertRejects(async () => await handler({ code }));
+    const parsed = parseToolInputError((error as Error).message);
+    assertEquals(parsed?.code, "PROGRAM_FAILED");
+    assert(parsed?.recovery);
+  }
 });

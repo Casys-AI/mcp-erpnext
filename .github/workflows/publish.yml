@@ -175,7 +175,7 @@ jobs:
             echo "::error::Expected exactly one tarball, found ${#TARBALLS[@]}"
             exit 1
           fi
-          TARBALL="${TARBALLS[0]}"
+          TARBALL="$PWD/${TARBALLS[0]}"
           PACKAGE_VERSION=$(tar -xzOf "$TARBALL" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')
           if [ "$PACKAGE_VERSION" != "$RELEASE_VERSION" ]; then
             echo "::error::Tarball version $PACKAGE_VERSION does not match release $RELEASE_VERSION"

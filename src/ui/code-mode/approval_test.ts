@@ -2,7 +2,10 @@ import { assert, assertEquals } from "@std/assert";
 import { until, withDocument } from "@mcpview/components/testing";
 import { createWriteApproval } from "./approval.ts";
 
-function request(ticket: string) {
+function request(
+  ticket: string,
+  writes: Array<{ operation: string; status: string; record?: string }> = [],
+) {
   return {
     content: [],
     _meta: {
@@ -10,6 +13,7 @@ function request(ticket: string) {
         ticket,
         operation: "erpnext_doc_update",
         arguments: { name: "<INV-1>" },
+        writes,
       },
     },
   };
@@ -67,6 +71,7 @@ Deno.test("a decision answered after the dialog closed is handed back instead of
   withDocument(async (root) => {
     let answer: (value: unknown) => void = () => {};
     const late: Array<[unknown, boolean]> = [];
+    const interrupted: unknown[] = [];
     const approval = createWriteApproval(
       root,
       {
@@ -74,7 +79,10 @@ Deno.test("a decision answered after the dialog closed is handed back instead of
           return new Promise((resolve) => (answer = resolve)) as never;
         },
       },
-      { onLateResult: (result, more) => late.push([result, more]) },
+      {
+        onLateResult: (result, next) => late.push([result, next !== undefined]),
+        onInterrupted: (...args) => interrupted.push(args),
+      },
     );
     const delivery = new AbortController();
     const pending = approval.resolve(request("first"), delivery.signal);
@@ -97,17 +105,28 @@ Deno.test("a decision answered after the dialog closed is handed back instead of
     answer(request("third"));
     await until(() => late.length === 2, "second late result");
     assertEquals(late[1][1], true);
+    // A decision in flight is never reported as an undecided, unsent write.
+    assertEquals(interrupted, []);
   }));
 
-Deno.test("an interrupted follow-up prompt names the writes already applied and lists them in the prompt", () =>
+Deno.test("an interrupted follow-up prompt reports the journal statuses and lists them in the prompt", () =>
   withDocument(async (root) => {
-    const interrupted: Array<[readonly string[], string]> = [];
+    const interrupted: Array<[unknown, string]> = [];
+    const journal = [
+      { operation: "erpnext_task_create", status: "rejected" },
+      {
+        operation: "erpnext_doc_update",
+        status: "sent",
+        record: "Task TASK-1",
+      },
+      { operation: "erpnext_doc_submit", status: "failed" },
+    ];
     const approval = createWriteApproval(
       root,
-      { callServerTool: () => Promise.resolve(request("second")) },
+      { callServerTool: () => Promise.resolve(request("second", journal)) },
       {
-        onInterrupted: (applied, awaiting) =>
-          interrupted.push([applied, awaiting]),
+        onInterrupted: (writes, awaiting) =>
+          interrupted.push([writes, awaiting]),
       },
     );
     const delivery = new AbortController();
@@ -116,16 +135,61 @@ Deno.test("an interrupted follow-up prompt names the writes already applied and 
     (panel.querySelector("button") as HTMLButtonElement).click();
     await until(
       () =>
-        panel.textContent?.includes("erpnext_doc_update, ") !== true &&
         panel.querySelector(".erp-write-approval-applied:not([hidden])") !==
           null,
-      "second prompt with the earlier write listed",
+      "second prompt with the earlier writes listed",
     );
-    assert(panel.textContent?.includes("erpnext_doc_update"));
+    const text = panel.querySelector(".erp-write-approval-applied")!
+      .textContent!;
+    // Only the write that committed is "already applied".
+    assert(text.includes("erpnext_doc_update (Task TASK-1)"));
+    assert(
+      !/applied[^]*erpnext_task_create/i.test(
+        text.split("erpnext_doc_update")[0],
+      ),
+    );
+    assert(text.includes("erpnext_task_create"));
+    assert(text.includes("erpnext_doc_submit"));
     // A new result replaces the view before the second prompt is decided.
     delivery.abort();
     await pending.catch(() => {});
-    assertEquals(interrupted, [[["erpnext_doc_update"], "erpnext_doc_update"]]);
+    assertEquals(interrupted, [[
+      journal,
+      "erpnext_doc_update",
+    ]]);
+  }));
+
+Deno.test("a decision whose call fails after the dialog closed is reported as unknown, not unsent", () =>
+  withDocument(async (root) => {
+    let fail: (error: Error) => void = () => {};
+    const lost: unknown[] = [];
+    const interrupted: unknown[] = [];
+    const approval = createWriteApproval(
+      root,
+      {
+        callServerTool() {
+          return new Promise((_, reject) => (fail = reject)) as never;
+        },
+      },
+      {
+        onDecisionLost: (...args) => lost.push(args),
+        onInterrupted: (...args) => interrupted.push(args),
+      },
+    );
+    const delivery = new AbortController();
+    const writes = [{ operation: "erpnext_doc_create", status: "sent" }];
+    const pending = approval.resolve(
+      request("first", writes),
+      delivery.signal,
+    );
+    const panel = root.previousElementSibling as HTMLElement;
+    (panel.querySelector("button") as HTMLButtonElement).click();
+    delivery.abort();
+    await pending.catch(() => {});
+    fail(new Error("transport closed"));
+    await until(() => lost.length === 1, "lost decision");
+    assertEquals(lost, [[writes, "erpnext_doc_update", "approve"]]);
+    assertEquals(interrupted, []);
   }));
 
 Deno.test("closing the first prompt reports nothing: no write was applied", () =>

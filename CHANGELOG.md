@@ -44,8 +44,29 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
   already approved are reported to the model, and the prompt of a follow-up
   write lists them. Context updates keep to the formats the host advertises, so
   a text-only or structured-only host still receives the outcome.
-- Argument serialization cannot exceed the call budget, and a blank program
-  fails with `PROGRAM_FAILED` instead of an uncoded message.
+- Argument serialization cannot exceed the call budget, and a blank program,
+  including an empty string, fails with `PROGRAM_FAILED` instead of an uncoded
+  schema rejection.
+- Every terminal error of a program with approved writes is built from the same
+  journal: a receipt too large for the program or the journal, a journal
+  retention or confirmation capacity failure, an approval that expired, and a
+  replay that fails before reaching the approved write all name which writes
+  were committed, may have applied in part, were rejected, or were never sent.
+  After a committed write, the capacity error no longer advises retrying the
+  program. An approval that expires keeps a bounded, owner-scoped summary (no
+  receipts, never executable) so the model still learns what committed.
+- Whether a write was sent is tracked per approved invocation. A failed
+  preflight read (a submit of a missing draft) or an unrelated concurrent
+  request no longer makes the error say the write was sent.
+- The follow-up approval prompt carries the journal status of each earlier write
+  (applied, failed after being sent, rejected), and the app reports those
+  statuses instead of inferring that a follow-up proves success. Replacing the
+  app while a decision is in flight no longer reports that write as unsent: the
+  answer reports itself, or the loss is reported as unknown. Context receipts
+  keep every journal entry and the recovery; only a program's free text is cut.
+- Flat write receipts (a delete) name their record, a bare "interrupted" in a
+  program's own error is no longer reported as `PROGRAM_TIMEOUT`, and the npm
+  job passes npm an absolute tarball path.
 - The npm job publishes the tarball that passed the smoke and notices checks
   instead of rebuilding it.
 - CI runs the installed-package Code Mode smoke and the third-party notices

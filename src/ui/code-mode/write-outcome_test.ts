@@ -3,6 +3,7 @@ import { createPanelContexts } from "@mcpview/compose/code-mode/board";
 import {
   createWriteOutcomePublisher,
   interruptedApproval,
+  lostDecision,
   writeOutcomeContext,
 } from "./write-outcome.ts";
 
@@ -113,16 +114,80 @@ Deno.test("overlapping confirmations both stay in the model context", async () =
   assertEquals(sent.at(-1)?.structuredContent, {});
 });
 
-Deno.test("an interrupted approval names every applied write and the one never sent", () => {
+Deno.test("an interrupted approval names every write by its journal status and the one never sent", () => {
   const context = writeOutcomeContext(
-    interruptedApproval(
-      ["erpnext_doc_create", "erpnext_doc_update"],
-      "erpnext_doc_submit",
-    ),
+    interruptedApproval([
+      {
+        operation: "erpnext_doc_create",
+        status: "sent",
+        record: "ToDo TODO-1",
+      },
+      { operation: "erpnext_doc_update", status: "failed" },
+      { operation: "erpnext_task_create", status: "rejected" },
+    ], "erpnext_doc_submit"),
   );
   const { status, code, message } =
     context.structuredContent.erpnextWriteOutcome;
   assertEquals([status, code], ["failed", "WRITE_APPLIED_THEN_FAILED"]);
-  assert(message.includes("erpnext_doc_create, erpnext_doc_update"));
+  assert(message.includes("already received erpnext_doc_create (ToDo TODO-1)"));
+  assert(
+    message.includes(
+      "erpnext_doc_update failed after being sent and may have applied in part",
+    ),
+  );
+  assert(
+    message.includes(
+      "erpnext_task_create was rejected before reaching ERPNext",
+    ),
+  );
   assert(message.includes("erpnext_doc_submit was not sent"));
+});
+
+Deno.test("a rejected write is never presented as applied when a follow-up prompt is dropped", () => {
+  const { message } = writeOutcomeContext(
+    interruptedApproval(
+      [{ operation: "erpnext_task_create", status: "rejected" }],
+      "erpnext_doc_cancel",
+    ),
+  ).structuredContent.erpnextWriteOutcome;
+  assert(!message.includes("already received"));
+  assert(!message.includes("completed"));
+  assert(message.includes("erpnext_task_create was rejected"));
+});
+
+Deno.test("a lost decision says the write may or may not have been applied", () => {
+  const { message } = writeOutcomeContext(
+    lostDecision([], "erpnext_doc_submit", "approve"),
+  ).structuredContent.erpnextWriteOutcome;
+  assert(message.includes("may or may not have been applied"));
+  assert(!message.includes("was not sent"));
+});
+
+Deno.test("a long journal error keeps every write and its recovery in the model context", () => {
+  const names = Array.from(
+    { length: 12 },
+    (_, i) => `erpnext_doc_create (ToDo ${"R".repeat(110)}-${i})`,
+  );
+  const text = `[execute] WRITE_APPLIED_THEN_FAILED: ERPNext already received ${
+    names.join(", ")
+  } in this program, but the program could not finish (boom). Recovery: Check these records in ERPNext before proposing another run, and do not repeat these writes.`;
+  assert(text.length > 1_000);
+  const context = writeOutcomeContext({
+    isError: true,
+    content: [{ type: "text", text }],
+  });
+  const { message } = context.structuredContent.erpnextWriteOutcome;
+  assertEquals(message, text);
+  assert(context.content[0].text.endsWith("do not repeat these writes."));
+
+  // A program's own free text is still cut, but its recovery survives.
+  const long = writeOutcomeContext({
+    isError: true,
+    content: [{
+      type: "text",
+      text: `[execute] PROGRAM_FAILED: ${"x".repeat(5_000)}. Recovery: Fix it.`,
+    }],
+  }).structuredContent.erpnextWriteOutcome.message;
+  assert(long.endsWith("Recovery: Fix it."));
+  assert(long.length < 1_100);
 });

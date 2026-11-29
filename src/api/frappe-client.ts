@@ -19,6 +19,7 @@
  * @module lib/erpnext/api/frappe-client
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   FrappeDoc,
   FrappeDocResponse,
@@ -391,14 +392,30 @@ export function normalizeFrappeSiteUrl(baseUrl: string): string {
   return `${url.protocol}//${url.host}${path}`;
 }
 
-let requestsDispatched = 0;
+const dispatchScopes = new AsyncLocalStorage<{ mutations: number }>();
 
 /**
- * How many requests have left for ERPNext in this process. A caller that sees
- * the count unchanged around a failed call knows nothing was sent.
+ * Run `fn` and report whether any state-changing request (anything but a
+ * GET or HEAD) left for ERPNext on its behalf. The count follows the call's
+ * own async context, so concurrent requests of other invocations never
+ * advance it, and a read (a preflight GET) never counts as a write.
  */
-export function dispatchedRequestCount(): number {
-  return requestsDispatched;
+export async function trackMutationDispatch<T>(
+  fn: () => Promise<T>,
+): Promise<
+  { ok: true; value: T; dispatched: boolean } | {
+    ok: false;
+    error: unknown;
+    dispatched: boolean;
+  }
+> {
+  const scope = { mutations: 0 };
+  try {
+    const value = await dispatchScopes.run(scope, fn);
+    return { ok: true, value, dispatched: scope.mutations > 0 };
+  } catch (error) {
+    return { ok: false, error, dispatched: scope.mutations > 0 };
+  }
 }
 
 export class FrappeAPIError extends Error {
@@ -641,7 +658,10 @@ export class FrappeClient {
     const url = `${this.baseUrl}${path}`;
 
     let response: Response;
-    requestsDispatched++;
+    if (method !== "GET" && method !== "HEAD") {
+      const scope = dispatchScopes.getStore();
+      if (scope) scope.mutations++;
+    }
     try {
       response = await fetch(url, {
         method,

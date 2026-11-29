@@ -19,6 +19,8 @@ export const en: Record<string, string> = {
   "code_mode.approve": "Approve",
   "code_mode.waiting": "Waiting for ERPNext…",
   "code_mode.applied_before": "Already applied in this program:",
+  "code_mode.failed_before": "Sent but failed, possibly in part:",
+  "code_mode.rejected_before": "Rejected, never sent to ERPNext:",
   "code_mode.snippet_updated": "Snippet updated",
   "code_mode.move_panel": "Move {name}",
   "code_mode.layout_pending": "Preparing this layout for your next message…",

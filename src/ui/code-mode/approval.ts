@@ -1,14 +1,37 @@
 import type { App } from "@modelcontextprotocol/ext-apps";
 
 import { t } from "../shared/i18n.ts";
+import type { WriteStatus } from "./write-outcome.ts";
 
 type HostResult = Awaited<ReturnType<App["callServerTool"]>>;
 
-type WriteConfirmation = {
+export type WriteConfirmation = {
   ticket: string;
   operation: string;
   arguments: Record<string, unknown>;
+  /** What the server's journal says the earlier writes of this program did. */
+  writes: WriteStatus[];
 };
+
+const STATUSES = new Set(["sent", "failed", "rejected"]);
+
+/** The journal summary the server attached to the prompt, if well formed. */
+function writesFrom(value: unknown): WriteStatus[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): WriteStatus[] => {
+    if (!item || typeof item !== "object") return [];
+    const { operation, status, record } = item as Record<string, unknown>;
+    if (
+      typeof operation !== "string" || !operation ||
+      typeof status !== "string" || !STATUSES.has(status)
+    ) return [];
+    return [{
+      operation,
+      status: status as WriteStatus["status"],
+      ...(typeof record === "string" && record && { record }),
+    }];
+  });
+}
 
 function confirmationFrom(result: HostResult): WriteConfirmation | undefined {
   if (result.isError) return;
@@ -25,22 +48,48 @@ function confirmationFrom(result: HostResult): WriteConfirmation | undefined {
     ticket: entry.ticket,
     operation: entry.operation,
     arguments: entry.arguments as Record<string, unknown>,
+    writes: writesFrom(entry.writes),
   };
 }
 
 export interface WriteApprovalOptions {
   /**
    * A decision was sent, then the dialog closed (a new result replaced the
-   * view) before its answer came back. The server acted on it anyway.
-   * `needsAnotherApproval` is true when the answer asks for a further write.
+   * view) before its answer came back. The server acted on it anyway. `next`
+   * is the follow-up prompt when the answer asks for a further write: its
+   * journal summary already includes the decided one.
    */
-  onLateResult?(result: HostResult, needsAnotherApproval: boolean): void;
+  onLateResult?(result: HostResult, next: WriteConfirmation | undefined): void;
   /**
    * The dialog closed while a later write of the same program awaited its
-   * decision. `applied` lists the writes the user had already approved and
-   * ERPNext had completed; `awaiting` is the one that was never decided.
+   * decision, before any decision was sent. `writes` is what the server's
+   * journal says the earlier writes did; `awaiting` was never sent.
    */
-  onInterrupted?(applied: readonly string[], awaiting: string): void;
+  onInterrupted?(writes: readonly WriteStatus[], awaiting: string): void;
+  /**
+   * A decision was sent after the dialog closed, and the call failed instead
+   * of answering: whether the write was applied is unknown.
+   */
+  onDecisionLost?(
+    writes: readonly WriteStatus[],
+    operation: string,
+    decision: "approve" | "cancel",
+  ): void;
+}
+
+/** The sections of the earlier-writes note, one line per status. */
+function earlierLines(writes: readonly WriteStatus[]): string[] {
+  const line = (status: WriteStatus["status"], key: string) => {
+    const names = writes.filter((w) => w.status === status).map((w) =>
+      w.record ? `${w.operation} (${w.record})` : w.operation
+    );
+    return names.length ? `${t(key)} ${summary(names)}` : "";
+  };
+  return [
+    line("sent", "code_mode.applied_before"),
+    line("failed", "code_mode.failed_before"),
+    line("rejected", "code_mode.rejected_before"),
+  ].filter(Boolean);
 }
 
 /** At most this many earlier writes are named in a follow-up prompt. */
@@ -66,7 +115,7 @@ export function createWriteApproval(
   async function ask(
     request: WriteConfirmation,
     signal: AbortSignal,
-    applied: readonly string[],
+    sent: { decision: boolean },
   ): Promise<HostResult> {
     signal.throwIfAborted();
     close?.();
@@ -78,12 +127,15 @@ export function createWriteApproval(
       operation.textContent = request.operation;
       const args = document.createElement("pre");
       args.textContent = JSON.stringify(request.arguments, null, 2);
-      const earlier = document.createElement("p");
+      const earlier = document.createElement("div");
       earlier.className = "erp-write-approval-applied";
-      earlier.textContent = applied.length
-        ? `${t("code_mode.applied_before")} ${summary(applied)}`
-        : "";
-      earlier.hidden = !applied.length;
+      const lines = earlierLines(request.writes);
+      earlier.replaceChildren(...lines.map((text) => {
+        const item = document.createElement("p");
+        item.textContent = text;
+        return item;
+      }));
+      earlier.hidden = !lines.length;
       const status = document.createElement("p");
       status.setAttribute("role", "alert");
       const approve = document.createElement("button");
@@ -123,22 +175,28 @@ export function createWriteApproval(
         if (!active || approve.disabled) return;
         approve.disabled = cancel.disabled = true;
         status.textContent = t("code_mode.waiting");
+        // From here on a closed dialog can no longer say the write was unsent.
+        sent.decision = true;
         try {
           const result = await host.callServerTool({
             name: "erpnext_confirm_write",
             arguments: { ticket: request.ticket, decision },
           });
           if (!active) {
-            options.onLateResult?.(
-              result,
-              confirmationFrom(result) !== undefined,
-            );
+            options.onLateResult?.(result, confirmationFrom(result));
             return;
           }
           finish();
           resolve(result);
         } catch (error) {
-          if (!active) return;
+          if (!active) {
+            options.onDecisionLost?.(
+              request.writes,
+              request.operation,
+              decision,
+            );
+            return;
+          }
           status.textContent = error instanceof Error
             ? error.message
             : String(error);
@@ -157,24 +215,22 @@ export function createWriteApproval(
     ): Promise<HostResult> {
       let current = result;
       let request = confirmationFrom(current);
-      // A decision that is answered with another request was an approval, and
-      // ERPNext completed that write before asking for the next one.
-      const applied: string[] = [];
       while (request) {
+        const sent = { decision: false };
         try {
-          current = await ask(request, signal, applied);
+          current = await ask(request, signal, sent);
         } catch (error) {
           if (
-            applied.length && error instanceof DOMException &&
-            error.name === "AbortError"
+            !sent.decision && request.writes.length &&
+            error instanceof DOMException && error.name === "AbortError"
           ) {
-            options.onInterrupted?.(applied, request.operation);
+            // Undecided: the earlier writes stand, this one was never sent. A
+            // decision already in flight reports itself when it answers.
+            options.onInterrupted?.(request.writes, request.operation);
           }
           throw error;
         }
-        const next = confirmationFrom(current);
-        if (next) applied.push(request.operation);
-        request = next;
+        request = confirmationFrom(current);
       }
       return current;
     },

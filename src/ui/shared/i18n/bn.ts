@@ -17,6 +17,8 @@ export const bn: Record<string, string> = {
   "code_mode.approve": "অনুমোদন দিন",
   "code_mode.waiting": "ERPNext-এর উত্তরের অপেক্ষায়…",
   "code_mode.applied_before": "এই প্রোগ্রামে ইতিমধ্যে প্রয়োগ হয়েছে:",
+  "code_mode.failed_before": "পাঠানো হয়েছে কিন্তু ব্যর্থ, সম্ভবত আংশিক প্রয়োগ:",
+  "code_mode.rejected_before": "প্রত্যাখ্যাত, ERPNext-এ কখনও পাঠানো হয়নি:",
   "code_mode.snippet_updated": "স্নিপেট আপডেট হয়েছে",
   "code_mode.move_panel": "{name} সরান",
   "code_mode.layout_pending": "পরের বার্তার জন্য বিন্যাস প্রস্তুত হচ্ছে…",

@@ -34,28 +34,83 @@ export interface WriteOutcomeContext {
   };
 }
 
-const MAX_NAMED = 10;
+/** One write of the program, as the server's journal reports it. */
+export interface WriteStatus {
+  operation: string;
+  status: "sent" | "failed" | "rejected";
+  record?: string;
+}
+
+const named = ({ operation, record }: WriteStatus) =>
+  record ? `${operation} (${record})` : operation;
+
+/** The journal in words: committed, uncertain and rejected writes apart. */
+function journalSentences(writes: readonly WriteStatus[]): string[] {
+  const group = (status: WriteStatus["status"]) =>
+    writes.filter((w) => w.status === status).map(named);
+  const [sent, failed, rejected] = [
+    group("sent"),
+    group("failed"),
+    group("rejected"),
+  ];
+  return [
+    sent.length && `ERPNext already received ${sent.join(", ")}`,
+    failed.length &&
+    `${failed.join(", ")} failed after being sent and may have applied in part`,
+    rejected.length &&
+    `${rejected.join(", ")} was rejected before reaching ERPNext`,
+  ].filter((part): part is string => !!part);
+}
+
+const touched = (writes: readonly WriteStatus[]) =>
+  writes.some((w) => w.status !== "rejected");
 
 /**
  * The result a program gets when a new result replaced the view while a later
- * write still awaited its decision: the writes already approved are reported,
- * and the one that was never decided is named as not sent.
+ * write still awaited its decision: the earlier writes are reported with the
+ * status the server's journal gave each, and the one that was never decided is
+ * named as not sent.
  */
 export function interruptedApproval(
-  applied: readonly string[],
+  writes: readonly WriteStatus[],
   awaiting: string,
 ): ConfirmedResult & { isError: true } {
-  const shown = applied.slice(0, MAX_NAMED);
-  const more = applied.length - shown.length;
-  const names = `${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  const detail = [
+    ...journalSentences(writes),
+    `a new result replaced this view before ${awaiting} was decided, so ${awaiting} was not sent`,
+  ].join("; ");
+  return {
+    isError: true,
+    content: [{
+      type: "text",
+      text: touched(writes)
+        ? `[execute] WRITE_APPLIED_THEN_FAILED: ${detail}. Recovery: Check these records in ERPNext before running the program again, and do not repeat these writes.`
+        : `[execute] PROGRAM_FAILED: ${detail}. Recovery: Run the program again; ${awaiting} needs a new approval.`,
+    }],
+  };
+}
+
+/**
+ * The result when a decision was sent but its answer never arrived (the view
+ * was replaced, or the transport failed): the write may have been applied.
+ */
+export function lostDecision(
+  writes: readonly WriteStatus[],
+  operation: string,
+  decision: "approve" | "cancel",
+): ConfirmedResult & { isError: true } {
+  const detail = [
+    ...journalSentences(writes),
+    `the user's ${
+      decision === "approve" ? "approval" : "cancellation"
+    } of ${operation} was sent, but its answer never arrived, so ${operation} may or may not have been applied`,
+  ].join("; ");
   return {
     isError: true,
     content: [{
       type: "text",
       text:
-        `[execute] WRITE_APPLIED_THEN_FAILED: The user approved ${names}, and ERPNext completed ${
-          applied.length === 1 ? "it" : "them"
-        }; then a new result replaced this view before ${awaiting} was decided, so ${awaiting} was not sent. Recovery: Check these records in ERPNext before running the program again, and do not repeat these writes.`,
+        `[execute] WRITE_APPLIED_THEN_FAILED: ${detail}. Recovery: Check these records in ERPNext before running the program again, and do not repeat these writes.`,
     }],
   };
 }
@@ -63,8 +118,33 @@ export function interruptedApproval(
 /** Panel ID prefix under which outcomes join the view's merged context. */
 export const WRITE_OUTCOME_CONTEXT_ID = "erpnext-write-outcome";
 
+/** Free text (a program's error) is cut here; its recovery never is. */
 const MAX_MESSAGE = 1_000;
+/**
+ * The journal codes list every write of a program, each name already bounded
+ * by the server: cutting them would drop record identities and the recovery.
+ */
+const MAX_JOURNAL = 16_000;
+const JOURNAL_CODES = new Set([
+  "WRITE_APPLIED_THEN_FAILED",
+  "CHANGE_CANCELLED",
+]);
+const RENDERED = /^\[([^\]]+)\] ([A-Z][A-Z0-9_]*): (.*)\. Recovery: (.*)$/s;
 const CODE = /^\[[^\]]+\] ([A-Z][A-Z0-9_]*):/;
+
+const cut = (text: string, max: number) =>
+  text.length > max ? `${text.slice(0, max - 1)}…` : text;
+
+/** Bound a result's text without cutting the recovery off a coded error. */
+function boundedMessage(text: string): string {
+  const parsed = RENDERED.exec(text);
+  if (!parsed) return cut(text, MAX_MESSAGE);
+  const [, tool, code, detail, recovery] = parsed;
+  const limit = JOURNAL_CODES.has(code) ? MAX_JOURNAL : MAX_MESSAGE;
+  return `[${tool}] ${code}: ${cut(detail, limit)}. Recovery: ${
+    cut(recovery, MAX_MESSAGE)
+  }`;
+}
 
 /** Build the model-context snapshot for the final result of a confirmation. */
 export function writeOutcomeContext(
@@ -78,9 +158,7 @@ export function writeOutcomeContext(
     )
     .join("\n")
     .trim();
-  const message = text.length > MAX_MESSAGE
-    ? `${text.slice(0, MAX_MESSAGE - 1)}…`
-    : text;
+  const message = boundedMessage(text);
   const code = result.isError ? CODE.exec(message)?.[1] : undefined;
   const status: WriteOutcomeStatus = !result.isError
     ? "finished"

@@ -75,6 +75,9 @@ export async function runCodeProgram<T extends { readonly data: unknown }>(
   }
   engine ??= newQuickJSWASMModuleFromVariant(variant);
   const module = await engine;
+  // Set when the CPU or wall budget actually ran out, the only thing that
+  // makes a bare "interrupted" a timeout.
+  const budget = { spent: false };
   try {
     return await Scope.withScopeAsync(async (scope) => {
       const keep = scope.manage;
@@ -83,8 +86,11 @@ export async function runCodeProgram<T extends { readonly data: unknown }>(
       let cpuDeadline = performance.now() + CPU_MS;
       vm.runtime.setMemoryLimit(16 * 1024 * 1024);
       vm.runtime.setMaxStackSize(256 * 1024);
-      const expired = () =>
-        performance.now() >= Math.min(cpuDeadline, wallDeadline);
+      const expired = () => {
+        const over = performance.now() >= Math.min(cpuDeadline, wallDeadline);
+        if (over) budget.spent = true;
+        return over;
+      };
       vm.runtime.setInterruptHandler(expired);
 
       // Capture the intrinsics before running the program. Frozen values can be
@@ -304,11 +310,18 @@ export async function runCodeProgram<T extends { readonly data: unknown }>(
               if (!mutating) throw error;
               // ERP may already have committed this change. Do not present a
               // projection failure as a retryable business-operation error.
-              throw new SuspendCodeMode(codeModeMessage(
-                "WRITE_APPLIED_THEN_FAILED",
-                `ERPNext completed ${name}, but its result could not be passed to the program`,
-                "Check the record in ERPNext before retrying, and do not repeat this write",
-              ));
+              // A runner that keeps a journal of the approved writes rebuilds the
+              // message from the cause, so every write and its record is named.
+              throw new ProgramFailedAfterWrite(
+                codeModeMessage(
+                  "WRITE_APPLIED_THEN_FAILED",
+                  `ERPNext completed ${name}, but its result could not be passed to the program`,
+                  "Check the record in ERPNext before retrying, and do not repeat this write",
+                ),
+                new Error(
+                  `the result of ${name} could not be passed to the program`,
+                ),
+              );
             }
             if (vm.typeof(value) === "object" && !vm.eq(value, vm.null)) {
               captured.set(value, { native: receipt, name });
@@ -533,7 +546,7 @@ export async function runCodeProgram<T extends { readonly data: unknown }>(
       }
     });
   } catch (error) {
-    throw atBoundary(error);
+    throw atBoundary(error, budget.spent);
   }
 }
 
@@ -556,7 +569,7 @@ const PROGRAM_RECOVERY =
  * cannot be serialized and budget interrupts included. Suspensions and errors
  * that already carry a code pass through unchanged.
  */
-function atBoundary(error: unknown): Error {
+function atBoundary(error: unknown, budgetSpent: boolean): Error {
   if (error instanceof SuspendCodeMode || error instanceof CodeModeError) {
     return error;
   }
@@ -565,8 +578,11 @@ function atBoundary(error: unknown): Error {
     return error instanceof Error ? error : new Error(message);
   }
   // QuickJS reports a budget interrupt raised during a host-driven call (a
-  // toJSON while the result is serialized) as a bare "interrupted".
-  if (/\binterrupted\b/.test(message)) return new Error(TIMEOUT_MESSAGE);
+  // toJSON while the result is serialized) as a bare "interrupted". Text alone
+  // is not proof: an error a program throws can say the same thing.
+  if (budgetSpent && /\binterrupted\b/.test(message)) {
+    return new Error(TIMEOUT_MESSAGE);
+  }
   return new CodeModeError("PROGRAM_FAILED", bounded(message), {
     recovery: PROGRAM_RECOVERY,
   });

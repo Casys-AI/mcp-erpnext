@@ -17,6 +17,8 @@ export const hi: Record<string, string> = {
   "code_mode.approve": "मंज़ूरी दें",
   "code_mode.waiting": "ERPNext के जवाब का इंतज़ार है…",
   "code_mode.applied_before": "इस प्रोग्राम में पहले ही लागू हो चुका है:",
+  "code_mode.failed_before": "भेजा गया लेकिन विफल, संभवतः आंशिक रूप से लागू:",
+  "code_mode.rejected_before": "अस्वीकृत, ERPNext को कभी नहीं भेजा गया:",
   "code_mode.snippet_updated": "स्निपेट अपडेट हो गया",
   "code_mode.move_panel": "{name} को खिसकाएँ",
   "code_mode.layout_pending": "अगले संदेश के लिए लेआउट तैयार हो रहा है…",

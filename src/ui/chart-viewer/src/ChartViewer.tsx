@@ -3029,7 +3029,7 @@ export function ChartViewer() {
   useEffect(() => {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
-      refresher.hostResult(consumeToolResult(result));
+      refresher.hostResult(consumeToolResult(result), result);
     };
 
     app.ontoolinputpartial = () => {

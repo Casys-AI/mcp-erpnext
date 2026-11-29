@@ -2,13 +2,13 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   canReadRequest,
   canRefresh,
-  knownState,
+  documentOfPayload,
+  documentOfResult,
   mapRefreshOutcome,
-  olderThanKnown,
-  predatesWrite,
   readRefreshRequest,
   refreshFailureMessage,
   RefreshNoDataError,
+  sameDocument,
 } from "./viewer-refresh.ts";
 
 const ACCEPTED = ["erpnext_sales_funnel"];
@@ -164,43 +164,62 @@ Deno.test("the refresh hook leaves the host handlers to the viewer", async () =>
   assertStringIncludes(hook, "floorMs: 0");
 });
 
-Deno.test("data predates a write only for the written document without its docstatus", () => {
-  const write = { doctype: "Task", name: "TASK-1", docstatus: 1 };
-  const shown = (docstatus: unknown, name = "TASK-1", doctype = "Task") => ({
-    doctype,
-    name,
-    document: { docstatus },
+Deno.test("a document is told by its doctype and name", () => {
+  assertEquals(documentOfPayload({ doctype: "Task", name: "T-1", x: 1 }), {
+    doctype: "Task",
+    name: "T-1",
   });
-  assertEquals(predatesWrite(null, shown(0)), false);
-  assertEquals(predatesWrite(write, shown(1)), false);
-  assertEquals(predatesWrite(write, shown("1")), false);
-  // A draft, a later state or no docstatus at all: none of them shows it.
-  for (const docstatus of [0, 2, undefined, null]) {
-    assertEquals(predatesWrite(write, shown(docstatus)), true);
+  for (
+    const payload of [
+      null,
+      [],
+      {},
+      { doctype: "Task" },
+      { name: "T-1" },
+      { doctype: "", name: "T-1" },
+      { doctype: "Task", name: 1 },
+    ]
+  ) {
+    assertEquals(documentOfPayload(payload), null);
   }
-  // Another document replaces the view: nothing is owed for it.
-  assertEquals(predatesWrite(write, shown(0, "TASK-2")), false);
-  assertEquals(predatesWrite(write, shown(0, "TASK-1", "Issue")), false);
+  const task = { doctype: "Task", name: "T-1" };
+  assertEquals(sameDocument(task, { ...task }), true);
+  assertEquals(sameDocument(task, { ...task, name: "T-2" }), false);
+  assertEquals(sameDocument(task, { ...task, doctype: "Issue" }), false);
 });
 
-Deno.test("the known state only goes up for one document and drops a lower host result", () => {
-  const shown = (docstatus: unknown, name = "TASK-1") => ({
-    doctype: "Task",
-    name,
-    document: { docstatus },
-  });
-  let known = knownState(null, shown(0));
-  assertEquals(known?.docstatus, 0);
-  known = knownState(known, shown(1));
-  assertEquals(known?.docstatus, 1);
-  assertEquals(knownState(known, shown(0)), known, "never goes back");
-  assertEquals(knownState(known, shown(undefined)), known);
-  assertEquals(knownState(null, shown(undefined)), null);
-  assertEquals(knownState(known, shown(0, "TASK-2"))?.name, "TASK-2");
-  assertEquals(olderThanKnown(known, shown(0)), true);
-  assertEquals(olderThanKnown(known, shown(1)), false);
-  assertEquals(olderThanKnown(known, shown(2)), false);
-  assertEquals(olderThanKnown(known, shown(undefined)), false);
-  assertEquals(olderThanKnown(known, shown(0, "TASK-2")), false);
-  assertEquals(olderThanKnown(null, shown(0)), false);
+Deno.test("only a readable host result names a document", () => {
+  const documentOf = (parsed: unknown) => documentOfPayload(parsed);
+  const shown = { doctype: "Task", name: "T-1" };
+  assertEquals(
+    documentOfResult({ structuredContent: shown }, documentOf),
+    shown,
+  );
+  assertEquals(
+    documentOfResult(
+      { content: [{ type: "text", text: JSON.stringify(shown) }] },
+      documentOf,
+    ),
+    shown,
+  );
+  // Errors, empty and unreadable results are left to the view, which says why.
+  assertEquals(
+    documentOfResult({ structuredContent: shown, isError: true }, documentOf),
+    null,
+  );
+  assertEquals(documentOfResult({ content: [] }, documentOf), null);
+  assertEquals(
+    documentOfResult(
+      { content: [{ type: "text", text: "oops" }] },
+      documentOf,
+    ),
+    null,
+  );
+  assertEquals(
+    documentOfResult(
+      { content: [{ type: "text", text: "null" }] },
+      documentOf,
+    ),
+    null,
+  );
 });

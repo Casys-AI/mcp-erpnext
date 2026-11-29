@@ -160,7 +160,7 @@ Deno.test("DocViewer reads through the shared hook, with no trigger or call of i
   assertStringIncludes(source, "acceptedTools: DOC_REFRESH_TOOLS");
   assertStringIncludes(
     source,
-    "refresher.hostResult(consumeToolResult(result));",
+    "refresher.hostResult(consumeToolResult(result), result);",
   );
   assertStringIncludes(source, "onRefresh={() => void refresher.manual()}");
   assertEquals(

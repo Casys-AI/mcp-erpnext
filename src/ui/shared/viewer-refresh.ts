@@ -9,8 +9,10 @@
 
 import { t } from "./i18n.ts";
 import {
+  extractToolResultText,
   isResultRecord,
   normalizeUiRefreshFailureMessage,
+  type ToolResultPayload,
   type UiRefreshRequestData,
 } from "./refresh.ts";
 import { canCallViewerTool } from "./viewer-tools.ts";
@@ -73,69 +75,46 @@ export function canReadRequest(
     canCallViewerTool(serverTools, availableTools, request.toolName);
 }
 
-/** A submit or cancel this view sent, until a document shows it. */
-export interface PendingWrite {
+/** The document a result is about: its doctype and name. */
+export interface DocumentRef {
   doctype: string;
   name: string;
-  /** The docstatus the write leads to. */
-  docstatus: number;
+}
+
+export function sameDocument(a: DocumentRef, b: DocumentRef): boolean {
+  return a.doctype === b.doctype && a.name === b.name;
+}
+
+/** The document an applied payload (an envelope) shows, if it names one. */
+export function documentOfPayload(payload: unknown): DocumentRef | null {
+  if (!isResultRecord(payload)) return null;
+  const { doctype, name } = payload;
+  return typeof doctype === "string" && doctype !== "" &&
+      typeof name === "string" && name !== ""
+    ? { doctype, name }
+    : null;
 }
 
 /**
- * Whether a document is the written one still without the write. Applies to data
- * the view did not read itself: a host result may have been captured before the
- * write, so it confirms nothing and unlocks nothing. The view's own read after
- * the write is the server's answer, whatever it says.
+ * The document a host result shows. `null` for an error, an empty or an
+ * unreadable result, or one that names no document: the view handles those and
+ * says why, so nothing is hidden here.
  */
-export function predatesWrite(
-  write: PendingWrite | null,
-  shown: {
-    doctype: string;
-    name: string;
-    document: { docstatus?: unknown };
-  },
-): boolean {
-  return write !== null && shown.doctype === write.doctype &&
-    shown.name === write.name &&
-    Number(shown.document.docstatus ?? Number.NaN) !== write.docstatus;
-}
-
-/** A document as a view shows it. */
-interface ShownDocument {
-  doctype: string;
-  name: string;
-  document: { docstatus?: unknown };
-}
-
-/**
- * Whether a host result shows the known document in an earlier state. A name
- * never goes back in Frappe (an amendment gets another name), so a lower
- * docstatus for the same document is a result captured before what the view
- * already showed. `known` is the highest state shown for the document.
- */
-export function olderThanKnown(
-  known: PendingWrite | null,
-  shown: ShownDocument,
-): boolean {
-  return known !== null && shown.doctype === known.doctype &&
-    shown.name === known.name &&
-    Number(shown.document.docstatus ?? Number.NaN) < known.docstatus;
-}
-
-/** The highest state shown for a document: what `olderThanKnown` guards. */
-export function knownState(
-  known: PendingWrite | null,
-  shown: ShownDocument,
-): PendingWrite | null {
-  const docstatus = Number(shown.document.docstatus ?? Number.NaN);
-  const same = known !== null && known.doctype === shown.doctype &&
-    known.name === shown.name;
-  if (Number.isNaN(docstatus)) return same ? known : null;
-  return {
-    doctype: shown.doctype,
-    name: shown.name,
-    docstatus: same ? Math.max(known.docstatus, docstatus) : docstatus,
-  };
+export function documentOfResult(
+  result: ToolResultPayload,
+  documentOf: (parsed: unknown) => DocumentRef | null,
+): DocumentRef | null {
+  if (result.isError) return null;
+  const text = extractToolResultText(result);
+  if (!text) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    // Not JSON: the view's own parsing reports it.
+    return null;
+  }
+  return documentOf(parsed);
 }
 
 /** The re-read answered, but the view found nothing to show in it. */

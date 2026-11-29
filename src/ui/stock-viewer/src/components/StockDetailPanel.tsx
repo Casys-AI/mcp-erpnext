@@ -5,7 +5,12 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { useT } from "~/shared/i18n-hook";
 import { Button, cx, InfoRow, StateMessage } from "~/shared/ui";
-import { extractToolResultText } from "~/shared/refresh";
+import {
+  extractToolResultText,
+  type ToolResultPayload,
+} from "~/shared/refresh";
+import { usePolledRead } from "~/shared/usePolledRead";
+import { fingerprintOfResult } from "~/shared/viewer-poll";
 import { canSendTextMessage, sendTextMessage } from "~/shared/host-message";
 import { createSingleFlightGate } from "~/shared/single-flight.ts";
 import { stockDetailCapabilities } from "../capabilities.ts";
@@ -128,6 +133,72 @@ export function StockDetailPanel({
       cancelled = true;
     };
   }, [app, fixture, itemCode, availableTools]);
+
+  // The item and its movements are read again without a word: no loading
+  // state, and an answer equal to the one shown changes nothing.
+  const pollCapabilities = stockDetailCapabilities(
+    app.getHostCapabilities()?.serverTools,
+    availableTools,
+  );
+  usePolledRead<{
+    item: ToolResultPayload | null;
+    moves: ToolResultPayload | null;
+  }>({
+    key: itemCode,
+    enabled: !fixture,
+    read: !loading &&
+        (pollCapabilities.canLoadItem || pollCapabilities.canLoadMovements)
+      ? async (signal) => {
+        const [item, moves] = await Promise.all([
+          pollCapabilities.canLoadItem
+            ? app.callServerTool(
+              { name: "erpnext_item_get", arguments: { name: itemCode } },
+              { timeout: TOOL_CALL_TIMEOUT_MS, signal },
+            )
+            : Promise.resolve(null),
+          pollCapabilities.canLoadMovements
+            ? app.callServerTool(
+              {
+                name: "erpnext_stock_entry_list",
+                arguments: { limit: 5, item_code: itemCode },
+              },
+              { timeout: TOOL_CALL_TIMEOUT_MS, signal },
+            )
+            : Promise.resolve(null),
+        ]);
+        const answers = [item, moves].filter((answer) => answer !== null);
+        if (answers.every((answer) => answer?.isError === true)) {
+          throw new Error("stock detail poll failed");
+        }
+        return { item, moves };
+      }
+      : undefined,
+    fingerprint: ({ item, moves }) =>
+      JSON.stringify([
+        item && fingerprintOfResult(item),
+        moves && fingerprintOfResult(moves),
+      ]),
+    onResult: ({ item, moves }) => {
+      if (item && !item.isError) {
+        const text = extractToolResultText(item);
+        if (text) {
+          const parsed = JSON.parse(text) as StockItemDetail["item"] & {
+            data?: Record<string, unknown>;
+          };
+          setItemData(parsed.data ?? parsed);
+        }
+      }
+      if (moves && !moves.isError) {
+        const text = extractToolResultText(moves);
+        if (text) {
+          const parsed = JSON.parse(text) as {
+            data?: Record<string, unknown>[];
+          };
+          setMovements(parsed.data ?? []);
+        }
+      }
+    },
+  });
 
   async function navigate(message: string) {
     const token = navigationGateRef.current.begin();

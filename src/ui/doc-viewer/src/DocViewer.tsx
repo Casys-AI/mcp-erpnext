@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ActiveContextChip } from "~/shared/ActiveContextChip.tsx";
 import { canShareActiveContextResource } from "~/shared/active-context.ts";
 import { ConfirmSheet, useConfirm } from "~/shared/confirm.tsx";
+import { usePollPause } from "~/shared/usePolledRead.ts";
 import type { DocumentChangeEvent } from "~/shared/document-events.ts";
 import { AttachmentsSection } from "~/shared/document/AttachmentsSection.tsx";
 import { documentCapabilities } from "~/shared/document/capabilities.ts";
@@ -65,13 +66,10 @@ import {
 import { useViewerLayout } from "~/shared/useViewerLayout.ts";
 import { useViewerNav } from "~/shared/useViewerNav.ts";
 import { useActiveContext } from "~/shared/useActiveContext.ts";
-import { useViewerRefresh } from "~/shared/useViewerRefresh.ts";
 import {
-  knownState,
-  olderThanKnown,
-  type PendingWrite,
-  predatesWrite,
-} from "~/shared/viewer-refresh.ts";
+  useViewerRefresh,
+  type ViewerRefreshHandle,
+} from "~/shared/useViewerRefresh.ts";
 import { DOC_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools.ts";
 import { hasAvailableTool } from "~/shared/viewer-tools.ts";
 import {
@@ -102,10 +100,14 @@ interface DocumentContentProps {
   onError: (message: string | null) => void;
   /**
    * A write is under way: drops the read on its way and returns the
-   * fresh-event clock at that moment. `docstatus` is the one a submit or cancel
-   * leads to.
+   * fresh-event clock at that moment.
    */
-  onInvalidateRefresh: (docstatus?: number) => number;
+  onInvalidateRefresh: () => number;
+  /**
+   * A submit or cancel is about to be sent: the host may not overwrite this
+   * document until the viewer's own read shows the result.
+   */
+  onBeginWrite: ViewerRefreshHandle["beginWrite"];
   /** Blocks every read until released (the delayed canonical reread). */
   onHold: () => () => void;
   /** The refresh button. */
@@ -134,16 +136,10 @@ export function DocViewer() {
   const envelopeRef = useRef(envelope);
   /** Counts the documents that may stand for a readback. */
   const rootFreshEventRef = useRef(fixture ? 1 : 0);
-  const pendingWriteRef = useRef<PendingWrite | null>(null);
-  /** The highest docstatus shown for the document: it never goes back. */
-  const knownStateRef = useRef<PendingWrite | null>(null);
-  /** Counts the host results that were older than the pending write. */
-  const outdatedResultsRef = useRef(0);
 
   /** The applied envelope, or `null` when the result holds none. */
   function consumeToolResult(
     result: ToolResultPayload,
-    source: "host" | "read" = "host",
   ): DocumentEnvelope | null {
     if (result.isError) {
       setError(extractToolResultText(result) ?? t("common.error.tool_failed"));
@@ -155,26 +151,9 @@ export function DocViewer() {
     try {
       const next = documentEnvelopeOf(JSON.parse(text));
       if (!next) throw new Error("missing canonical document identity");
-      // A host result older than what was shown after a write (a late delivery)
-      // is dropped: the screen keeps the newer state.
-      if (
-        source === "host" && pendingWriteRef.current === null &&
-        envelopeRef.current && olderThanKnown(knownStateRef.current, next)
-      ) {
-        setError(null);
-        setLoading(false);
-        return envelopeRef.current;
-      }
-      knownStateRef.current = knownState(knownStateRef.current, next);
       envelopeRef.current = next;
       setEnvelope(next);
-      // A host result older than the write is shown, but confirms nothing.
-      if (source === "host" && predatesWrite(pendingWriteRef.current, next)) {
-        outdatedResultsRef.current += 1;
-      } else {
-        pendingWriteRef.current = null;
-        setRootFreshEvent(++rootFreshEventRef.current);
-      }
+      setRootFreshEvent(++rootFreshEventRef.current);
       setError(null);
       setLoading(false);
       return next;
@@ -190,7 +169,8 @@ export function DocViewer() {
     acceptedTools: DOC_REFRESH_TOOLS,
     // No manifest, no read: as `documentCapabilities`, which exposes no action.
     availableTools: () => envelopeRef.current?.availableTools ?? [],
-    onResult: (result) => consumeToolResult(result, "read"),
+    onResult: consumeToolResult,
+    documentOf: documentEnvelopeOf,
     onError: setError,
     timeoutMs: TOOL_CALL_TIMEOUT_MS,
     enabled: !fixture,
@@ -199,25 +179,12 @@ export function DocViewer() {
   /** Asks the reread of a write; whether a document was accepted meanwhile. */
   async function afterWrite(): Promise<boolean> {
     const before = rootFreshEventRef.current;
-    const outdated = outdatedResultsRef.current;
     const result = await refresher.afterWrite();
-    const newer = rootFreshEventRef.current > before;
-    // A host result older than the write took the read's place: still owed.
-    if (
-      result.status === "superseded" && !newer &&
-      outdatedResultsRef.current > outdated
-    ) return afterWrite();
-    return canonicalReadbackShown(result, newer);
+    return canonicalReadbackShown(result, rootFreshEventRef.current > before);
   }
 
-  function invalidateRefresh(docstatus?: number) {
+  function invalidateRefresh() {
     refresher.invalidate();
-    const current = envelopeRef.current;
-    // Other writes leave the docstatus, and any lifecycle write still pending.
-    if (current && docstatus !== undefined) {
-      const { doctype, name } = current;
-      pendingWriteRef.current = { doctype, name, docstatus };
-    }
     return rootFreshEventRef.current;
   }
 
@@ -229,7 +196,9 @@ export function DocViewer() {
   useEffect(() => {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
-      refresher.hostResult(consumeToolResult(result));
+      // This view's write on the document is pending: our own read decides.
+      if (refresher.ignoresHostResult(result)) return;
+      refresher.hostResult(consumeToolResult(result), result);
     };
     app.ontoolinputpartial = () => {
       if (!envelopeRef.current) setLoading(true);
@@ -264,6 +233,7 @@ export function DocViewer() {
       rootFreshEvent={rootFreshEvent}
       onError={setError}
       onInvalidateRefresh={invalidateRefresh}
+      onBeginWrite={refresher.beginWrite}
       onHold={refresher.hold}
       onRefresh={() => void refresher.manual()}
       onAfterWrite={afterWrite}
@@ -309,6 +279,7 @@ function DocumentContent({
   activeContext,
   onError,
   onInvalidateRefresh,
+  onBeginWrite,
   onHold,
   onRefresh,
   onAfterWrite,
@@ -322,6 +293,8 @@ function DocumentContent({
   const [actionLoading, setActionLoading] = useState<LifecycleAction | null>(
     null,
   );
+  // Nothing is read again while a submit or a cancel is under way.
+  usePollPause(actionLoading !== null);
   const [actionFeedback, setActionFeedback] = useState<
     LifecycleFeedback | null
   >(null);
@@ -425,9 +398,9 @@ function DocumentContent({
   };
   useEffect(() => cancelDelayedRefresh, []);
 
-  const beginCanonicalReadback = (docstatus?: number) => {
+  const beginCanonicalReadback = () => {
     writesRef.current += 1;
-    setMutationBaseline(onInvalidateRefresh(docstatus));
+    setMutationBaseline(onInvalidateRefresh());
   };
 
   /** For a reread with no feedback of its own: call it when asking the read. */
@@ -457,9 +430,9 @@ function DocumentContent({
     delayedRefreshRef.current = { timer, release };
   };
 
-  const reportChange = (event: DocumentChangeEvent, docstatus?: number) => {
+  const reportChange = (event: DocumentChangeEvent) => {
     nav.reportDocumentChange(event);
-    beginCanonicalReadback(docstatus);
+    beginCanonicalReadback();
   };
   const attachments = useAttachments({
     app,
@@ -598,7 +571,10 @@ function DocumentContent({
       : "erpnext_doc_cancel";
     if (!hasAvailableTool(envelope.availableTools, toolName)) return;
     const args = { doctype: envelope.doctype, name: envelope.name };
-    const docstatus = mutation === "submit" ? 1 : 2;
+    const write = onBeginWrite({
+      doctype: envelope.doctype,
+      name: envelope.name,
+    });
     actionInFlightRef.current = true;
     setActionLoading(mutation);
     setActionFeedback(null);
@@ -611,6 +587,7 @@ function DocumentContent({
           arguments: args,
         }, { timeout: TOOL_CALL_TIMEOUT_MS });
       } catch (cause) {
+        write.callEnded();
         if (!mountedRef.current) return;
         const decision = interpretHostPurchaseInvoiceSubmit(toolName, args, {
           transportFailure: cause,
@@ -618,7 +595,7 @@ function DocumentContent({
         if (decision.applies && decision.reread) {
           // Local lock until a canonical read, not proof that submit succeeded.
           setMutationCommitted(true);
-          beginCanonicalReadback(docstatus);
+          beginCanonicalReadback();
           setActionFeedback({
             tone: "warn",
             text: t("document.purchase_invoice.submit.transport"),
@@ -632,6 +609,7 @@ function DocumentContent({
         }
         throw cause;
       }
+      write.callEnded();
       if (!mountedRef.current) return;
       const decision = interpretHostPurchaseInvoiceSubmit(toolName, args, {
         result,
@@ -649,9 +627,9 @@ function DocumentContent({
             mutation,
             committedAt: new Date().toISOString(),
             source: "doc-viewer",
-          }, docstatus);
+          });
         } else if (decision.reread) {
-          beginCanonicalReadback(docstatus);
+          beginCanonicalReadback();
         }
         if (decision.reread) setMutationCommitted(true);
         await new Promise<void>((resolve) =>
@@ -685,7 +663,7 @@ function DocumentContent({
         mutation,
         committedAt: new Date().toISOString(),
         source: "doc-viewer",
-      }, docstatus);
+      });
       setMutationCommitted(true);
       await new Promise<void>((resolve) =>
         setTimeout(resolve, CANONICAL_READBACK_DELAY_MS)
@@ -705,6 +683,8 @@ function DocumentContent({
         ),
       );
     } catch (cause) {
+      // Nothing is read back: nothing is left to hide from the host.
+      write.cancel();
       if (!mountedRef.current) return;
       // Même retour que l'inspecteur des listes : sous les boutons, sans
       // occuper le bandeau d'erreur de chargement du document.

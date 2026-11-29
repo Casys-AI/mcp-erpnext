@@ -73,7 +73,9 @@ import {
   extractToolResultText,
   type UiRefreshRequestData,
 } from "~/shared/refresh";
+import { usePolledRead } from "~/shared/usePolledRead";
 import { useViewerRefresh } from "~/shared/useViewerRefresh";
+import { fingerprintOfResult } from "~/shared/viewer-poll";
 import { KANBAN_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
 import { jumpFromHint, type NavHint } from "~/shared/jumps";
 import { useViewerNav } from "~/shared/useViewerNav";
@@ -111,7 +113,6 @@ const standaloneApp = /* @__PURE__ */ new App({
   name: "Kanban Viewer",
   version: "1.0.0",
 });
-const AUTO_REFRESH_INTERVAL_MS = 15_000;
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 
 type KanbanDragEvent = JSX.TargetedDragEvent<HTMLElement>;
@@ -1516,8 +1517,36 @@ export function KanbanViewer() {
     // A failed reread stays silent: the board on screen is still usable.
     onError: () => {},
     timeoutMs: TOOL_CALL_TIMEOUT_MS,
-    intervalMs: AUTO_REFRESH_INTERVAL_MS,
     enabled: !fixture,
+  });
+
+  // The open card reads itself again without a word: no skeleton, no change of
+  // what the user typed (edits live in the modal), and nothing when the card is
+  // unchanged.
+  const polledCardId = state.detail.selectedCardId;
+  usePolledRead<ToolResultPayload>({
+    key: polledCardId ?? "",
+    enabled: !fixture,
+    read: polledCardId && state.detail.cardDetail &&
+        !state.detail.detailLoading && state.board &&
+        kanbanViewerCapabilities(
+          state.board,
+          app.getHostCapabilities()?.serverTools,
+          false,
+        ).canLoadDetail
+      ? (signal) =>
+        app.callServerTool({
+          name: "erpnext_doc_get",
+          arguments: { doctype: state.board!.doctype, name: polledCardId },
+        }, { timeout: TOOL_CALL_TIMEOUT_MS, signal })
+      : undefined,
+    fingerprint: fingerprintOfResult,
+    onResult: (result) => {
+      if (detailFetchCardIdRef.current !== polledCardId) return;
+      const text = extractTextContent(result);
+      if (!text) throw new Error("card answer holds no body");
+      hydrateDetail(unwrapDoc(JSON.parse(text) as Record<string, unknown>));
+    },
   });
 
   function releaseDragHold() {
@@ -1733,7 +1762,7 @@ export function KanbanViewer() {
     };
 
     app.ontoolresult = (result: ToolResultPayload) => {
-      refresher.hostResult(consumeToolResult(result));
+      refresher.hostResult(consumeToolResult(result), result);
     };
 
     app.ontoolinputpartial = () => {

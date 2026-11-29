@@ -188,7 +188,7 @@ export function StockViewer() {
   useEffect(() => {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
-      refresher.hostResult(consumeToolResult(result));
+      refresher.hostResult(consumeToolResult(result), result);
     };
     app.ontoolinputpartial = () => {
       if (!dataRef.current) setLoading(true);

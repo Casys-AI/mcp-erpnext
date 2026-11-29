@@ -24,7 +24,9 @@ import { documentModelOf } from "../document/model.ts";
 import { useT } from "../i18n-hook";
 import type { Jump } from "../jumps";
 import { documentChangeForTool, recordOf } from "../levels/bodies.ts";
-import { extractToolResultText } from "../refresh";
+import { extractToolResultText, type ToolResultPayload } from "../refresh";
+import { usePolledRead } from "../usePolledRead";
+import { fingerprintOfResult } from "../viewer-poll";
 import { StateMessage, ToolButton, TotalRow } from "../ui";
 import type { ViewerLayout } from "../useViewerLayout";
 import { ChipFilters } from "./ChipFilters";
@@ -414,6 +416,43 @@ export function DoclistBody(
     fixture,
     data.doctype,
   ]);
+
+  // Le détail ouvert se relit seul, sans rien montrer : ni squelette, ni
+  // changement de ligne, de page, de tri ou de défilement.
+  usePolledRead<ToolResultPayload>({
+    key: `${expandedId}`,
+    enabled: !fixture,
+    read: rowAction && expandedId !== null && expanded.id === expandedId &&
+        !expanded.loading && expanded.data
+      ? (signal) =>
+        app.callServerTool(
+          {
+            name: rowAction.toolName,
+            arguments: {
+              ...rowAction.extraArgs,
+              [rowAction.argName]: expandedId,
+            },
+          },
+          { timeout: TOOL_CALL_TIMEOUT_MS, signal },
+        )
+      : undefined,
+    fingerprint: fingerprintOfResult,
+    onResult: (result) => {
+      const text = extractToolResultText(result);
+      if (!text) throw new Error("detail answer holds no body");
+      const envelope = recordOf(JSON.parse(text), {
+        doctype: data.doctype,
+        name: expandedId ?? "",
+      });
+      if (!envelope) throw new Error("document envelope is invalid");
+      const shown = expandedRef.current;
+      if (
+        shown.id !== expandedId ||
+        JSON.stringify(shown.data) === JSON.stringify(envelope)
+      ) return;
+      setExpanded({ id: expandedId, data: envelope, loading: false });
+    },
+  });
 
   // Un détail sous le pli n'existe pas pour qui l'a demandé. On scrolle le
   // conteneur interne seulement : `scrollIntoView` remonterait jusqu'à

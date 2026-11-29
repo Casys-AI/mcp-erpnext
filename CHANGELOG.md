@@ -4,6 +4,20 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 
 ## [Unreleased]
 
+- All eight viewers (chart, document list, document, funnel, invoice, kanban,
+  KPI and stock) now update automatically every 15 seconds while they are
+  visible, and still on focus. The refresh button is unchanged. The update is
+  silent: no spinner and no "Refreshing…" label, the button stays as it is, and
+  nothing you did on screen is lost (selection, open row, drill-down path, page,
+  filter, sort, scroll, open dialog, typed text). A new answer is only applied
+  when it differs from what is shown. A failed automatic update keeps the values
+  on screen and says nothing; the next one applies. Only a refresh you ask for,
+  or the re-read after your own write, shows the usual short message. Everything
+  shown is kept up to date, not only the first screen: the open drill-down
+  level, the attachments of a document, the detail of an open row or card, the
+  item panels and the timesheet check of a task. Nothing is read while the tab
+  is hidden, during a submit, cancel, move, drag or upload, while a confirmation
+  is open, or while you are typing in a field.
 - HTTP mode accepts attachments up to the upload limit (10 MiB, or
   `ERPNEXT_MAX_UPLOAD_BYTES`). Requests were capped at the framework default of
   1,000,000 bytes, so files above about 750 kB failed with HTTP 413. The request
@@ -22,22 +36,31 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
   refresh button) now runs once the moves are done instead of being dropped.
 - The invoice viewer re-reads only `erpnext_sales_invoice_get`,
   `erpnext_sales_order_get` and `erpnext_quotation_get`. As in the other
-  viewers, a new result without one of these requests stops the automatic
-  refresh. A reread after a submit, cancel or upload that newer data replaces no
-  longer reports "Refresh failed". A reread dropped with nothing new on screen
-  (an empty host result) still does. The document viewer likewise no longer says
-  "Submitted" when its reread was dropped without a new document, and a payload
-  without `_availableTools` is not read again on focus.
+  viewers, a new result about something else without one of these requests stops
+  the automatic refresh. A reread after a submit, cancel or upload that newer
+  data replaces no longer reports "Refresh failed": it is asked again. The
+  document viewer likewise no longer says "Submitted" before its reread has
+  shown the document, and a payload without `_availableTools` is not read again
+  on focus.
 - The document list and document viewers follow the same rule: they re-read only
-  the tools they accept, and a new result without one stops the automatic
-  refresh. In the document list, no focus re-read can land between a row action
-  and its confirmation re-read.
-- In the document and invoice viewers, a host result that still shows the old
-  state after a submit or cancel (captured before the write) no longer confirms
-  it or unlocks the actions. The viewer shows that result, keeps the actions
-  locked, and asks again for a re-read it replaced. Once the re-read has shown
-  the new state, a late result of the same document in an earlier state is
-  dropped.
+  the tools they accept, and a new result about something else without one stops
+  the automatic refresh. In the document list, no focus re-read can land between
+  a row action and its confirmation re-read.
+- In the document and invoice viewers, from the click on a submit or cancel
+  until a re-read the viewer started after the write has shown the document, a
+  result the host pushes for that same document is ignored: it is not shown, and
+  it changes neither the locked actions, the re-read, its request nor the tools
+  on offer. The viewer's own re-read decides, so a result captured before the
+  write can no longer put the old state back or leave the actions locked.
+  Errors, unreadable results and results about another document are handled as
+  before.
+- A viewer keeps the way to re-read the document on screen: a host result for
+  that same document without a usable refresh request no longer stops the
+  automatic refresh. A result for a different document does not inherit it.
+- A re-read owed after a write (submit, cancel, move, row action) that a host
+  result replaces is now asked again, a few times at most, instead of being
+  dropped. This also covers the document list and the kanban board, which could
+  keep showing a state older than the write.
 - The invoice viewer resumes the re-read that follows a submit, cancel or upload
   when opening another invoice interrupted it and that invoice was not shown
   (load failed, or you came back, including during the pause after an upload).

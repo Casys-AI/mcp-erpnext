@@ -27,6 +27,7 @@ import {
   resolveCardDetailCloseIntent,
 } from "~/shared/kanban/state";
 import { ConfirmSheet, useConfirm } from "~/shared/confirm";
+import { usePollPause } from "~/shared/usePolledRead";
 import { getAvailableTargets } from "./KanbanViewer";
 import { LocalActionButton } from "./LocalActionButton";
 import { useT } from "~/shared/i18n-hook";
@@ -758,6 +759,8 @@ export function CardDetailModal({
   const selectedCardIdRef = useRef(detail.selectedCardId);
   const cardDetailRef = useRef(detail.cardDetail);
   const [saving, setSaving] = useState(false);
+  // Nothing is read again while the user has unsaved edits or a save is under way.
+  usePollPause(saving || Object.keys(editedFields).length > 0);
   const [saveMessage, setSaveMessage] = useState<
     { text: LocalizedMessage; isError: boolean } | null
   >(null);

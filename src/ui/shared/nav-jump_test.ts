@@ -1,5 +1,6 @@
 import { assertEquals } from "@std/assert";
 import {
+  applyPolledLevel,
   jumpInto,
   refreshCurrent,
   type StackStore,
@@ -12,9 +13,11 @@ import {
   markStale,
   type NavStack,
   patchLevel,
+  patchLevelUi,
   popLevel,
   pushLevel,
   reconcileRoot,
+  stackEpoch,
 } from "./nav-stack.ts";
 
 /** Une pile en mémoire, comme `useState` la tiendrait. */
@@ -376,4 +379,100 @@ Deno.test("refreshCurrent - un échec garde le corps périmé et un retry réuss
   });
   assertEquals(currentLevel(store.stack).count, 2);
   assertEquals(currentLevel(store.stack).stale, undefined);
+});
+
+/* ── applyPolledLevel : la relecture automatique d'un niveau ─────────────── */
+
+const answer = (payload: unknown) => ({
+  content: [{ type: "text" as const, text: JSON.stringify(payload) }],
+});
+
+async function openedLevel(title = "Invoices") {
+  const store = memoryStore(createStack({ title: "Root", kind: "root" }));
+  const { host, resolve } = deferredHost();
+  const opened = jumpInto(store, host, jump(title));
+  resolve(0, { data: [{ name: "A" }], count: 1 });
+  await opened;
+  return { store, id: currentLevel(store.stack).id };
+}
+
+Deno.test("applyPolledLevel - remplace le corps sans passer par le chargement, l'interface du niveau reste", async () => {
+  const { store, id } = await openedLevel();
+  store.set((s) => patchLevelUi(s, id, { page: 3, sortKey: "name" }));
+  const seen: boolean[] = [];
+  const watched: StackStore = {
+    set: (update) => {
+      store.set(update);
+      seen.push(currentLevel(store.stack).loading);
+    },
+  };
+  applyPolledLevel(
+    watched,
+    id,
+    stackEpoch(store.stack),
+    answer({ data: [{ name: "A" }, { name: "B" }], count: 2 }),
+  );
+  const level = currentLevel(store.stack);
+  assertEquals(level.count, 2);
+  assertEquals(level.ui.page, 3);
+  assertEquals(level.ui.sortKey, "name");
+  assertEquals(seen, [false], "never loading");
+});
+
+Deno.test("applyPolledLevel - une réponse identique ne change pas la pile", async () => {
+  const { store, id } = await openedLevel();
+  const before = store.stack;
+  applyPolledLevel(
+    store,
+    id,
+    stackEpoch(store.stack),
+    answer({ data: [{ name: "A" }], count: 1 }),
+  );
+  assertEquals(store.stack === before, true);
+});
+
+Deno.test("applyPolledLevel - une réponse qui confirme le niveau efface son bandeau périmé", async () => {
+  const { store, id } = await openedLevel();
+  store.set((s) => markStale(s, "14:02"));
+  applyPolledLevel(
+    store,
+    id,
+    stackEpoch(store.stack),
+    answer({ data: [{ name: "A" }], count: 1 }),
+  );
+  assertEquals(currentLevel(store.stack).stale, undefined);
+});
+
+Deno.test("applyPolledLevel - une erreur ou un texte illisible lève, le niveau garde ses valeurs", async () => {
+  const { store, id } = await openedLevel();
+  const before = store.stack;
+  let thrown = 0;
+  for (
+    const result of [
+      { isError: true, content: [{ type: "text" as const, text: "down" }] },
+      { content: [{ type: "text" as const, text: "not json" }] },
+      { content: [] },
+    ]
+  ) {
+    try {
+      applyPolledLevel(store, id, stackEpoch(store.stack), result);
+    } catch {
+      thrown++;
+    }
+  }
+  assertEquals(thrown, 3);
+  assertEquals(store.stack === before, true);
+});
+
+Deno.test("applyPolledLevel - une autre pile ou un niveau disparu ne reçoit rien", async () => {
+  const { store, id } = await openedLevel();
+  const before = store.stack;
+  applyPolledLevel(store, id, "0:other", answer({ data: [], count: 0 }));
+  applyPolledLevel(
+    store,
+    "9:gone",
+    stackEpoch(store.stack),
+    answer({ data: [], count: 0 }),
+  );
+  assertEquals(store.stack === before, true);
 });

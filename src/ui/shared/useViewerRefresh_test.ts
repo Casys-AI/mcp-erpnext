@@ -8,6 +8,7 @@ import { parseHTML } from "linkedom";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import type { ToolResultPayload } from "./refresh.ts";
+import { pausePolling, VIEWER_POLL_MS } from "./viewer-poll.ts";
 import {
   useViewerRefresh,
   type UseViewerRefreshOptions,
@@ -18,6 +19,8 @@ const TOOL = "erpnext_sales_funnel";
 
 interface Payload {
   value: number;
+  doctype?: string;
+  name?: string;
   refreshRequest?: { toolName: string; arguments: Record<string, unknown> };
   _availableTools?: string[];
 }
@@ -44,6 +47,7 @@ interface Setup {
   enabled?: boolean;
   timeoutMs?: number;
   intervalMs?: number;
+  documentOf?: UseViewerRefreshOptions["documentOf"];
 }
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -141,6 +145,7 @@ async function mount(setup: Setup) {
       timeoutMs: setup.timeoutMs ?? 10_000,
       enabled: setup.enabled,
       intervalMs: setup.intervalMs,
+      documentOf: setup.documentOf,
     });
     return null;
   }
@@ -172,7 +177,10 @@ async function mount(setup: Setup) {
       let check!: ReturnType<ViewerRefreshHandle["hostResult"]>;
       await act(() => {
         if (next) onScreen = next;
-        check = handle.hostResult(next);
+        check = handle.hostResult(
+          next,
+          next ? { structuredContent: next } : undefined,
+        );
       });
       await settle();
       return check;
@@ -235,7 +243,7 @@ Deno.test("focus and visibility read at once, without a floor", () =>
     assertEquals(viewer.calls[0].name, TOOL);
     assertEquals(viewer.calls[0].arguments, { period: "all" });
     assertEquals(viewer.calls[0].timeout, 10_000);
-    assertEquals(viewer.handle.refreshing, true);
+    assertEquals(viewer.handle.refreshing, false, "a focus read is invisible");
     await viewer.focus();
     assertEquals(viewer.calls.length, 1, "a pending read is not doubled");
     await viewer.answer(0, payload(2));
@@ -468,14 +476,52 @@ Deno.test("a confirmed write drops the older read and reads once", () =>
     assertEquals(viewer.shown, 3);
   }));
 
-Deno.test("a host result supersedes the reread of a write", () =>
+Deno.test("a host result superseding the reread of a write is followed by another read", () =>
   withViewer({}, async (viewer) => {
     await viewer.host(payload(1));
     const reread = viewer.handle.afterWrite();
     await viewer.settle();
     await viewer.host(payload(10));
-    assertEquals(await reread, { status: "superseded" });
+    await viewer.settle();
+    assertEquals(viewer.calls.length, 2, "the owed read is asked again");
+    assertEquals(viewer.calls[1].signal.aborted, false);
+    await viewer.answer(1, payload(11));
+    assertEquals(await reread, { status: "fresh" });
+    assertEquals(viewer.shown, 11);
     assertEquals(viewer.errors, []);
+  }));
+
+Deno.test("the owed read is asked again a bounded number of times", () =>
+  withViewer({}, async (viewer) => {
+    await viewer.host(payload(1));
+    const reread = viewer.handle.afterWrite();
+    await viewer.settle();
+    for (let push = 0; push < 6; push++) {
+      await viewer.host(payload(10 + push));
+    }
+    await viewer.settle();
+    assertEquals(await reread, { status: "superseded" });
+    assertEquals(viewer.calls.length, 4, "one read and three more, no loop");
+  }));
+
+Deno.test("a reread that nothing supersedes is asked once", () =>
+  withViewer({}, async (viewer) => {
+    await viewer.host(payload(1));
+    const reread = viewer.handle.afterWrite();
+    await viewer.settle();
+    await viewer.answer(0, payload(2));
+    assertEquals(await reread, { status: "fresh" });
+    assertEquals(viewer.calls.length, 1);
+  }));
+
+Deno.test("a reread superseded by a result that leaves no target is not asked again", () =>
+  withViewer({}, async (viewer) => {
+    await viewer.host(payload(1));
+    const reread = viewer.handle.afterWrite();
+    await viewer.settle();
+    await viewer.host({ value: 2, _availableTools: [TOOL] });
+    assertEquals((await reread).status, "skipped");
+    assertEquals(viewer.calls.length, 1);
   }));
 
 Deno.test("a hidden document reads nothing, yet a write still drops the older read", () =>
@@ -562,7 +608,7 @@ Deno.test("a disabled viewer (fixture) never reads", () =>
     assertEquals(viewer.calls.length, 0);
   }));
 
-Deno.test("a timer tick waits a full interval after any read", async () => {
+Deno.test("a timer tick is skipped right after a read", async () => {
   let now = 1_000;
   let tickTimer = () => {};
   const originalNow = Date.now;
@@ -583,13 +629,16 @@ Deno.test("a timer tick waits a full interval after any read", async () => {
       };
       await viewer.focus();
       await viewer.answer(0, payload(2));
-      now += 99;
+      now += 40;
       await fire();
       assertEquals(viewer.calls.length, 1, "the focus read is too recent");
       await viewer.focus();
       assertEquals(viewer.calls.length, 2, "focus itself has no floor");
       await viewer.answer(1, payload(3));
-      now += 100;
+      now += 60;
+      await fire();
+      assertEquals(viewer.calls.length, 2, "counted from the last answer");
+      now += 40;
       await fire();
       assertEquals(viewer.calls.length, 3);
     });
@@ -608,3 +657,463 @@ Deno.test("intervalMs adds a timer", () =>
     }
     assertEquals(viewer.calls.length, 1);
   }));
+
+/* ── The write filter and the target of a document ──────────────────────── */
+
+const TASK = { doctype: "Task", name: "TASK-1" };
+const aboutTask = (value: number, name = TASK.name, request = true) => ({
+  ...(request ? payload(value) : { value, _availableTools: [TOOL] }),
+  doctype: TASK.doctype,
+  name,
+});
+const hostText = (shown: unknown): ToolResultPayload => ({
+  structuredContent: shown,
+});
+const documentOf = (parsed: unknown) => {
+  const record = parsed as Partial<typeof TASK> | null;
+  return record?.doctype && record.name
+    ? { doctype: record.doctype, name: record.name }
+    : null;
+};
+
+Deno.test("a pending write hides its document from host results, and nothing else", () =>
+  withViewer({ documentOf }, async (viewer) => {
+    await viewer.host(aboutTask(1));
+    assertEquals(
+      viewer.handle.ignoresHostResult(hostText(aboutTask(2))),
+      false,
+    );
+    viewer.handle.beginWrite(TASK);
+    assertEquals(viewer.handle.ignoresHostResult(hostText(aboutTask(2))), true);
+    assertEquals(
+      viewer.handle.ignoresHostResult(hostText(aboutTask(2, "TASK-2"))),
+      false,
+      "another document",
+    );
+    assertEquals(
+      viewer.handle.ignoresHostResult({ isError: true }),
+      false,
+      "an error is for the view to show",
+    );
+    assertEquals(viewer.handle.ignoresHostResult({ content: [] }), false);
+    assertEquals(
+      viewer.handle.ignoresHostResult({
+        content: [{ type: "text", text: "not json" }],
+      }),
+      false,
+    );
+    assertEquals(
+      viewer.handle.ignoresHostResult(hostText({ value: 1 })),
+      false,
+    );
+  }));
+
+Deno.test("only a read started after the write call ended clears the pending write", () =>
+  withViewer({ documentOf }, async (viewer) => {
+    await viewer.host(aboutTask(1));
+    await viewer.focus(); // before the write
+    const write = viewer.handle.beginWrite(TASK);
+    await viewer.focus(); // joins the read on its way: still before the write
+    await viewer.answer(0, aboutTask(2));
+    assertEquals(viewer.handle.ignoresHostResult(hostText(aboutTask(3))), true);
+    await viewer.focus(); // during the write call
+    await viewer.answer(1, aboutTask(4));
+    assertEquals(viewer.handle.ignoresHostResult(hostText(aboutTask(3))), true);
+    write.callEnded();
+    await viewer.focus(); // after: a passive read counts
+    assertEquals(viewer.calls.length, 3);
+    assertEquals(viewer.handle.ignoresHostResult(hostText(aboutTask(3))), true);
+    await viewer.answer(2, aboutTask(5));
+    assertEquals(
+      viewer.handle.ignoresHostResult(hostText(aboutTask(3))),
+      false,
+    );
+  }));
+
+Deno.test("a read in flight when the write call ends does not clear it", () =>
+  withViewer({ documentOf }, async (viewer) => {
+    await viewer.host(aboutTask(1));
+    const write = viewer.handle.beginWrite(TASK);
+    await viewer.focus();
+    write.callEnded();
+    viewer.handle.invalidate(); // what a viewer does once the write is confirmed
+    await viewer.answer(0, aboutTask(2));
+    assertEquals(viewer.shown, 1, "dropped, not applied");
+    assertEquals(viewer.handle.ignoresHostResult(hostText(aboutTask(3))), true);
+  }));
+
+Deno.test("a cancelled write, or another document on screen, frees the document", () =>
+  withViewer({ documentOf }, async (viewer) => {
+    await viewer.host(aboutTask(1));
+    const first = viewer.handle.beginWrite(TASK);
+    first.cancel();
+    assertEquals(
+      viewer.handle.ignoresHostResult(hostText(aboutTask(2))),
+      false,
+    );
+    viewer.handle.beginWrite(TASK);
+    await viewer.host(aboutTask(3, "TASK-2"));
+    assertEquals(
+      viewer.handle.ignoresHostResult(hostText(aboutTask(4))),
+      false,
+    );
+  }));
+
+Deno.test("an old write handle cannot end a newer write", () =>
+  withViewer({ documentOf }, async (viewer) => {
+    await viewer.host(aboutTask(1));
+    const old = viewer.handle.beginWrite(TASK);
+    await viewer.host(aboutTask(2, "TASK-2"));
+    const next = viewer.handle.beginWrite({ ...TASK, name: "TASK-2" });
+    old.callEnded();
+    old.cancel();
+    assertEquals(
+      viewer.handle.ignoresHostResult(hostText(aboutTask(3, "TASK-2"))),
+      true,
+    );
+    next.cancel();
+  }));
+
+Deno.test("a result of the document on screen without a request keeps its target", () =>
+  withViewer({ documentOf }, async (viewer) => {
+    await viewer.host(aboutTask(1));
+    await viewer.host(aboutTask(2, TASK.name, false));
+    assertEquals(viewer.handle.canRefresh, true);
+    await viewer.focus();
+    assertEquals(viewer.calls.length, 1);
+    await viewer.answer(0, aboutTask(3));
+    await viewer.host({
+      ...aboutTask(4),
+      refreshRequest: { toolName: "erpnext_doc_delete", arguments: {} },
+    });
+    await viewer.focus();
+    assertEquals(viewer.calls.length, 2, "a refused tool keeps it too");
+    assertEquals(viewer.calls[1].name, TOOL);
+  }));
+
+Deno.test("another document without a request does not inherit the target", () =>
+  withViewer({ documentOf }, async (viewer) => {
+    await viewer.host(aboutTask(1));
+    await viewer.host(aboutTask(2, "TASK-2", false));
+    assertEquals(viewer.handle.target, null);
+    await viewer.focus();
+    assertEquals(viewer.calls.length, 0);
+  }));
+
+/* ── Automatic update ───────────────────────────────────────────────────── */
+
+/** A manual clock and a captured timer, for a test of the poll. */
+async function withClock(
+  run: (clock: {
+    every: () => number | undefined;
+    advance: (ms: number) => void;
+    fire: () => void;
+  }) => Promise<void>,
+): Promise<void> {
+  let now = 1_000;
+  let every: number | undefined;
+  let tickTimer = () => {};
+  const originalNow = Date.now;
+  const originalInterval = globalThis.setInterval;
+  const originalClear = globalThis.clearInterval;
+  Date.now = () => now;
+  globalThis.setInterval = ((run: () => void, ms: number) => {
+    tickTimer = run;
+    every = ms;
+    return 1;
+  }) as typeof globalThis.setInterval;
+  globalThis.clearInterval = () => {};
+  try {
+    await run({
+      every: () => every,
+      advance: (ms) => void (now += ms),
+      fire: () => tickTimer(),
+    });
+  } finally {
+    Date.now = originalNow;
+    globalThis.setInterval = originalInterval;
+    globalThis.clearInterval = originalClear;
+  }
+}
+
+Deno.test("every viewer polls every 15 s by default", () =>
+  withClock((clock) =>
+    withViewer({}, async (viewer) => {
+      assertEquals(VIEWER_POLL_MS, 15_000);
+      assertEquals(clock.every(), 1_000, "checked every second");
+      await viewer.host(payload(1));
+      clock.advance(VIEWER_POLL_MS);
+      clock.fire();
+      await viewer.settle();
+      assertEquals(viewer.calls.length, 1);
+    })
+  ));
+
+Deno.test("a poll shows no progress, a click on it does", () =>
+  withClock((clock) =>
+    withViewer({}, async (viewer) => {
+      await viewer.host(payload(1));
+      clock.advance(VIEWER_POLL_MS);
+      clock.fire();
+      await viewer.settle();
+      assertEquals(viewer.calls.length, 1);
+      assertEquals(viewer.handle.refreshing, false, "a poll is invisible");
+      void viewer.handle.manual();
+      await viewer.settle();
+      assertEquals(viewer.calls.length, 1, "the click joins the poll");
+      assertEquals(viewer.handle.refreshing, true);
+      await viewer.answer(0, payload(2));
+      assertEquals(viewer.shown, 2);
+      assertEquals(viewer.handle.refreshing, false);
+    })
+  ));
+
+Deno.test("an answer equal to the one on screen is not applied", () =>
+  withViewer({}, async (viewer) => {
+    await viewer.host(payload(1));
+    let applied = 0;
+    await viewer.replaceCallbacks({
+      onResult: (result) => {
+        applied++;
+        return result.structuredContent as Payload;
+      },
+    });
+    await viewer.focus();
+    await viewer.answer(0, payload(1));
+    assertEquals(applied, 0, "same as the host result");
+    await viewer.focus();
+    await viewer.answer(1, payload(2));
+    assertEquals(applied, 1);
+    await viewer.focus();
+    await viewer.answer(2, payload(2));
+    assertEquals(applied, 1, "same as the last read");
+    await viewer.host(payload(3));
+    await viewer.focus();
+    await viewer.answer(3, payload(2));
+    assertEquals(applied, 2, "a host result in between changes what is shown");
+  }));
+
+Deno.test("the server stamp alone does not make an answer new", () =>
+  withViewer({}, async (viewer) => {
+    await viewer.host(payload(1));
+    let applied = 0;
+    await viewer.replaceCallbacks({
+      onResult: (result) => {
+        applied++;
+        return result.structuredContent as Payload;
+      },
+    });
+    await viewer.focus();
+    calls0(viewer).answer({
+      structuredContent: { ...payload(1), generatedAt: "2026-11-29T10:00:00Z" },
+    });
+    await viewer.settle();
+    assertEquals(applied, 0);
+  }));
+
+function calls0(viewer: { calls: Call[] }): Call {
+  return viewer.calls[0];
+}
+
+Deno.test("after a failed read, the next answer is applied even if equal", () =>
+  withViewer({}, async (viewer) => {
+    await viewer.host(payload(1));
+    let applied = 0;
+    await viewer.replaceCallbacks({
+      onResult: (result) => {
+        applied++;
+        return result.structuredContent as Payload;
+      },
+    });
+    await viewer.focus();
+    viewer.calls[0].fail(new Error("down"));
+    await viewer.settle();
+    assertEquals(viewer.errors.length, 0, "a poll says nothing");
+    assertEquals(viewer.shown, 1, "the values stay");
+    await viewer.focus();
+    await viewer.answer(1, payload(1));
+    assertEquals(applied, 1);
+  }));
+
+Deno.test("a failed poll shows nothing, a failed click does", () =>
+  withClock((clock) =>
+    withViewer({}, async (viewer) => {
+      await viewer.host(payload(1));
+      clock.advance(VIEWER_POLL_MS);
+      clock.fire();
+      await viewer.settle();
+      viewer.calls[0].fail(new Error("down"));
+      await viewer.settle();
+      assertEquals(viewer.errors, []);
+      assertEquals(viewer.handle.failure, null);
+      assertEquals(viewer.shown, 1);
+
+      const outcome = viewer.handle.manual();
+      await viewer.settle();
+      viewer.calls[1].fail(new Error("down"));
+      assert((await outcome).status === "failed");
+      assertEquals(viewer.errors, ["Refresh failed"]);
+      assertEquals(viewer.handle.failure?.message, "Refresh failed");
+    })
+  ));
+
+Deno.test("a click joining a failing poll still shows the failure", () =>
+  withClock((clock) =>
+    withViewer({}, async (viewer) => {
+      await viewer.host(payload(1));
+      clock.advance(VIEWER_POLL_MS);
+      clock.fire();
+      await viewer.settle();
+      const outcome = viewer.handle.manual();
+      await viewer.settle();
+      assertEquals(viewer.calls.length, 1);
+      viewer.calls[0].fail(new Error("down"));
+      assert((await outcome).status === "failed");
+      assertEquals(viewer.errors, ["Refresh failed"]);
+    })
+  ));
+
+Deno.test("a poll waits a full interval after the last answer, not the last request", () =>
+  withClock((clock) =>
+    withViewer({}, async (viewer) => {
+      await viewer.host(payload(1));
+      const tick = async () => {
+        clock.fire();
+        await viewer.settle();
+      };
+      clock.advance(VIEWER_POLL_MS);
+      await tick();
+      assertEquals(viewer.calls.length, 1);
+      // ERPNext takes 300 ms, and the server caches its answer from then on.
+      clock.advance(300);
+      await viewer.answer(0, payload(2));
+      clock.advance(VIEWER_POLL_MS - 300);
+      await tick();
+      assertEquals(viewer.calls.length, 1, "the cache would still answer");
+      clock.advance(300);
+      await tick();
+      assertEquals(viewer.calls.length, 2);
+    })
+  ));
+
+Deno.test("nothing is polled in the interval that follows a host result", () =>
+  withClock((clock) =>
+    withViewer({}, async (viewer) => {
+      clock.advance(VIEWER_POLL_MS * 3);
+      await viewer.host(payload(1));
+      clock.advance(VIEWER_POLL_MS - 1);
+      clock.fire();
+      await viewer.settle();
+      assertEquals(viewer.calls.length, 0);
+      clock.advance(1);
+      clock.fire();
+      await viewer.settle();
+      assertEquals(viewer.calls.length, 1);
+    })
+  ));
+
+Deno.test("a click always applies its answer", () =>
+  withViewer({}, async (viewer) => {
+    await viewer.host(payload(1));
+    let applied = 0;
+    await viewer.replaceCallbacks({
+      onResult: (result) => {
+        applied++;
+        return result.structuredContent as Payload;
+      },
+    });
+    void viewer.handle.manual();
+    await viewer.settle();
+    await viewer.answer(0, payload(1));
+    assertEquals(applied, 1);
+  }));
+
+Deno.test("nothing lands while the user types, whatever woke the read", () =>
+  withViewer({}, async (viewer) => {
+    await viewer.host(payload(1));
+    const document = globalThis.document as unknown as object;
+    Object.defineProperty(document, "activeElement", {
+      configurable: true,
+      value: { tagName: "TEXTAREA" },
+    });
+    try {
+      await viewer.focus();
+      await viewer.visibility("hidden");
+      await viewer.visibility("visible");
+      assertEquals(viewer.calls.length, 0);
+    } finally {
+      Object.defineProperty(document, "activeElement", {
+        configurable: true,
+        value: null,
+      });
+    }
+    await viewer.focus();
+    assertEquals(viewer.calls.length, 1);
+  }));
+
+Deno.test("the timer waits while a pause is held, focus still reads", () =>
+  withClock((clock) =>
+    withViewer({}, async (viewer) => {
+      await viewer.host(payload(1));
+      const release = pausePolling();
+      try {
+        clock.advance(VIEWER_POLL_MS);
+        clock.fire();
+        await viewer.settle();
+        assertEquals(viewer.calls.length, 0);
+      } finally {
+        release();
+      }
+      clock.fire();
+      await viewer.settle();
+      assertEquals(viewer.calls.length, 1);
+    })
+  ));
+
+Deno.test("the timer does not tick during a write call", () =>
+  withClock((clock) =>
+    withViewer({ documentOf }, async (viewer) => {
+      await viewer.host(aboutTask(1));
+      const write = viewer.handle.beginWrite(TASK);
+      clock.advance(VIEWER_POLL_MS);
+      clock.fire();
+      await viewer.settle();
+      assertEquals(viewer.calls.length, 0, "the write call is in flight");
+      write.callEnded();
+      clock.fire();
+      await viewer.settle();
+      assertEquals(viewer.calls.length, 1, "a read after the call is a poll");
+    })
+  ));
+
+Deno.test("a hold pauses every poll of the screen until it is released", () =>
+  withClock((clock) =>
+    withViewer({}, async (viewer) => {
+      await viewer.host(payload(1));
+      const release = viewer.handle.hold();
+      clock.advance(VIEWER_POLL_MS);
+      clock.fire();
+      await viewer.settle();
+      assertEquals(viewer.calls.length, 0);
+      release();
+      clock.fire();
+      await viewer.settle();
+      assertEquals(viewer.calls.length, 1);
+    })
+  ));
+
+Deno.test("an unmounted viewer releases the holds it took", () =>
+  withClock((clock) =>
+    withViewer({}, async (viewer) => {
+      await viewer.host(payload(1));
+      viewer.handle.hold();
+      await viewer.unmount();
+      await withViewer({}, async (other) => {
+        await other.host(payload(1));
+        clock.advance(VIEWER_POLL_MS);
+        clock.fire();
+        await other.settle();
+        assertEquals(other.calls.length, 1, "another viewer is not paused");
+      });
+    })
+  ));

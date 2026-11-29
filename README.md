@@ -296,13 +296,15 @@ that are not loaded.
 
 ### Refresh model
 
-Read-only viewers revalidate on focus and through their refresh control.
-Mutations use an explicit read-only request to fetch committed state; a mutating
-tool is never replayed automatically. Overlapping or stale responses are ignored
-when a newer host payload or mutation has already won. A confirmed document
-change marks every potentially derived snapshot in the current navigation stack
-as stale; each marker is removed only when that surface has actually been read
-again. Separate MCP Apps are not synchronized automatically in 3.2.
+Viewers revalidate on focus, every 15 seconds while visible (silently, and never
+during a write, a drag, an upload, an open confirmation or typing), and through
+their refresh control. Mutations use an explicit read-only request to fetch
+committed state; a mutating tool is never replayed automatically. Overlapping or
+stale responses are ignored when a newer host payload or mutation has already
+won. A confirmed document change marks every potentially derived snapshot in the
+current navigation stack as stale; each marker is removed only when that surface
+has actually been read again. Separate MCP Apps are not synchronized
+automatically in 3.2.
 
 ### Building UI viewers
 

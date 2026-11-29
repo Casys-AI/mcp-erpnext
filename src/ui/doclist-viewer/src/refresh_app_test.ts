@@ -67,6 +67,20 @@ async function mount() {
     get: () => visibility,
   });
 
+  // A manual clock for the timer: `Date.now` and `setInterval` only.
+  let now = 1_000_000;
+  const intervals = new Map<
+    number,
+    { run: () => void; every: number; next: number }
+  >();
+  let intervalId = 0;
+  // The element the user is typing in, if any.
+  let active: unknown = null;
+  Object.defineProperty(dom.document, "activeElement", {
+    configurable: true,
+    get: () => active,
+  });
+
   // The read-back pause is held by the test; every other timer is real.
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
@@ -103,6 +117,12 @@ async function mount() {
     stub(globalThis, "clearTimeout", (id: number) => {
       if (!pauses.delete(id)) realClearTimeout(id);
     }),
+    stub(Date, "now", () => now),
+    stub(globalThis, "setInterval", (run: () => void, every: number) => {
+      intervals.set(++intervalId, { run, every, next: now + every });
+      return intervalId;
+    }),
+    stub(globalThis, "clearInterval", (id: number) => intervals.delete(id)),
     stub(console, "warn", () => {}),
     stub(console, "error", () => {}),
   ];
@@ -180,7 +200,26 @@ async function mount() {
     of,
     reads: () => of(LIST_TOOL),
     perform,
+    click,
+    buttons,
     pauses: () => pauses.size,
+    /** Move the clock, firing the interval at each due time. */
+    advance: (ms: number) =>
+      perform(() => {
+        const end = now + ms;
+        for (const interval of intervals.values()) {
+          while (interval.next <= end) {
+            now = interval.next;
+            interval.next += interval.every;
+            interval.run();
+          }
+        }
+        now = end;
+      }),
+    /** The user starts (or stops) typing in a text field. */
+    typing: (on: boolean) =>
+      void (active = on ? { tagName: "INPUT", type: "text" } : null),
+    text: () => root.textContent ?? "",
     host: (result: ToolResultPayload) =>
       perform(() => app.ontoolresult!(result)),
     focus: () => perform(() => void dispatchEvent(new Event("focus"))),
@@ -264,4 +303,152 @@ withDoc("a host error drops the read on its way", async (viewer) => {
   await viewer.answer(viewer.reads()[0], data(payload({}, "Stale")));
   assert(viewer.root.textContent?.includes("host failed"));
   assert(!viewer.root.textContent?.includes("Stale"));
+});
+
+/* ── A reread owed by a row action is not lost to a host list ────────────── */
+
+const PO_LIST = "erpnext_purchase_order_list";
+const PO_GET = "erpnext_purchase_order_get";
+const DOC_SUBMIT = "erpnext_doc_submit";
+
+const poList = (status: string) =>
+  data({
+    doctype: "Purchase Order",
+    data: [{ name: "PO-1", status }],
+    count: 1,
+    _title: "Purchase Orders",
+    _rowAction: { toolName: PO_GET, idField: "name", argName: "name" },
+    refreshRequest: { toolName: PO_LIST, arguments: { limit: 20 } },
+    _availableTools: [PO_LIST, PO_GET],
+  });
+const poRecord = (docstatus = 0) =>
+  data({
+    data: {
+      doctype: "Purchase Order",
+      name: "PO-1",
+      status: docstatus ? "To Receive" : "Draft",
+      docstatus,
+    },
+    refreshRequest: { toolName: PO_GET, arguments: { name: "PO-1" } },
+    _availableTools: [PO_GET, DOC_SUBMIT],
+  });
+
+test("N1 a row submit, then a list captured before it: the list ends up current", async (viewer) => {
+  await viewer.host(poList("Draft"));
+  const row = viewer.root.querySelector("tbody [data-visual-item]") ??
+    viewer.root.querySelector("[data-visual-item]");
+  assert(row, "missing row");
+  await viewer.click(row);
+  if (!viewer.of(PO_GET).length) {
+    await viewer.click(row.querySelector("td") as Element);
+  }
+  await viewer.answer(viewer.of(PO_GET)[0], poRecord());
+  const press = (matches: (button: Element) => boolean) => {
+    const button = viewer.buttons().find(matches);
+    assert(button, "missing button");
+    return viewer.click(button);
+  };
+  await press((b) => b.getAttribute("aria-label") === "Submit document");
+  await press((b) => b.textContent?.trim() === "Submit the document");
+  await viewer.answer(viewer.of(DOC_SUBMIT)[0], data({ ok: true }));
+  await viewer.focus();
+  await viewer.elapse();
+  await viewer.answer(viewer.of(PO_GET)[1], poRecord(1));
+  await viewer.host(poList("Draft"));
+  const answered = new Set<Call>();
+  for (let more = true; more;) {
+    more = false;
+    for (const call of viewer.of(PO_LIST)) {
+      if (answered.has(call) || call.signal?.aborted) continue;
+      answered.add(call);
+      more = true;
+      await viewer.answer(call, poList("To Receive"));
+    }
+  }
+  const shown = (viewer.root.querySelector("tbody [data-visual-item]") ??
+    viewer.root.querySelector("[data-visual-item]"))?.textContent ?? "";
+  assert(
+    shown.includes("To Receive"),
+    `the server list is on screen: ${shown}`,
+  );
+});
+
+/* ── The viewer updates itself ───────────────────────────────────────────── */
+
+const POLL_MS = 15_000;
+
+async function openRow(viewer: Viewer) {
+  const row = viewer.root.querySelector("tbody [data-visual-item]") ??
+    viewer.root.querySelector("[data-visual-item]");
+  assert(row, "missing row");
+  await viewer.click(row);
+  if (!viewer.of(PO_GET).length) {
+    await viewer.click(row.querySelector("td") as Element);
+  }
+  await viewer.answer(viewer.of(PO_GET)[0], poRecord());
+}
+
+withDoc(
+  "the list rereads every 15 s and shows nothing of it",
+  async (viewer) => {
+    await viewer.advance(POLL_MS - 1);
+    assertEquals(viewer.reads().length, 0);
+    await viewer.advance(1);
+    assertEquals(viewer.reads().length, 1);
+    assert(!viewer.text().includes("Refreshing"));
+    await viewer.answer(viewer.reads()[0], data(payload({}, "Polled")));
+    assert(viewer.text().includes("Polled"));
+    await viewer.advance(POLL_MS);
+    assertEquals(viewer.reads().length, 2);
+  },
+);
+
+withDoc("nothing is polled while the document is hidden", async (viewer) => {
+  await viewer.visibility("hidden");
+  await viewer.advance(4 * POLL_MS);
+  assertEquals(viewer.reads().length, 0);
+});
+
+test("the open row's detail is polled, and the row stays open", async (viewer) => {
+  await viewer.host(poList("Draft"));
+  await openRow(viewer);
+  assert(viewer.text().includes("Draft"));
+  await viewer.advance(POLL_MS);
+  assertEquals(viewer.of(PO_LIST).length, 1, "the list is polled");
+  assertEquals(viewer.of(PO_GET).length, 2, "and so is the open row");
+  assertEquals(viewer.of(PO_GET)[1].arguments, { name: "PO-1" });
+  assert(!viewer.text().includes("Loading"), "no skeleton");
+  await viewer.answer(viewer.of(PO_GET)[1], poRecord(1));
+  assert(viewer.text().includes("To Receive"), "the detail follows the server");
+  await viewer.answer(viewer.of(PO_LIST)[0], poList("Draft"));
+  assert(viewer.text().includes("To Receive"), "the row is still open");
+});
+
+test("a poll of an unchanged detail applies nothing", async (viewer) => {
+  await viewer.host(poList("Draft"));
+  await openRow(viewer);
+  await viewer.advance(POLL_MS);
+  const before = viewer.root.innerHTML;
+  await viewer.answer(viewer.of(PO_GET)[1], poRecord());
+  await viewer.answer(viewer.of(PO_LIST)[0], poList("Draft"));
+  assertEquals(viewer.root.innerHTML, before);
+  await viewer.advance(POLL_MS);
+  assertEquals(viewer.of(PO_GET).length, 3, "it keeps being read");
+});
+
+test("the open row is not polled while a submit waits for its answer", async (viewer) => {
+  await viewer.host(poList("Draft"));
+  await openRow(viewer);
+  const press = (matches: (button: Element) => boolean) => {
+    const button = viewer.buttons().find(matches);
+    assert(button, "missing button");
+    return viewer.click(button);
+  };
+  await press((b) => b.getAttribute("aria-label") === "Submit document");
+  await viewer.advance(2 * POLL_MS);
+  assertEquals(viewer.of(PO_GET).length, 1, "the sheet is open");
+  await press((b) => b.textContent?.trim() === "Submit the document");
+  await viewer.advance(2 * POLL_MS);
+  assertEquals(viewer.of(PO_GET).length, 1, "the submit is in flight");
+  assertEquals(viewer.of(PO_LIST).length, 0);
 });

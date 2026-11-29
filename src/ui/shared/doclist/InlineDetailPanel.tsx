@@ -8,6 +8,7 @@ import type { App } from "@modelcontextprotocol/ext-apps";
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useState } from "preact/hooks";
 import { ConfirmSheet, useConfirm } from "~/shared/confirm";
+import { usePollPause } from "~/shared/usePolledRead";
 import { AttachmentsSection } from "~/shared/document/AttachmentsSection.tsx";
 import { documentCapabilities } from "~/shared/document/capabilities.ts";
 import type {
@@ -213,6 +214,8 @@ function InlineDocument({
   const t = useT();
   const confirm = useConfirm();
   const [actLoading, setActLoading] = useState<LifecycleAction | null>(null);
+  // Nothing is read again while a submit or a cancel is under way.
+  usePollPause(actLoading !== null);
   const [actFeedback, setActFeedback] = useState<LifecycleFeedback | null>(
     null,
   );

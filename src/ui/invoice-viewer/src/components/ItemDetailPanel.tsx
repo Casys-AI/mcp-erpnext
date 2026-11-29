@@ -4,7 +4,12 @@ import { type Jump, jumpFromHint, type NavHint } from "~/shared/jumps";
 import { useEffect, useState } from "preact/hooks";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { Button, cx, StateMessage } from "~/shared/ui";
-import { extractToolResultText } from "~/shared/refresh";
+import {
+  extractToolResultText,
+  type ToolResultPayload,
+} from "~/shared/refresh";
+import { usePolledRead } from "~/shared/usePolledRead";
+import { fingerprintOfResult } from "~/shared/viewer-poll";
 import { useT } from "~/shared/i18n-hook";
 import { canSendTextMessage, sendTextMessage } from "~/shared/host-message";
 import { canCallViewerTool, hasAvailableTool } from "~/shared/viewer-tools";
@@ -165,6 +170,68 @@ export function ItemDetailPanel({
       cancelled = true;
     };
   }, [itemCode, fixture, availableTools]);
+
+  // The item and its stock are read again without a word: no loading state, and
+  // an answer equal to the one shown changes nothing.
+  const serverTools = app.getHostCapabilities()?.serverTools;
+  const pollItem = canCallViewerTool(
+    serverTools,
+    availableTools,
+    "erpnext_item_get",
+  );
+  const pollStock = canCallViewerTool(
+    serverTools,
+    availableTools,
+    "erpnext_stock_balance",
+  );
+  usePolledRead<{
+    item: ToolResultPayload | null;
+    stock: ToolResultPayload | null;
+  }>({
+    key: itemCode,
+    enabled: !fixture,
+    read: !loading && (pollItem || pollStock)
+      ? async (signal) => {
+        const [item, stock] = await Promise.all([
+          pollItem
+            ? app.callServerTool({
+              name: "erpnext_item_get",
+              arguments: { name: itemCode },
+            }, { timeout: TOOL_CALL_TIMEOUT_MS, signal })
+            : Promise.resolve(null),
+          pollStock
+            ? app.callServerTool({
+              name: "erpnext_stock_balance",
+              arguments: { item_code: itemCode },
+            }, { timeout: TOOL_CALL_TIMEOUT_MS, signal })
+            : Promise.resolve(null),
+        ]);
+        const answers = [item, stock].filter((answer) => answer !== null);
+        if (answers.every((answer) => answer?.isError === true)) {
+          throw new Error(t("invoice.item.error.load_failed"));
+        }
+        return { item, stock };
+      }
+      : undefined,
+    fingerprint: ({ item, stock }) =>
+      JSON.stringify([
+        item && fingerprintOfResult(item),
+        stock && fingerprintOfResult(stock),
+      ]),
+    onResult: ({ item, stock }) => {
+      if (item && !item.isError) {
+        const text = extractToolResultText(item);
+        if (text) {
+          const parsed = JSON.parse(text);
+          setItemData(parsed.data ?? parsed);
+        }
+      }
+      if (stock && !stock.isError) {
+        const text = extractToolResultText(stock);
+        if (text) setStockData(JSON.parse(text).data ?? []);
+      }
+    },
+  });
 
   async function send(message: string) {
     const sent = await sendTextMessage(app, message);

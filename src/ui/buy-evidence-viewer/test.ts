@@ -15,6 +15,7 @@ await withViewerTestDenoConfig(async (configPath) => {
       join(here, "src", "app_test.ts"),
       join(here, "..", "code-mode", "approval_test.ts"),
       join(here, "..", "shared", "useViewerRefresh_test.ts"),
+      join(here, "..", "shared", "usePolledRead_test.ts"),
       join(here, "..", "kanban-viewer", "src", "refresh_app_test.ts"),
       join(here, "..", "doc-viewer", "src", "refresh_app_test.ts"),
       join(here, "..", "invoice-viewer", "src", "refresh_app_test.ts"),

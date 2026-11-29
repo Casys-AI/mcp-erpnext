@@ -8,11 +8,13 @@
  */
 
 import {
+  bodyFromResult,
   type Jump,
   levelFromJump,
   loadLevelBody,
   type ToolHost,
 } from "./jumps.ts";
+import type { ToolResultPayload } from "./refresh.ts";
 import {
   clearStale,
   currentLevel,
@@ -183,4 +185,40 @@ export async function refreshCurrent(
     );
   });
   return true;
+}
+
+/**
+ * Puts a polled answer on a level, silently: no loading state, no change of the
+ * level's own interface state (sort, page, active row). An answer that shows
+ * what the level already shows touches nothing. Returns whether the level
+ * changed.
+ *
+ * An answer that holds no body (an error, an unreadable text) throws: a failed
+ * poll keeps the values on screen and says nothing.
+ */
+export function applyPolledLevel(
+  store: StackStore,
+  id: string,
+  epoch: string,
+  result: ToolResultPayload,
+): void {
+  const loaded = bodyFromResult(result);
+  if (loaded.error !== undefined) throw new Error(loaded.error);
+  store.set((s) => {
+    if (stackEpoch(s) !== epoch) return s;
+    const level = s.levels.find((l) => l.id === id);
+    // A level that is loading, or gone, is not this poll's to fill.
+    if (!level || level.loading) return s;
+    const same = level.error === undefined && level.count === loaded.count &&
+      JSON.stringify(level.body) === JSON.stringify(loaded.body);
+    if (same) return clearStale(s, id);
+    return clearStale(
+      patchLevel(s, id, {
+        body: loaded.body,
+        count: loaded.count,
+        error: undefined,
+      }),
+      id,
+    );
+  });
 }

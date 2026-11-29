@@ -84,6 +84,20 @@ async function mount() {
     get: () => visibility,
   });
 
+  // A manual clock for the timer: `Date.now` and `setInterval` only.
+  let now = 1_000_000;
+  const intervals = new Map<
+    number,
+    { run: () => void; every: number; next: number }
+  >();
+  let intervalId = 0;
+  // The element the user is typing in, if any.
+  let active: unknown = null;
+  Object.defineProperty(dom.document, "activeElement", {
+    configurable: true,
+    get: () => active,
+  });
+
   // The read-back pause is held by the test; every other timer is real.
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
@@ -120,6 +134,12 @@ async function mount() {
     stub(globalThis, "clearTimeout", (id: number) => {
       if (!pauses.delete(id)) realClearTimeout(id);
     }),
+    stub(Date, "now", () => now),
+    stub(globalThis, "setInterval", (run: () => void, every: number) => {
+      intervals.set(++intervalId, { run, every, next: now + every });
+      return intervalId;
+    }),
+    stub(globalThis, "clearInterval", (id: number) => intervals.delete(id)),
     stub(console, "warn", () => {}),
     stub(console, "error", () => {}),
   ];
@@ -197,7 +217,26 @@ async function mount() {
     of,
     reads: () => of(GET_TOOL),
     perform,
+    click,
+    buttons,
     pauses: () => pauses.size,
+    /** Move the clock, firing the interval at each due time. */
+    advance: (ms: number) =>
+      perform(() => {
+        const end = now + ms;
+        for (const interval of intervals.values()) {
+          while (interval.next <= end) {
+            now = interval.next;
+            interval.next += interval.every;
+            interval.run();
+          }
+        }
+        now = end;
+      }),
+    /** The user starts (or stops) typing in a text field. */
+    typing: (on: boolean) =>
+      void (active = on ? { tagName: "INPUT", type: "text" } : null),
+    text: () => root.textContent ?? "",
     host: (result: ToolResultPayload) =>
       perform(() => app.ontoolresult!(result)),
     focus: () => perform(() => void dispatchEvent(new Event("focus"))),
@@ -340,9 +379,11 @@ withDoc(
 );
 
 withDoc("a request naming another tool is never called", async (viewer) => {
-  await viewer.host(data(payload({
+  const other = payload({
     refreshRequest: { toolName: "erpnext_doc_list", arguments: {} },
-  })));
+  });
+  other.data.name = "TASK-2";
+  await viewer.host(data(other));
   await viewer.focus();
   assertEquals(viewer.calls, []);
   assertEquals(
@@ -367,12 +408,15 @@ withDoc("the refresh button reads once, not forced", async (viewer) => {
   assert(viewer.root.textContent?.includes("Reloaded"));
 });
 
-withDoc("a failed reread keeps the document and says why", async (viewer) => {
-  await viewer.focus();
-  await viewer.perform(() => viewer.reads()[0].fail(new Error("Timed out")));
-  assert(viewer.root.textContent?.includes("Refresh timed out"));
-  assert(viewer.root.textContent?.includes("First"));
-});
+withDoc(
+  "a failed focus read keeps the document and says nothing",
+  async (viewer) => {
+    await viewer.focus();
+    await viewer.perform(() => viewer.reads()[0].fail(new Error("Timed out")));
+    assert(!viewer.root.textContent?.includes("Refresh"));
+    assert(viewer.root.textContent?.includes("First"));
+  },
+);
 
 withDoc("a host result drops the read on its way", async (viewer) => {
   await viewer.focus();
@@ -463,12 +507,15 @@ withDoc(
 );
 
 withDoc(
-  "a host result during the readback counts as newer data",
+  "a host result during the readback is ignored: the read decides",
   async (viewer) => {
     await viewer.submit();
     await viewer.answer(viewer.of(SUBMIT_TOOL)[0], data({ ok: true }));
     await viewer.elapse();
-    await viewer.host(submitted());
+    await viewer.host(submitted(payload({}, "Pushed")));
+    assert(!viewer.root.textContent?.includes("Pushed"));
+    assert(!viewer.root.textContent?.includes("Submitted"));
+    await viewer.answer(viewer.reads()[0], submitted());
     assert(viewer.root.textContent?.includes("Submitted"));
     assert(!viewer.root.textContent?.includes("refresh is still pending"));
   },
@@ -537,8 +584,12 @@ withDoc(
       isError: true,
       content: [{ type: "text", text: "host failed" }],
     });
-    // Nothing newer is on screen: the document still shows its old state.
+    // Nothing newer is on screen: the document still shows its old state, and
+    // the readback it dropped is asked again.
     assert(!viewer.root.textContent?.includes("Submitted"));
+    assert(viewer.root.textContent?.includes("host failed"));
+    assertEquals(viewer.reads().length, 2);
+    await viewer.fail(viewer.reads()[1], new Error("down"));
     assert(viewer.root.textContent?.includes("refresh is still pending"));
   },
 );
@@ -594,11 +645,12 @@ withDoc(
     await submitAccepted(viewer);
     await viewer.elapse();
     await viewer.host(olderDraft());
+    assert(!viewer.root.textContent?.includes("Older draft"), "not shown");
     assert(!viewer.root.textContent?.includes("Submitted"));
     assert(!submitDocumentButton(viewer), "still locked");
-    assertEquals(viewer.reads()[0].signal?.aborted, true);
-    assertEquals(viewer.reads().length, 2, "the readback is still owed");
-    await viewer.answer(viewer.reads()[1], submitted());
+    assertEquals(viewer.reads()[0].signal?.aborted, false);
+    assertEquals(viewer.reads().length, 1, "the readback stays on its way");
+    await viewer.answer(viewer.reads()[0], submitted());
     assert(viewer.root.textContent?.includes("Submitted"));
     assert(viewer.root.textContent?.includes("Written back"));
     assert(!viewer.root.textContent?.includes("refresh is still pending"));
@@ -652,8 +704,9 @@ withDoc(
     await viewer.elapse();
     await viewer.host(posted(1));
     assert(!viewer.root.textContent?.includes("Cancelled"));
-    assertEquals(viewer.reads().length, 2);
-    await viewer.answer(viewer.reads()[1], posted(2));
+    assertEquals(viewer.reads()[0].signal?.aborted, false);
+    assertEquals(viewer.reads().length, 1);
+    await viewer.answer(viewer.reads()[0], posted(2));
     assert(viewer.root.textContent?.includes("Cancelled"));
   },
 );
@@ -663,10 +716,13 @@ withDoc(
 const fileDoc = (subject = "First") =>
   data(payload({ _availableTools: FILE_TOOLS }, subject));
 
-test("an empty host result during the delayed reread is reported", async (viewer) => {
+test("an empty host result during the delayed reread asks it again", async (viewer) => {
   await uploaded(viewer);
   await viewer.elapse();
   await viewer.host({ content: [] });
+  assertEquals(viewer.reads().length, 2);
+  assert(!viewer.root.textContent?.includes("Refresh failed"));
+  await viewer.fail(viewer.reads()[1], new Error("down"));
   assert(viewer.root.textContent?.includes("Refresh failed"));
 });
 
@@ -702,43 +758,644 @@ test("a later change replacing the delayed reread reports nothing", async (viewe
 });
 
 withDoc(
-  "an empty host result after an uncertain submit is reported",
+  "an empty host result after an uncertain submit asks the readback again",
   async (viewer) => {
     await viewer.host(data(purchaseInvoice()));
     await viewer.submit();
     await viewer.fail(viewer.of(SUBMIT_TOOL)[0], new Error("Timed out"));
     await viewer.elapse();
     await viewer.host({ content: [] });
+    assertEquals(viewer.reads().length, 2);
+    await viewer.fail(viewer.reads()[1], new Error("down"));
     assert(viewer.root.textContent?.includes("Refresh failed"));
   },
 );
 
-/* ── A draft that arrives after the readback ─────────────────────────────── */
+/* ── An older result keeps the readback ──────────────────────────────────── */
+
+/** A write tool's own answer names no read. */
+const olderDraftWithoutRequest = () =>
+  data(payload({ refreshRequest: undefined }, "Older draft"));
 
 withDoc(
-  "a draft older than the submit arriving after the readback is not shown",
+  "an older draft without a request keeps the readback and its target",
   async (viewer) => {
     await submitAccepted(viewer);
     await viewer.elapse();
+    await viewer.host(olderDraftWithoutRequest());
+    assertEquals(viewer.reads()[0].signal?.aborted, false);
+    await viewer.fail(viewer.reads()[0], new Error("down"));
+    assert(!submitDocumentButton(viewer), "still locked");
+    await viewer.focus();
+    assertEquals(viewer.reads().length, 2);
+    assertEquals(viewer.reads()[1].arguments, ARGS);
+    await viewer.answer(viewer.reads()[1], submitted());
+    assert(viewer.root.textContent?.includes("Written back"));
+  },
+);
+
+withDoc(
+  "an older draft without a request during the pause leaves the readback to run",
+  async (viewer) => {
+    await submitAccepted(viewer);
+    await viewer.host(olderDraftWithoutRequest());
+    await viewer.elapse();
+    assertEquals(viewer.reads().length, 1);
+    assertEquals(viewer.reads()[0].arguments, ARGS);
     await viewer.answer(viewer.reads()[0], submitted());
     assert(viewer.root.textContent?.includes("Submitted"));
-    await viewer.host(olderDraft());
-    assert(!viewer.root.textContent?.includes("Older draft"));
-    assert(!submitDocumentButton(viewer), "no second submit offered");
-    assertEquals(viewer.of(SUBMIT_TOOL).length, 1);
   },
 );
 
 withDoc(
-  "a read at focus during the pause does not let an older draft undo the submit",
+  "an older draft leaves the message of a failed readback on screen",
   async (viewer) => {
     await submitAccepted(viewer);
-    await viewer.focus();
-    await viewer.answer(viewer.reads()[0], submitted());
-    await viewer.host(olderDraft());
-    assert(!viewer.root.textContent?.includes("Older draft"));
-    assert(!submitDocumentButton(viewer), "no second submit offered");
     await viewer.elapse();
-    assert(!submitDocumentButton(viewer), "still no submit offered");
+    await viewer.fail(viewer.reads()[0], new Error("down"));
+    await viewer.host(olderDraft());
+    assert(viewer.root.textContent?.includes("Refresh failed"));
+    assert(!viewer.root.textContent?.includes("Older draft"));
+    assert(!submitDocumentButton(viewer), "still locked");
   },
 );
+
+/* ── An older result from another get tool ───────────────────────────────── */
+
+const OTHER_GET = "erpnext_doc_get";
+
+/** The same document read by another tool: its manifest lacks the read in use. */
+const fromOtherGet = (
+  value: { data: { doctype: string; name: string } },
+  action: string,
+) =>
+  data({
+    ...value,
+    refreshRequest: {
+      toolName: OTHER_GET,
+      arguments: { doctype: value.data.doctype, name: value.data.name },
+    },
+    _availableTools: [OTHER_GET, action],
+  });
+
+withDoc(
+  "after a submit, an older draft from another get tool is ignored",
+  async (viewer) => {
+    await submitAccepted(viewer);
+    await viewer.host(
+      fromOtherGet(payload({}, "Older draft"), SUBMIT_TOOL),
+    );
+    assert(!viewer.root.textContent?.includes("Older draft"), "not shown");
+    await viewer.elapse();
+    assertEquals(viewer.reads().length, 1, "the readback runs");
+    assertEquals(viewer.reads()[0].arguments, ARGS);
+    await viewer.answer(viewer.reads()[0], submitted());
+    assert(viewer.root.textContent?.includes("Submitted"));
+    assert(!viewer.root.textContent?.includes("refresh is still pending"));
+    assert(viewer.refreshButton());
+  },
+);
+
+withDoc(
+  "after an unconfirmed submit, only the viewer's own read of a draft unlocks",
+  async (viewer) => {
+    await viewer.host(data(purchaseInvoice()));
+    await viewer.submit();
+    await viewer.answer(
+      viewer.of(SUBMIT_TOOL)[0],
+      data({ data: { name: "PINV-1", docstatus: 0 } }),
+    );
+    await viewer.host(fromOtherGet(purchaseInvoice(), SUBMIT_TOOL));
+    assert(!submitDocumentButton(viewer), "a host draft may be old");
+    await viewer.elapse();
+    assertEquals(viewer.reads().length, 1, "the readback runs");
+    assertEquals(viewer.reads()[0].arguments, { name: "PINV-1" });
+    await viewer.answer(viewer.reads()[0], data(purchaseInvoice()));
+    assert(submitDocumentButton(viewer), "read after the submit: a draft");
+    assert(!viewer.refreshButton().hasAttribute("disabled"));
+  },
+);
+
+withDoc(
+  "after a cancel, an older submitted result from another get tool is ignored",
+  async (viewer) => {
+    const posted = (docstatus: number, subject: string) => {
+      const value = payload({
+        _availableTools: [GET_TOOL, "erpnext_doc_cancel"],
+      }, subject);
+      value.data.docstatus = docstatus;
+      value.data.status = docstatus === 1 ? "Submitted" : "Cancelled";
+      return value;
+    };
+    await viewer.host(data(posted(1, "Posted")));
+    await viewer.cancel();
+    await viewer.answer(viewer.of("erpnext_doc_cancel")[0], data({ ok: true }));
+    await viewer.host(
+      fromOtherGet(posted(1, "Older version"), "erpnext_doc_cancel"),
+    );
+    assert(!viewer.root.textContent?.includes("Older version"), "not shown");
+    await viewer.elapse();
+    assertEquals(viewer.reads().length, 1, "the readback runs");
+    assertEquals(viewer.reads()[0].arguments, ARGS);
+    await viewer.answer(viewer.reads()[0], data(posted(2, "Written back")));
+    assert(viewer.root.textContent?.includes("Cancelled"));
+    assert(!viewer.root.textContent?.includes("refresh is still pending"));
+    assert(viewer.refreshButton());
+  },
+);
+
+/* ── The same name, recreated ────────────────────────────────────────────── */
+
+withDoc(
+  "a document recreated under its old name is shown and can be submitted",
+  async (viewer) => {
+    const cancelled = payload({}, "Cancelled one");
+    cancelled.data.docstatus = 2;
+    cancelled.data.status = "Cancelled";
+    await viewer.host(data(cancelled));
+    assert(!submitDocumentButton(viewer));
+    // Deleted, then created again: a new draft under the same name.
+    await viewer.host(data(payload({}, "Recreated")));
+    assert(viewer.root.textContent?.includes("Recreated"));
+    assert(submitDocumentButton(viewer), "the new draft can be submitted");
+  },
+);
+
+withDoc(
+  "a later state pushed during the readback is left to the read",
+  async (viewer) => {
+    await submitAccepted(viewer);
+    await viewer.elapse();
+    const cancelled = payload({}, "Cancelled elsewhere");
+    cancelled.data.docstatus = 2;
+    cancelled.data.status = "Cancelled";
+    await viewer.host(data(cancelled));
+    // No state is compared: the read, sent after the write, decides.
+    assertEquals(viewer.reads()[0].signal?.aborted, false);
+    assert(!viewer.root.textContent?.includes("Cancelled elsewhere"));
+    await viewer.answer(viewer.reads()[0], submitted());
+    assert(viewer.root.textContent?.includes("Written back"));
+    assert(!viewer.root.textContent?.includes("Cancelled elsewhere"));
+  },
+);
+
+/* ── Host results and writes: three rules ────────────────────────────────── */
+
+/** A Purchase Invoice in the given state; `request: false` names no reread. */
+const pinv = (docstatus: number, request = true, status?: string) => {
+  const value = purchaseInvoice() as Record<string, unknown> & {
+    data: Record<string, unknown>;
+  };
+  value.data.docstatus = docstatus;
+  value.data.status = status ?? (docstatus ? "Unpaid" : "Draft");
+  if (!request) delete value.refreshRequest;
+  return data(value);
+};
+
+const answeredReads = new WeakSet<Call>();
+/** The server answers every read still open with its state. */
+async function drain(viewer: Viewer, docstatus: number) {
+  for (let more = true; more;) {
+    more = false;
+    for (const call of viewer.reads()) {
+      if (answeredReads.has(call) || call.signal?.aborted) continue;
+      answeredReads.add(call);
+      more = true;
+      await viewer.answer(call, pinv(docstatus));
+    }
+  }
+}
+
+/** The server state is on screen and nothing is held, locked or ignored. */
+async function endsOnServerState(viewer: Viewer, docstatus: number) {
+  await drain(viewer, docstatus);
+  const submittedOnScreen = docstatus > 0;
+  assertEquals(
+    viewer.root.textContent?.includes("Unpaid"),
+    submittedOnScreen,
+    "the server state is on screen",
+  );
+  assertEquals(
+    !!submitDocumentButton(viewer),
+    !submittedOnScreen,
+    "a draft offers its submit again: no stuck lock",
+  );
+  assert(!viewer.refreshButton().hasAttribute("disabled"));
+  assertEquals(viewer.pauses(), 0);
+  const before = viewer.reads().length;
+  await viewer.focus();
+  assertEquals(viewer.reads().length, before + 1, "reads are not held");
+  await drain(viewer, docstatus);
+  await viewer.host(pinv(docstatus, true, "Overdue"));
+  assert(
+    viewer.root.textContent?.includes("Overdue"),
+    "host results are not ignored any more",
+  );
+}
+
+const submitPinv = async (viewer: Viewer) => {
+  await viewer.submit();
+  await viewer.answer(
+    viewer.of(SUBMIT_TOOL)[0],
+    data({
+      data: { doctype: "Purchase Invoice", name: "PINV-1", docstatus: 1 },
+    }),
+  );
+};
+
+function withPinv(name: string, run: (viewer: Viewer) => Promise<void>) {
+  test(name, async (viewer) => {
+    await viewer.host(pinv(0));
+    await run(viewer);
+  });
+}
+
+withPinv("G0 a draft pushed after the readback was asked", async (viewer) => {
+  await submitPinv(viewer);
+  await viewer.host(pinv(1));
+  await viewer.elapse();
+  await viewer.host(pinv(0));
+  await endsOnServerState(viewer, 1);
+});
+
+withPinv(
+  "G1 a focus read, the readback, then an older draft",
+  async (viewer) => {
+    await submitPinv(viewer);
+    await viewer.host(pinv(1));
+    await viewer.focus();
+    await viewer.elapse();
+    await viewer.host(pinv(0));
+    await endsOnServerState(viewer, 1);
+  },
+);
+
+withPinv(
+  "G2 two focus reads, the readback, then an older draft",
+  async (viewer) => {
+    await submitPinv(viewer);
+    await viewer.focus();
+    await drain(viewer, 1);
+    await viewer.focus();
+    await viewer.elapse();
+    await viewer.host(pinv(0));
+    await endsOnServerState(viewer, 1);
+  },
+);
+
+withPinv(
+  "G3 a result without a request during a submit that was lost",
+  async (viewer) => {
+    await viewer.submit();
+    await viewer.host(pinv(0, false));
+    await viewer.fail(
+      viewer.of(SUBMIT_TOOL)[0],
+      new Error("Request timed out"),
+    );
+    await viewer.elapse();
+    await drain(viewer, 0);
+    await viewer.host(pinv(0));
+    await viewer.focus();
+    await viewer.visibility("hidden");
+    await viewer.visibility("visible");
+    await endsOnServerState(viewer, 0);
+  },
+);
+
+withPinv(
+  "G4 a result without a request, then an older one with another request",
+  async (viewer) => {
+    await viewer.submit();
+    await viewer.host(pinv(0, false));
+    await viewer.answer(
+      viewer.of(SUBMIT_TOOL)[0],
+      data({
+        data: { doctype: "Purchase Invoice", name: "PINV-1", docstatus: 1 },
+      }),
+    );
+    const other = pinv(0) as { structuredContent: Record<string, unknown> };
+    other.structuredContent.refreshRequest = {
+      toolName: "erpnext_doc_get",
+      arguments: { doctype: "Purchase Invoice", name: "PINV-1" },
+    };
+    await viewer.host(other);
+    await viewer.elapse();
+    await viewer.focus();
+    await endsOnServerState(viewer, 1);
+  },
+);
+
+/* Rule 1: a write by this view hides its document from the host. */
+
+withDoc(
+  "a host result of the document is ignored from the click on",
+  async (viewer) => {
+    await viewer.submit();
+    await viewer.host(data(payload({}, "Pushed during the call")));
+    assert(!viewer.root.textContent?.includes("Pushed during the call"));
+    await viewer.answer(viewer.of(SUBMIT_TOOL)[0], data({ ok: true }));
+    await viewer.elapse();
+    await viewer.answer(viewer.reads()[0], submitted());
+    assert(viewer.root.textContent?.includes("Written back"));
+    assert(!viewer.root.textContent?.includes("Pushed during the call"));
+  },
+);
+
+withDoc(
+  "no docstatus is compared: a result showing the submit is ignored too",
+  async (viewer) => {
+    await submitAccepted(viewer);
+    await viewer.elapse();
+    await viewer.host(submitted(payload({}, "Host says submitted")));
+    assert(!viewer.root.textContent?.includes("Host says submitted"));
+    assertEquals(viewer.reads()[0].signal?.aborted, false);
+    await viewer.answer(viewer.reads()[0], submitted());
+    assert(viewer.root.textContent?.includes("Written back"));
+  },
+);
+
+withDoc(
+  "a host error during the write call is shown as usual",
+  async (viewer) => {
+    await viewer.submit();
+    await viewer.host({
+      isError: true,
+      content: [{ type: "text", text: "host failed" }],
+    });
+    assert(viewer.root.textContent?.includes("host failed"));
+  },
+);
+
+withDoc(
+  "a result of another document is shown, and frees the first",
+  async (viewer) => {
+    await viewer.submit();
+    const other = payload({}, "Second");
+    other.data.name = "TASK-2";
+    other.refreshRequest.arguments = { name: "TASK-2" };
+    await viewer.host(data(other));
+    assert(viewer.root.textContent?.includes("Second"));
+    await viewer.host(data(payload({}, "Back on the first")));
+    assert(viewer.root.textContent?.includes("Back on the first"));
+  },
+);
+
+withDoc(
+  "a read answered during the write call does not end the filter",
+  async (viewer) => {
+    await viewer.submit();
+    await viewer.focus();
+    await viewer.answer(viewer.reads()[0], data(payload({}, "Read mid-call")));
+    assert(viewer.root.textContent?.includes("Read mid-call"));
+    await viewer.host(data(payload({}, "Pushed")));
+    assert(!viewer.root.textContent?.includes("Pushed"), "still ignored");
+    await viewer.answer(viewer.of(SUBMIT_TOOL)[0], data({ ok: true }));
+    await viewer.elapse();
+    await viewer.answer(viewer.reads()[1], submitted());
+    await viewer.host(data(payload({}, "Pushed after")));
+    assert(viewer.root.textContent?.includes("Pushed after"));
+  },
+);
+
+withDoc(
+  "a read started before the write never ends the filter",
+  async (viewer) => {
+    await viewer.focus();
+    await submitAccepted(viewer);
+    await viewer.answer(
+      viewer.reads()[0],
+      data(payload({}, "Before the write")),
+    );
+    assert(!viewer.root.textContent?.includes("Before the write"));
+    await viewer.host(data(payload({}, "Pushed")));
+    assert(!viewer.root.textContent?.includes("Pushed"), "still ignored");
+  },
+);
+
+withDoc("a later passive read ends the filter and the lock", async (viewer) => {
+  await submitAccepted(viewer);
+  await viewer.focus();
+  assertEquals(viewer.reads().length, 1, "read during the pause");
+  await viewer.answer(viewer.reads()[0], submitted());
+  assert(viewer.root.textContent?.includes("Written back"));
+  await viewer.host(data(payload({}, "Pushed")));
+  assert(viewer.root.textContent?.includes("Pushed"));
+});
+
+withDoc("a refused submit leaves nothing ignored", async (viewer) => {
+  await viewer.submit();
+  await viewer.answer(viewer.of(SUBMIT_TOOL)[0], {
+    isError: true,
+    content: [{ type: "text", text: "Refused" }],
+  });
+  await viewer.host(data(payload({}, "Pushed")));
+  assert(viewer.root.textContent?.includes("Pushed"));
+});
+
+withDoc(
+  "a lost submit of an ordinary document leaves nothing ignored",
+  async (viewer) => {
+    await viewer.submit();
+    await viewer.fail(
+      viewer.of(SUBMIT_TOOL)[0],
+      new Error("Request timed out"),
+    );
+    await viewer.host(data(payload({}, "Pushed")));
+    assert(viewer.root.textContent?.includes("Pushed"));
+  },
+);
+
+/* Rule 2: the document on screen keeps its read target. */
+
+withDoc(
+  "a result of the same document without a request keeps its target",
+  async (viewer) => {
+    await viewer.host(data(payload({ refreshRequest: undefined }, "Pushed")));
+    assert(viewer.root.textContent?.includes("Pushed"));
+    assert(viewer.refreshButton());
+    await viewer.focus();
+    assertEquals(viewer.reads().length, 1);
+    assertEquals(viewer.reads()[0].arguments, ARGS);
+  },
+);
+
+withDoc(
+  "a result of the same document naming another tool keeps its target",
+  async (viewer) => {
+    await viewer.host(data(payload({
+      refreshRequest: { toolName: "erpnext_doc_list", arguments: {} },
+    }, "Pushed")));
+    await viewer.focus();
+    assertEquals(viewer.of("erpnext_doc_list"), []);
+    assertEquals(viewer.reads().length, 1);
+    assertEquals(viewer.reads()[0].arguments, ARGS);
+  },
+);
+
+withDoc(
+  "another document without a request does not inherit the target",
+  async (viewer) => {
+    const other = payload({ refreshRequest: undefined }, "Second");
+    other.data.name = "TASK-2";
+    await viewer.host(data(other));
+    assert(viewer.root.textContent?.includes("Second"));
+    await viewer.focus();
+    assertEquals(viewer.calls, []);
+    assertEquals(
+      viewer.root.querySelector('button[aria-label="Refresh"]'),
+      null,
+    );
+  },
+);
+
+/* ── The viewer updates itself ───────────────────────────────────────────── */
+
+const POLL_MS = 15_000;
+
+withDoc(
+  "a visible viewer rereads every 15 s and shows nothing of it",
+  async (viewer) => {
+    const button = viewer.refreshButton().outerHTML;
+    await viewer.advance(POLL_MS - 1);
+    assertEquals(viewer.reads().length, 0);
+    await viewer.advance(1);
+    assertEquals(viewer.reads().length, 1);
+    assertEquals(viewer.reads()[0].arguments, ARGS);
+    // The button stays what it was: no "…", not disabled.
+    assertEquals(viewer.refreshButton().outerHTML, button);
+    assert(!viewer.text().includes("Refreshing"));
+    await viewer.answer(viewer.reads()[0], data(payload({}, "Later")));
+    assert(viewer.text().includes("Later"));
+    assertEquals(viewer.refreshButton().outerHTML, button);
+    await viewer.advance(POLL_MS);
+    assertEquals(viewer.reads().length, 2);
+  },
+);
+
+withDoc("nothing is polled while the document is hidden", async (viewer) => {
+  await viewer.visibility("hidden");
+  await viewer.advance(4 * POLL_MS);
+  assertEquals(viewer.reads().length, 0);
+  await viewer.visibility("visible");
+  assertEquals(viewer.reads().length, 1);
+});
+
+withDoc("a click during a poll joins it and shows progress", async (viewer) => {
+  await viewer.advance(POLL_MS);
+  assertEquals(viewer.reads().length, 1);
+  assertEquals(viewer.refreshButton().textContent?.trim(), "↻");
+  await viewer.clickRefresh();
+  assertEquals(viewer.reads().length, 1, "the click joined the read");
+  assertEquals(viewer.refreshButton().textContent?.trim(), "…");
+  await viewer.answer(viewer.reads()[0], data(payload({}, "Joined")));
+  assert(viewer.text().includes("Joined"));
+  assertEquals(viewer.refreshButton().textContent?.trim(), "↻");
+});
+
+withDoc(
+  "a click without a poll still rereads and shows progress",
+  async (viewer) => {
+    await viewer.clickRefresh();
+    assertEquals(viewer.reads().length, 1);
+    assertEquals(viewer.refreshButton().textContent?.trim(), "…");
+    await viewer.answer(viewer.reads()[0], data(payload({}, "Clicked")));
+    assertEquals(viewer.refreshButton().textContent?.trim(), "↻");
+  },
+);
+
+withDoc(
+  "a failed poll keeps the document and says nothing, the next one applies",
+  async (viewer) => {
+    await viewer.advance(POLL_MS);
+    await viewer.perform(() => viewer.reads()[0].fail(new Error("down")));
+    assert(viewer.text().includes("First"), "the values stay");
+    assert(!viewer.text().includes("Refresh failed"));
+    await viewer.advance(POLL_MS);
+    await viewer.answer(viewer.reads()[1], data(payload({}, "Again")));
+    assert(viewer.text().includes("Again"));
+    assert(!viewer.text().includes("Refresh failed"));
+  },
+);
+
+withDoc("nothing is polled while the user types in a field", async (viewer) => {
+  viewer.typing(true);
+  await viewer.advance(2 * POLL_MS);
+  await viewer.focus();
+  assertEquals(viewer.reads().length, 0);
+  viewer.typing(false);
+  await viewer.advance(POLL_MS);
+  assertEquals(viewer.reads().length, 1);
+});
+
+withDoc(
+  "nothing is polled while a confirmation waits or a write is under way",
+  async (viewer) => {
+    await viewer.click(
+      viewer.buttons().find((button) =>
+        button.getAttribute("aria-label") === "Submit document"
+      ) as Element,
+    );
+    await viewer.advance(2 * POLL_MS);
+    assertEquals(viewer.reads().length, 0, "the sheet is open");
+    await viewer.click(
+      viewer.buttons().find((button) =>
+        button.textContent?.trim() === "Submit the document"
+      ) as Element,
+    );
+    await viewer.advance(2 * POLL_MS);
+    assertEquals(viewer.reads().length, 0, "the submit is in flight");
+    await viewer.answer(viewer.of(SUBMIT_TOOL)[0], data({ ok: true }));
+    await viewer.elapse();
+    await viewer.answer(viewer.reads()[0], submitted());
+    await viewer.advance(POLL_MS);
+    assertEquals(viewer.reads().length, 2, "polling resumes after the reread");
+  },
+);
+
+const fileList = (...names: string[]) =>
+  data({
+    data: names.map((name, index) => ({
+      name: `FILE-${index + 1}`,
+      file_name: name,
+    })),
+  });
+
+/** A list answer, then the empty page that confirms it is complete. */
+async function answerFileList(
+  viewer: Viewer,
+  first: number,
+  result: ToolResultPayload,
+) {
+  await viewer.answer(viewer.of("erpnext_file_list")[first], result);
+  await viewer.answer(viewer.of("erpnext_file_list")[first + 1], emptyFileList);
+}
+
+test("the attachments are polled too, without a skeleton", async (viewer) => {
+  await viewer.host(data(payload({ _availableTools: FILE_TOOLS })));
+  await answerFileList(viewer, 0, fileList("a.pdf"));
+  assert(viewer.text().includes("Attachments1"));
+  await viewer.advance(POLL_MS);
+  assertEquals(viewer.of("erpnext_file_list").length, 3);
+  assertEquals(viewer.reads().length, 1, "the document is polled as well");
+  assert(viewer.text().includes("Attachments1"), "the count stays");
+  assert(!viewer.text().includes("Loading attachments"));
+  await answerFileList(viewer, 2, fileList("a.pdf", "b.pdf"));
+  assert(viewer.text().includes("Attachments2"));
+  assert(!viewer.text().includes("Loading attachments"));
+});
+
+test("a poll in flight while a file is sent is dropped", async (viewer) => {
+  await viewer.host(data(payload({ _availableTools: FILE_TOOLS })));
+  await answerFileList(viewer, 0, fileList("a.pdf"));
+  await viewer.advance(POLL_MS);
+  const poll = viewer.of("erpnext_file_list")[2];
+  await viewer.attach();
+  await viewer.answer(poll, fileList("a.pdf", "old.pdf"));
+  assert(viewer.text().includes("Attachments1"), "the old answer is dropped");
+  await viewer.advance(2 * POLL_MS);
+  assertEquals(
+    viewer.of("erpnext_file_list").length,
+    3,
+    "no poll while the file is being sent",
+  );
+});

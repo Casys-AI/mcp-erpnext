@@ -114,7 +114,7 @@ function assertSharedEngineWiring(name: string, source: string): void {
   );
   assertMatch(
     source,
-    /app\.ontoolresult = \([^)]*\) => \{\s*refresher\.hostResult\(consumeToolResult\(result\)\);/,
+    /app\.ontoolresult = \([^)]*\) => \{\s*refresher\.hostResult\(consumeToolResult\(result\), result\);/,
     `${name}: a host result takes priority over pending reads`,
   );
   assertMatch(
@@ -171,7 +171,6 @@ Deno.test("kanban holds the refresh for a drag and until the move queue drains",
     source,
     /void refresher\.afterWrite\(\);\s*\}\s*moveHoldRef\.current\?\.\(\);/,
   );
-  assertStringIncludes(source, "intervalMs: AUTO_REFRESH_INTERVAL_MS,");
   assertStringIncludes(source, "onError: () => {},");
 });
 
@@ -196,7 +195,46 @@ Deno.test("kpi applies the period feed for host results and re-reads alike", asy
   );
   assertMatch(
     source,
-    /app\.ontoolresult = \([^)]*\) => \{\s*refresher\.hostResult\(consumeToolResult\(result\)\);/,
+    /app\.ontoolresult = \([^)]*\) => \{\s*refresher\.hostResult\(consumeToolResult\(result\), result\);/,
     "kpi: a host or code-mode period result supersedes a pending refresh",
   );
+});
+
+const POLLING_VIEWERS = [
+  "../../chart-viewer/src/ChartViewer.tsx",
+  "../../doclist-viewer/src/DoclistViewer.tsx",
+  "../../doc-viewer/src/DocViewer.tsx",
+  "../../funnel-viewer/src/FunnelViewer.tsx",
+  "../../invoice-viewer/src/InvoiceViewer.tsx",
+  "../../kanban-viewer/src/KanbanViewer.tsx",
+  "../../kpi-viewer/src/KpiViewer.tsx",
+  "../../stock-viewer/src/StockViewer.tsx",
+];
+
+Deno.test("the eight viewers poll at the shared default, none sets its own interval", async () => {
+  for (const path of POLLING_VIEWERS) {
+    const source = await Deno.readTextFile(new URL(path, import.meta.url));
+    assertStringIncludes(source, "useViewerRefresh({", path);
+    assertEquals(/\bintervalMs\s*:/.test(source), false, path);
+    assertEquals(source.includes("AUTO_REFRESH_INTERVAL_MS"), false, path);
+  }
+  const hook = await Deno.readTextFile(
+    new URL("../../shared/useViewerRefresh.ts", import.meta.url),
+  );
+  assertStringIncludes(hook, "intervalMs = VIEWER_POLL_MS");
+});
+
+Deno.test("every viewer's drill-down stack polls its open level", async () => {
+  const stack = await Deno.readTextFile(
+    new URL("../../shared/useNavStack.ts", import.meta.url),
+  );
+  assertStringIncludes(stack, "usePolledRead");
+  const viewerNav = await Deno.readTextFile(
+    new URL("../../shared/useViewerNav.ts", import.meta.url),
+  );
+  assertStringIncludes(viewerNav, "useNavStack(app, root)");
+  for (const path of POLLING_VIEWERS) {
+    const source = await Deno.readTextFile(new URL(path, import.meta.url));
+    assertStringIncludes(source, "useViewerNav(", path);
+  }
 });

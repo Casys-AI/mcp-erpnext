@@ -604,7 +604,78 @@ withBoard(
     await openDetail(viewer);
     assertEquals(viewer.of("erpnext_doc_list").length, 1);
     await viewer.focus();
+    // An answer equal to the board on screen is not applied again.
     await viewer.answer(viewer.reads()[0], data(board()));
+    assertEquals(viewer.of("erpnext_doc_list").length, 1);
+    await viewer.focus();
+    await viewer.answer(
+      viewer.reads()[1],
+      data(board({
+        cards: [{ id: "TASK-1", title: "Renamed", columnId: "open" }],
+      })),
+    );
     assertEquals(viewer.of("erpnext_doc_list").length, 2);
   },
 );
+
+/* ── A reread owed by a move is not lost to a host board ─────────────────── */
+
+test("M1 a focus read, a move, then a board captured before it: the board ends up current", async (viewer) => {
+  await viewer.host(data(board()));
+  await viewer.focus();
+  await viewer.move("TASK-1");
+  await viewer.answer(viewer.of(MOVE_TOOL)[0], text({ ok: true }));
+  await viewer.host(data(board()));
+  const truth = board({
+    cards: [
+      { id: "TASK-1", title: "First", columnId: "working" },
+      { id: "TASK-2", title: "Second", columnId: "open" },
+    ],
+  });
+  const answered = new Set<Call>();
+  for (let more = true; more;) {
+    more = false;
+    for (const call of viewer.reads()) {
+      if (answered.has(call) || call.signal?.aborted) continue;
+      answered.add(call);
+      more = true;
+      await viewer.answer(call, data(truth));
+    }
+  }
+  assertEquals(viewer.columnOf("TASK-1"), 1, "the server board is on screen");
+});
+
+/* ── The viewer updates itself ───────────────────────────────────────────── */
+
+const POLL_MS = 15_000;
+withBoard("the open card is polled and follows the server", async (viewer) => {
+  await openDetail(viewer);
+  await viewer.advance(POLL_MS);
+  assertEquals(viewer.of("erpnext_doc_get").length, 2);
+  assertEquals(viewer.of("erpnext_doc_get")[1].arguments, {
+    doctype: "Task",
+    name: "TASK-1",
+  });
+  await viewer.answer(
+    viewer.of("erpnext_doc_get")[1],
+    text({
+      data: {
+        name: "TASK-1",
+        subject: "Renamed on the server",
+        is_milestone: 0,
+        _assign: '["a@example.com"]',
+      },
+    }),
+  );
+  const subjects = [...viewer.root.querySelectorAll("input,textarea")].map(
+    (field) => (field as unknown as { value: string }).value,
+  );
+  assert(subjects.includes("Renamed on the server"));
+});
+
+withBoard("nothing is polled while a card is in the air", async (viewer) => {
+  await viewer.dragStart("TASK-1");
+  await viewer.advance(3 * POLL_MS);
+  assertEquals(viewer.reads().length, 0);
+  assertEquals(viewer.of("erpnext_doc_get").length, 0);
+});

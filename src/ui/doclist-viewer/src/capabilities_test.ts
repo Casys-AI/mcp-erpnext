@@ -43,7 +43,7 @@ Deno.test("doclist refresh : la relecture passe par le hook partagé, sans décl
   assertStringIncludes(source, "acceptedTools: DOCLIST_REFRESH_TOOLS");
   assertStringIncludes(
     source,
-    "refresher.hostResult(consumeToolResult(result));",
+    "refresher.hostResult(consumeToolResult(result), result);",
   );
   // Le bouton n'est pas forcé : il rejoint la lecture en cours.
   assertStringIncludes(source, "onRefresh={() => void refresher.manual()}");

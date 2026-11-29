@@ -115,7 +115,7 @@ export function createWriteApproval(
   async function ask(
     request: WriteConfirmation,
     signal: AbortSignal,
-    sent: { decision: boolean },
+    sent: { decision: boolean; failed?: "approve" | "cancel" },
   ): Promise<HostResult> {
     signal.throwIfAborted();
     close?.();
@@ -197,6 +197,9 @@ export function createWriteApproval(
             );
             return;
           }
+          // The server may have received it: remember it as unknown in case
+          // the dialog closes before another attempt answers.
+          sent.failed = decision;
           status.textContent = error instanceof Error
             ? error.message
             : String(error);
@@ -216,14 +219,21 @@ export function createWriteApproval(
       let current = result;
       let request = confirmationFrom(current);
       while (request) {
-        const sent = { decision: false };
+        const sent: { decision: boolean; failed?: "approve" | "cancel" } = {
+          decision: false,
+        };
         try {
           current = await ask(request, signal, sent);
         } catch (error) {
-          if (
-            !sent.decision && request.writes.length &&
-            error instanceof DOMException && error.name === "AbortError"
-          ) {
+          const aborted = error instanceof DOMException &&
+            error.name === "AbortError";
+          if (aborted && sent.failed) {
+            options.onDecisionLost?.(
+              request.writes,
+              request.operation,
+              sent.failed,
+            );
+          } else if (!sent.decision && request.writes.length && aborted) {
             // Undecided: the earlier writes stand, this one was never sent. A
             // decision already in flight reports itself when it answers.
             options.onInterrupted?.(request.writes, request.operation);

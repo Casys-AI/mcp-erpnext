@@ -14,6 +14,7 @@ import {
   codeModeMessage,
   describeCause,
 } from "./errors.ts";
+import { formatToolError, parseToolInputError } from "../tools/errors.ts";
 
 type Args = Record<string, unknown>;
 export type Operation = { name: string; args: Args };
@@ -219,12 +220,28 @@ function terminalError(
   cause: string,
   unsent?: Unsent,
   plain?: string,
+  original?: unknown,
 ): SuspendCodeMode | undefined {
   const { sent, failed, rejected } = outcomes(journal);
   if (!sent.length && !failed.length && !rejected.length) {
     // No write to report: a caller with a plain suspension keeps its own text.
     if (plain !== undefined) return new SuspendCodeMode(plain);
     if (!unsent) return undefined;
+    // A coded failure keeps its code and recovery; only say what was not sent.
+    const coded = parseToolInputError(
+      original instanceof Error ? original.message : "",
+    );
+    if (coded) {
+      return new SuspendCodeMode(formatToolError(
+        "execute",
+        coded.code,
+        `${coded.message}; ${unsent.operation} was ${
+          unsent.approved ? "approved but" : "requested but"
+        } never sent`,
+        coded.recovery,
+        true,
+      ));
+    }
   }
   const touched = sent.length > 0 || failed.length > 0;
   const detail = [
@@ -592,10 +609,21 @@ export class WriteConfirmations {
       // not the last write the caller saw, says what was sent.
       if (error instanceof SuspendCodeMode) {
         if (!(error instanceof ProgramFailedAfterWrite)) throw error;
-        throw terminalError(journal, describeCause(error.cause), awaiting()) ??
-          error;
+        throw terminalError(
+          journal,
+          describeCause(error.cause),
+          awaiting(),
+          undefined,
+          error.cause,
+        ) ?? error;
       }
-      throw terminalError(journal, describeCause(error), awaiting()) ?? error;
+      throw terminalError(
+        journal,
+        describeCause(error),
+        awaiting(),
+        undefined,
+        error,
+      ) ?? error;
     }
   }
 }

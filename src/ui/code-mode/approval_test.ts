@@ -192,6 +192,39 @@ Deno.test("a decision whose call fails after the dialog closed is reported as un
     assertEquals(interrupted, []);
   }));
 
+Deno.test("a decision that failed while the dialog stayed open is reported as unknown on close", () =>
+  withDocument(async (root) => {
+    const lost: unknown[] = [];
+    const interrupted: unknown[] = [];
+    const approval = createWriteApproval(
+      root,
+      {
+        callServerTool: () =>
+          Promise.reject(new Error("transport closed")) as never,
+      },
+      {
+        onDecisionLost: (...args) => lost.push(args),
+        onInterrupted: (...args) => interrupted.push(args),
+      },
+    );
+    const delivery = new AbortController();
+    const writes = [{ operation: "erpnext_doc_create", status: "sent" }];
+    const pending = approval.resolve(
+      request("first", writes),
+      delivery.signal,
+    );
+    const panel = root.previousElementSibling as HTMLElement;
+    (panel.querySelector("button") as HTMLButtonElement).click();
+    await until(
+      () => panel.textContent?.includes("transport closed") ?? false,
+      "error shown",
+    );
+    delivery.abort();
+    await pending.catch(() => {});
+    assertEquals(lost, [[writes, "erpnext_doc_update", "approve"]]);
+    assertEquals(interrupted, []);
+  }));
+
 Deno.test("closing the first prompt reports nothing: no write was applied", () =>
   withDocument(async (root) => {
     let calls = 0;

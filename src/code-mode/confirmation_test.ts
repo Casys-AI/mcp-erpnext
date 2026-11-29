@@ -716,6 +716,37 @@ Deno.test("a replay that fails before the first approved write says that it was 
   assert(parsed?.message.includes("No write reached ERPNext"));
 });
 
+Deno.test("a coded failure before the first approved write keeps its code", async () => {
+  const flow = new WriteConfirmations();
+  let read = 0;
+  const program = (ctx: ToolHandlerContext) =>
+    flow.run(ctx, source, false, async (write) => {
+      if (++read > 1) {
+        throw new Error(
+          "[execute] PROGRAM_TIMEOUT: The program ran out of time. Recovery: Split it.",
+        );
+      }
+      return await write(todo(1), created("TODO-1"));
+    });
+  const alice = http("alice", true);
+  const first = formId(await program(alice));
+  const error = await assertRejects(
+    () =>
+      program({
+        ...alice,
+        retryVerified: true,
+        inputResponses: { [first]: yes },
+      }),
+    SuspendCodeMode,
+  );
+  const parsed = parseToolInputError(error.message);
+  assertEquals(parsed?.code, "PROGRAM_TIMEOUT");
+  assert(
+    parsed?.message.includes("erpnext_doc_create was approved but never sent"),
+  );
+  assertEquals(parsed?.recovery, "Split it.");
+});
+
 Deno.test("a follow-up prompt carries the journal status of every earlier write", async () => {
   const flow = new WriteConfirmations();
   const program = (ctx: ToolHandlerContext) =>

@@ -395,10 +395,11 @@ export function normalizeFrappeSiteUrl(baseUrl: string): string {
 const dispatchScopes = new AsyncLocalStorage<{ mutations: number }>();
 
 /**
- * Run `fn` and report whether any state-changing request (anything but a
- * GET or HEAD) left for ERPNext on its behalf. The count follows the call's
- * own async context, so concurrent requests of other invocations never
- * advance it, and a read (a preflight GET) never counts as a write.
+ * Run `fn` and report whether any request that may change ERPNext left on its
+ * behalf: every request but a plain REST GET or HEAD. Server methods count
+ * whatever their HTTP verb, since a whitelisted method may commit or send
+ * mail on a GET. The count follows the call's own async context, so requests
+ * of other invocations never advance it, and a preflight read never counts.
  */
 export async function trackMutationDispatch<T>(
   fn: () => Promise<T>,
@@ -590,6 +591,7 @@ export class FrappeClient {
     body?: unknown,
     multipart = false,
     options: FrappeCallOptions = {},
+    mayMutate = method !== "GET" && method !== "HEAD",
   ): Promise<T> {
     const { signal } = options;
     const retries = options.retry === false ? 0 : this.retries;
@@ -603,6 +605,7 @@ export class FrappeClient {
           body,
           multipart,
           signal,
+          mayMutate,
         );
       } catch (err) {
         lastError = err;
@@ -626,6 +629,7 @@ export class FrappeClient {
     body?: unknown,
     multipart = false,
     signal?: AbortSignal,
+    mayMutate = method !== "GET" && method !== "HEAD",
   ): Promise<T> {
     // Une seule échéance couvre les en-têtes et le corps ; le signal de
     // l'appelant reste lui aussi relié jusqu'à la fin du traitement.
@@ -640,6 +644,7 @@ export class FrappeClient {
         multipart,
         controller,
         signal,
+        mayMutate,
       );
     } finally {
       clearTimeout(timer);
@@ -654,11 +659,12 @@ export class FrappeClient {
     multipart: boolean,
     controller: AbortController,
     callerSignal?: AbortSignal,
+    mayMutate = false,
   ): Promise<T> {
     const url = `${this.baseUrl}${path}`;
 
     let response: Response;
-    if (method !== "GET" && method !== "HEAD") {
+    if (mayMutate) {
       const scope = dispatchScopes.getStore();
       if (scope) scope.mutations++;
     }
@@ -1274,6 +1280,7 @@ export class FrappeClient {
         undefined,
         false,
         options,
+        true,
       );
     }
 

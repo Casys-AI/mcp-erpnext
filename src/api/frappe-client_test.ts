@@ -2092,3 +2092,24 @@ Deno.test("normalizeFrappeSiteUrl rejects non-http URLs", () => {
     "http or https",
   );
 });
+
+Deno.test("trackMutationDispatch - a server method called with GET may change ERPNext", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = () =>
+    Promise.resolve(
+      new Response(JSON.stringify({ message: "done" }), {
+        headers: { "content-type": "application/json" },
+      }),
+    );
+  try {
+    const client = makeClient();
+    const result = await trackMutationDispatch(() =>
+      client.callMethod("app.api.send_reminders", {}, "GET")
+    );
+    assertEquals(result.dispatched, true);
+    const read = await trackMutationDispatch(() => client.list("Customer"));
+    assertEquals(read.dispatched, false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

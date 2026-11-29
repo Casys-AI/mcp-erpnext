@@ -312,6 +312,50 @@ Deno.test("an unreadable host result keeps the target the screen still uses", ()
     assertEquals(viewer.shown, 7);
   }));
 
+Deno.test("an unreadable host result drops the read on its way", () =>
+  withViewer({}, async (viewer) => {
+    await viewer.host(payload(5));
+    await viewer.focus();
+    await viewer.host(null);
+    assertEquals(viewer.calls[0].signal.aborted, true);
+    assertEquals(viewer.handle.refreshing, false);
+    // An older answer landing now would clear the error the view just showed.
+    await viewer.answer(0, payload(6));
+    assertEquals(viewer.shown, 5);
+    await viewer.focus();
+    assertEquals(viewer.calls.length, 2, "the target stays");
+  }));
+
+Deno.test("a read parked by a hold is not sent once the document is hidden", () =>
+  withViewer({}, async (viewer) => {
+    await viewer.host(payload(1));
+    const release = viewer.handle.hold();
+    const waiting = viewer.handle.afterWrite();
+    await viewer.visibility("hidden");
+    release();
+    await viewer.settle();
+    assertEquals(viewer.calls.length, 0);
+    assertEquals(await waiting, { status: "skipped", reason: "hidden" });
+    assertEquals(viewer.handle.refreshing, false);
+    assertEquals(viewer.errors, []);
+    await viewer.visibility("visible");
+    assertEquals(viewer.calls.length, 1, "the next visibility change reads");
+  }));
+
+Deno.test("a read parked by a hold is not sent for a tool no longer offered", () =>
+  withViewer({}, async (viewer) => {
+    await viewer.host(payload(1));
+    const release = viewer.handle.hold();
+    const waiting = viewer.handle.manual();
+    await viewer.host({ ...payload(2), _availableTools: [] });
+    release();
+    await viewer.settle();
+    assertEquals(viewer.calls.length, 0);
+    assertEquals(await waiting, { status: "skipped", reason: "unsupported" });
+    assertEquals(viewer.handle.refreshing, false);
+    assertEquals(viewer.errors, []);
+  }));
+
 Deno.test("serverTools and _availableTools gate every read", async () => {
   await withViewer({ serverTools: false }, async (viewer) => {
     await viewer.host(payload(1));

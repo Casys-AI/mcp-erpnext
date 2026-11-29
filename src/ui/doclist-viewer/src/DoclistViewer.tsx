@@ -121,8 +121,6 @@ export function DoclistViewer() {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
       refresher.hostResult(consumeToolResult(result));
-      // An unreadable or failed result drops the read on its way too.
-      refresher.invalidate();
     };
     app.ontoolinputpartial = () => {
       if (!dataRef.current) setLoading(true);

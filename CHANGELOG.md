@@ -32,6 +32,23 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
   the tools they accept, and a new result without one stops the automatic
   refresh. In the document list, no focus re-read can land between a row action
   and its confirmation re-read.
+- In the document and invoice viewers, a host result that still shows the old
+  state after a submit or cancel (captured before the write) no longer confirms
+  it or unlocks the actions. The viewer shows that result, keeps the actions
+  locked, and asks again for a re-read it replaced. Once the re-read has shown
+  the new state, a late result of the same document in an earlier state is
+  dropped.
+- The invoice viewer resumes the re-read that follows a submit, cancel or upload
+  when opening another invoice interrupted it and that invoice was not shown
+  (load failed, or you came back, including during the pause after an upload).
+  It no longer stays out of date and locked.
+- In every viewer, an unreadable or failed host result now also drops the
+  re-read already on its way, so an older answer no longer clears the error on
+  screen.
+- A re-read that waited for a drag or a pending change is no longer sent once
+  the tab is hidden, or when the newer data no longer offers its tool.
+- The document viewer says "Refresh failed" when the re-read after an upload, or
+  after a submit whose answer was lost, ends without showing the document.
 
 ## [4.0.0-beta.6] - 2026-11-29
 

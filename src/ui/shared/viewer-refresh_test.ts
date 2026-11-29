@@ -2,7 +2,10 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   canReadRequest,
   canRefresh,
+  knownState,
   mapRefreshOutcome,
+  olderThanKnown,
+  predatesWrite,
   readRefreshRequest,
   refreshFailureMessage,
   RefreshNoDataError,
@@ -159,4 +162,45 @@ Deno.test("the refresh hook leaves the host handlers to the viewer", async () =>
   );
   assert(!/\.on[a-z]+\s*=(?!=)/.test(hook), "the hook assigns no app.on…");
   assertStringIncludes(hook, "floorMs: 0");
+});
+
+Deno.test("data predates a write only for the written document without its docstatus", () => {
+  const write = { doctype: "Task", name: "TASK-1", docstatus: 1 };
+  const shown = (docstatus: unknown, name = "TASK-1", doctype = "Task") => ({
+    doctype,
+    name,
+    document: { docstatus },
+  });
+  assertEquals(predatesWrite(null, shown(0)), false);
+  assertEquals(predatesWrite(write, shown(1)), false);
+  assertEquals(predatesWrite(write, shown("1")), false);
+  // A draft, a later state or no docstatus at all: none of them shows it.
+  for (const docstatus of [0, 2, undefined, null]) {
+    assertEquals(predatesWrite(write, shown(docstatus)), true);
+  }
+  // Another document replaces the view: nothing is owed for it.
+  assertEquals(predatesWrite(write, shown(0, "TASK-2")), false);
+  assertEquals(predatesWrite(write, shown(0, "TASK-1", "Issue")), false);
+});
+
+Deno.test("the known state only goes up for one document and drops a lower host result", () => {
+  const shown = (docstatus: unknown, name = "TASK-1") => ({
+    doctype: "Task",
+    name,
+    document: { docstatus },
+  });
+  let known = knownState(null, shown(0));
+  assertEquals(known?.docstatus, 0);
+  known = knownState(known, shown(1));
+  assertEquals(known?.docstatus, 1);
+  assertEquals(knownState(known, shown(0)), known, "never goes back");
+  assertEquals(knownState(known, shown(undefined)), known);
+  assertEquals(knownState(null, shown(undefined)), null);
+  assertEquals(knownState(known, shown(0, "TASK-2"))?.name, "TASK-2");
+  assertEquals(olderThanKnown(known, shown(0)), true);
+  assertEquals(olderThanKnown(known, shown(1)), false);
+  assertEquals(olderThanKnown(known, shown(2)), false);
+  assertEquals(olderThanKnown(known, shown(undefined)), false);
+  assertEquals(olderThanKnown(known, shown(0, "TASK-2")), false);
+  assertEquals(olderThanKnown(null, shown(0)), false);
 });

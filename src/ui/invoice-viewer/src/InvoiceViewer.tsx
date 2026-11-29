@@ -78,7 +78,12 @@ import {
 } from "~/shared/refresh";
 import { useViewerRefresh } from "~/shared/useViewerRefresh";
 import { INVOICE_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
-import type { ViewerRefreshResult } from "~/shared/viewer-refresh";
+import {
+  knownState,
+  olderThanKnown,
+  type PendingWrite,
+  predatesWrite,
+} from "~/shared/viewer-refresh";
 import { useT } from "~/shared/i18n-hook";
 import { ConfirmSheet, type ConfirmState, useConfirm } from "~/shared/confirm";
 import { useViewerNav } from "~/shared/useViewerNav";
@@ -160,6 +165,8 @@ interface InvoiceContentProps {
   onCanonicalRefresh: () => Promise<boolean>;
   /** Frees the block of a write whose delayed reread will not run. */
   onReleaseMutationHold: () => void;
+  /** The delayed reread of this invoice was dropped by a remount. */
+  onReadbackAbandoned: (document: { doctype: string; name: string }) => void;
   onNavigate: (key: string, message: string) => Promise<boolean>;
   setError: (msg: string | null) => void;
 }
@@ -220,6 +227,13 @@ export function InvoiceViewer() {
   const hydrationRef = useRef(0);
   /** Counts the reads of another invoice, which replace this one on arrival. */
   const followStartsRef = useRef(0);
+  const pendingWriteRef = useRef<PendingWrite | null>(null);
+  /** The highest docstatus shown for the invoice: it never goes back. */
+  const knownStateRef = useRef<PendingWrite | null>(null);
+  /** Counts the host results that were older than the pending write. */
+  const outdatedResultsRef = useRef(0);
+  /** A canonical reread was asked and nothing has shown it yet. */
+  const readbackOwedRef = useRef(false);
   const mountedRef = useRef(true);
   useLayoutEffect(() => {
     mountedRef.current = true;
@@ -230,7 +244,17 @@ export function InvoiceViewer() {
 
   /* ── Hydratation ──────────────────────────────────────────────────────── */
 
-  function hydrateData(nextEnvelope: InvoiceDocumentEnvelope) {
+  function hydrateData(
+    nextEnvelope: InvoiceDocumentEnvelope,
+    source: "host" | "read",
+  ) {
+    // A host result older than what was shown after a write (a late delivery)
+    // is dropped: the screen keeps the newer state.
+    if (
+      source === "host" && pendingWriteRef.current === null &&
+      olderThanKnown(knownStateRef.current, nextEnvelope)
+    ) return;
+    knownStateRef.current = knownState(knownStateRef.current, nextEnvelope);
     const scope = invoiceActionScope(actionScope.current, nextEnvelope);
     if (scope !== actionScope.current) {
       actionScope.current = scope;
@@ -239,6 +263,15 @@ export function InvoiceViewer() {
     }
     envelopeRef.current = nextEnvelope;
     setEnvelope(nextEnvelope);
+    // A host result older than the write is shown, and the write stays locked.
+    if (
+      source === "host" && predatesWrite(pendingWriteRef.current, nextEnvelope)
+    ) {
+      outdatedResultsRef.current += 1;
+      return;
+    }
+    pendingWriteRef.current = null;
+    readbackOwedRef.current = false;
     releaseMutationHold();
     mutationCommittedRef.current = false;
     setMutationCommitted((current) =>
@@ -251,6 +284,7 @@ export function InvoiceViewer() {
   /** The applied envelope, or `null` when the result holds none. */
   function consumeToolResult(
     result: ToolResultPayload,
+    source: "host" | "read" = "host",
     expected?: InvoiceDocumentRef,
   ): InvoiceDocumentEnvelope | null {
     if (!expected) followIdentityRef.current = null;
@@ -289,7 +323,7 @@ export function InvoiceViewer() {
           },
         }
         : parsedEnvelope;
-      hydrateData(applied);
+      hydrateData(applied, source);
       setError(null);
       setLoading(false);
       return applied;
@@ -306,7 +340,7 @@ export function InvoiceViewer() {
     app,
     acceptedTools: INVOICE_REFRESH_TOOLS,
     availableTools: () => availableToolsRef.current,
-    onResult: consumeToolResult,
+    onResult: (result) => consumeToolResult(result, "read"),
     onError: setError,
     timeoutMs: TOOL_CALL_TIMEOUT_MS,
     enabled: !fixture,
@@ -319,31 +353,72 @@ export function InvoiceViewer() {
     mutationHoldRef.current = null;
   }
 
-  function beginCanonicalReadback() {
+  function beginCanonicalReadback(docstatus?: number) {
     mutationHoldRef.current ??= refresher.hold();
+    const current = envelopeRef.current;
+    // Other writes leave the docstatus, and any lifecycle write still pending.
+    if (current && docstatus !== undefined) {
+      const { doctype, name } = current;
+      pendingWriteRef.current = { doctype, name, docstatus };
+    }
     setRootMutationEvent(++rootEventRef.current);
   }
 
   /** Resolves `true` when no read made after the write is on screen. */
-  function requestCanonicalRefresh(): Promise<boolean> {
+  async function requestCanonicalRefresh(): Promise<boolean> {
+    readbackOwedRef.current = true;
+    // Another invoice is on its way. Not missed yet: `resumeOwedReadback` asks
+    // again if it does not arrive.
+    if (followReadRef.current) {
+      releaseMutationHold();
+      return false;
+    }
     const hydrated = hydrationRef.current;
     const follows = followStartsRef.current;
-    // A follow read is replacing this invoice: it is not read again. Otherwise
-    // the read is asked while still held, so it starts on the release.
-    const reread = followReadRef.current
-      ? Promise.resolve<ViewerRefreshResult>({
-        status: "skipped",
-        reason: "held",
-      })
-      : refresher.afterWrite();
+    const outdated = outdatedResultsRef.current;
+    // Asked while still held, so the read starts on the release.
+    const reread = refresher.afterWrite();
     releaseMutationHold();
-    return reread.then((result) =>
-      invoiceRereadMissed(
-        result,
-        // A follow drops the reread because another invoice replaces this one.
-        hydrationRef.current > hydrated || followStartsRef.current > follows,
-      )
-    );
+    const result = await reread;
+    // A follow drops the reread because another invoice replaces this one.
+    const replaced = hydrationRef.current > hydrated ||
+      followStartsRef.current > follows;
+    // A host result older than the write took the read's place: still owed.
+    if (
+      result.status === "superseded" && !replaced &&
+      outdatedResultsRef.current > outdated
+    ) return requestCanonicalRefresh();
+    return invoiceRereadMissed(result, replaced);
+  }
+
+  /**
+   * A follow ended without another invoice: the reread it dropped or put off is
+   * still owed. A write still waiting reads for itself.
+   */
+  function resumeOwedReadback() {
+    if (
+      !readbackOwedRef.current || mutationHoldRef.current ||
+      followReadRef.current || !mountedRef.current
+    ) return;
+    void requestCanonicalRefresh().then((rereadMissed) => {
+      // A failed read already said why.
+      if (rereadMissed && mountedRef.current) {
+        setError((current) => current ?? t("invoice.error.refresh_failed"));
+      }
+    });
+  }
+
+  /**
+   * The pause of a reread ended with its view: the read is still owed when the
+   * same invoice stays on screen (coming back before another one arrived).
+   */
+  function abandonReadback(document: { doctype: string; name: string }) {
+    const current = envelopeRef.current;
+    if (
+      current?.doctype === document.doctype && current.name === document.name
+    ) readbackOwedRef.current = true;
+    releaseMutationHold();
+    resumeOwedReadback();
   }
 
   /** Drops the follow read on its way and frees its hold. */
@@ -374,6 +449,7 @@ export function InvoiceViewer() {
       !app.getHostCapabilities()?.serverTools ||
       !hasAvailableTool(availableToolsRef.current, toolName)
     ) return;
+    const docstatus = mutation === "submit" ? 1 : 2;
     actionInFlightRef.current = true;
     setActionLoading(mutation);
     setActionMessage(null);
@@ -397,7 +473,7 @@ export function InvoiceViewer() {
           setMutationCommitted(true);
           setActionIsError(true);
           setActionMessage(t("document.purchase_invoice.submit.transport"));
-          beginCanonicalReadback();
+          beginCanonicalReadback(docstatus);
           await new Promise<void>((resolve) =>
             setTimeout(resolve, CANONICAL_READBACK_DELAY_MS)
           );
@@ -433,7 +509,7 @@ export function InvoiceViewer() {
             new Date().toISOString(),
           ));
         }
-        if (decision.reread) beginCanonicalReadback();
+        if (decision.reread) beginCanonicalReadback(docstatus);
         setActionIsError(!decision.claimSubmitted);
         setActionMessage(
           decision.claimSubmitted
@@ -470,7 +546,7 @@ export function InvoiceViewer() {
           mutation,
           new Date().toISOString(),
         ));
-        beginCanonicalReadback();
+        beginCanonicalReadback(docstatus);
         setActionIsError(false);
         setActionMessage(successMsg);
         await new Promise<void>((resolve) =>
@@ -498,8 +574,12 @@ export function InvoiceViewer() {
         // it before the write completed. Refresh the reopened invoice only.
         if (
           current !== scope && current?.doctype === target.doctype &&
-          current.name === target.name && !followReadRef.current
-        ) void refresher.afterWrite();
+          current.name === target.name
+        ) {
+          // A follow on its way puts it off: asked again if it shows nothing.
+          readbackOwedRef.current = true;
+          if (!followReadRef.current) void refresher.afterWrite();
+        }
       }
     }
   }
@@ -529,15 +609,16 @@ export function InvoiceViewer() {
   useEffect(() => {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
-      if (followReadRef.current) {
+      const followed = followReadRef.current !== null;
+      if (followed) {
         cancelFollow();
         setFollowing(false);
       }
       const applied = consumeToolResult(result);
       refresher.hostResult(applied);
-      // An unreadable or failed result drops the read on its way too.
-      refresher.invalidate();
       if (!applied) setInvoiceFocus?.(null);
+      // The follow this result replaced may have left this invoice on screen.
+      if (followed) resumeOwedReadback();
     };
     app.ontoolinputpartial = () => {
       if (!envelopeRef.current) setLoading(true);
@@ -567,6 +648,7 @@ export function InvoiceViewer() {
       if (previous) setFollowing(false);
       confirm.dismiss();
       setFocusRevision((revision) => revision + 1);
+      if (previous) resumeOwedReadback();
       return true;
     }
 
@@ -588,7 +670,7 @@ export function InvoiceViewer() {
         );
         if (!request.signal.aborted) {
           // A failed follow keeps the invoice on screen and its target.
-          const applied = consumeToolResult(result, target);
+          const applied = consumeToolResult(result, "read", target);
           if (applied) refresher.hostResult(applied);
         }
       } catch (cause) {
@@ -600,6 +682,8 @@ export function InvoiceViewer() {
           followReadRef.current = null;
           release();
           setFollowing(false);
+          // Nothing is owed once the other invoice arrived.
+          resumeOwedReadback();
         }
       }
     })();
@@ -661,6 +745,7 @@ export function InvoiceViewer() {
       onBeginCanonicalReadback={beginCanonicalReadback}
       onCanonicalRefresh={requestCanonicalRefresh}
       onReleaseMutationHold={releaseMutationHold}
+      onReadbackAbandoned={abandonReadback}
       onNavigate={navigate}
       setError={setError}
     />
@@ -719,6 +804,7 @@ function InvoiceContent({
   onBeginCanonicalReadback,
   onCanonicalRefresh,
   onReleaseMutationHold,
+  onReadbackAbandoned,
   onNavigate,
   setError,
 }: InvoiceContentProps) {
@@ -764,8 +850,9 @@ function InvoiceContent({
     if (delayedRefreshRef.current !== null) {
       clearTimeout(delayedRefreshRef.current);
       delayedRefreshRef.current = null;
-      // The delayed reread will not run: its block must not outlive it.
-      onReleaseMutationHold();
+      // The delayed reread will not run: its block must not outlive it, and
+      // the read it owed is asked again if this invoice stays on screen.
+      onReadbackAbandoned({ doctype: data.doctype, name: data.name });
     }
   }, []);
 

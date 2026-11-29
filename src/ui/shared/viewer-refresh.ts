@@ -73,6 +73,71 @@ export function canReadRequest(
     canCallViewerTool(serverTools, availableTools, request.toolName);
 }
 
+/** A submit or cancel this view sent, until a document shows it. */
+export interface PendingWrite {
+  doctype: string;
+  name: string;
+  /** The docstatus the write leads to. */
+  docstatus: number;
+}
+
+/**
+ * Whether a document is the written one still without the write. Applies to data
+ * the view did not read itself: a host result may have been captured before the
+ * write, so it confirms nothing and unlocks nothing. The view's own read after
+ * the write is the server's answer, whatever it says.
+ */
+export function predatesWrite(
+  write: PendingWrite | null,
+  shown: {
+    doctype: string;
+    name: string;
+    document: { docstatus?: unknown };
+  },
+): boolean {
+  return write !== null && shown.doctype === write.doctype &&
+    shown.name === write.name &&
+    Number(shown.document.docstatus ?? Number.NaN) !== write.docstatus;
+}
+
+/** A document as a view shows it. */
+interface ShownDocument {
+  doctype: string;
+  name: string;
+  document: { docstatus?: unknown };
+}
+
+/**
+ * Whether a host result shows the known document in an earlier state. A name
+ * never goes back in Frappe (an amendment gets another name), so a lower
+ * docstatus for the same document is a result captured before what the view
+ * already showed. `known` is the highest state shown for the document.
+ */
+export function olderThanKnown(
+  known: PendingWrite | null,
+  shown: ShownDocument,
+): boolean {
+  return known !== null && shown.doctype === known.doctype &&
+    shown.name === known.name &&
+    Number(shown.document.docstatus ?? Number.NaN) < known.docstatus;
+}
+
+/** The highest state shown for a document: what `olderThanKnown` guards. */
+export function knownState(
+  known: PendingWrite | null,
+  shown: ShownDocument,
+): PendingWrite | null {
+  const docstatus = Number(shown.document.docstatus ?? Number.NaN);
+  const same = known !== null && known.doctype === shown.doctype &&
+    known.name === shown.name;
+  if (Number.isNaN(docstatus)) return same ? known : null;
+  return {
+    doctype: shown.doctype,
+    name: shown.name,
+    docstatus: same ? Math.max(known.docstatus, docstatus) : docstatus,
+  };
+}
+
 /** The re-read answered, but the view found nothing to show in it. */
 export class RefreshNoDataError extends Error {
   readonly code = "REFRESH_NO_DATA";

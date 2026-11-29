@@ -9,7 +9,7 @@
  * The viewer keeps its `app.on…` handlers and forwards every host result to
  * `hostResult()`. Focus and visibility read at once. A tick of the opt-in timer
  * waits for a full interval without a read. Nothing reads while the document is
- * hidden.
+ * hidden or while a gate is closed, checked again when the read is sent.
  */
 
 import type { App } from "@modelcontextprotocol/ext-apps";
@@ -66,9 +66,10 @@ export interface ViewerRefreshHandle {
   /**
    * The host pushed a result: it takes priority over any read on its way and
    * replaces the target. Pass the applied payload, or `null` when the result
-   * holds none: nothing replaced what is on screen, so the target stays and
-   * focus and Retry keep reading it. A payload without an accepted request
-   * clears the target.
+   * holds none: the read on its way is dropped all the same, so it cannot clear
+   * the error just shown, but nothing replaced what is on screen, so the target
+   * stays and focus and Retry keep reading it. A payload without an accepted
+   * request clears the target.
    */
   hostResult: (payload: object | null) => RefreshRequestCheck;
   /** A write is under way or done: drop the read on its way. */
@@ -89,6 +90,12 @@ function createController(
 ) {
   let target: UiRefreshRequestData | null = null;
   let lastReadAt = Number.NEGATIVE_INFINITY;
+  /** Reads the engine started but a gate stopped before the tool call. */
+  let stopped = 0;
+  let stoppedBy: "hidden" | "unsupported" = "hidden";
+
+  const hidden = (): boolean =>
+    typeof document !== "undefined" && document.visibilityState !== "visible";
 
   const supported = (): boolean => {
     const { app, availableTools, enabled = true } = options.current;
@@ -105,6 +112,15 @@ function createController(
     engine.setRead(
       request
         ? (signal) => {
+          // A read parked by a hold is sent long after it was asked: the tab
+          // may be hidden by now, or the payload may no longer offer the tool.
+          if (hidden() || !supported()) {
+            stopped++;
+            stoppedBy = hidden() ? "hidden" : "unsupported";
+            // Not a failure: drop the run, so this answer is never looked at.
+            engine.invalidate();
+            return Promise.resolve({});
+          }
           lastReadAt = Date.now();
           return options.current.app.callServerTool(
             { name: request.toolName, arguments: request.arguments },
@@ -144,22 +160,32 @@ function createController(
   const reread = async (
     trigger: "manual" | "after-write",
   ): Promise<ViewerRefreshResult> => {
-    const hidden = typeof document !== "undefined" &&
-      document.visibilityState !== "visible";
+    const isHidden = hidden();
     // A confirmed write drops the read on its way even when no new one starts.
-    if (trigger === "after-write" && (hidden || !supported())) {
+    if (trigger === "after-write" && (isHidden || !supported())) {
       engine.invalidate();
     }
     // The next focus or visibility change reads.
-    if (hidden) return { status: "skipped", reason: "hidden" };
-    return mapRefreshOutcome(await engine.refresh(trigger));
+    if (isHidden) return { status: "skipped", reason: "hidden" };
+    const stoppedBefore = stopped;
+    const outcome = await engine.refresh(trigger);
+    // Stopped at the gate, not replaced by newer data: nothing was read.
+    if (outcome.status === "superseded" && stopped > stoppedBefore) {
+      return { status: "skipped", reason: stoppedBy };
+    }
+    return mapRefreshOutcome(outcome);
   };
 
   return {
     hostResult(payload: object | null): RefreshRequestCheck {
       // An unreadable or failed result applied nothing: the screen still shows
       // the previous data, and its request is what Retry and focus must read.
-      if (payload === null) return { ok: false, code: "missing" };
+      // The read on its way is older than this result: it must not land over the
+      // error the view shows for it.
+      if (payload === null) {
+        engine.invalidate();
+        return { ok: false, code: "missing" };
+      }
       const check = readRefreshRequest(payload, options.current.acceptedTools);
       if (!check.ok) {
         console.warn("[viewer-refresh] REFRESH_TARGET_CLEARED", {

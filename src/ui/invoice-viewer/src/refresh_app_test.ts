@@ -706,17 +706,19 @@ withInvoice(
 );
 
 withInvoice(
-  "a write's reread due during a follow is not read",
+  "a write's reread due during a follow waits for the follow to end",
   async (viewer) => {
     await submitAccepted(viewer);
     await viewer.follow("SINV-2");
     await viewer.elapse();
     assertEquals(viewer.reads().length, 1, "only the follow read");
+    assert(!viewer.text().includes("Refresh failed"), "not missed yet");
     await viewer.fail(viewer.reads()[0], new Error("down"));
-    assertEquals(viewer.reads().length, 1, "nothing queued behind it");
-    await viewer.focus();
-    assertEquals(viewer.reads().length, 2, "reads resume");
+    assertEquals(viewer.reads().length, 2, "the reread is asked again");
     assertEquals(viewer.reads()[1].arguments, { name: "SINV-1" });
+    await viewer.answer(viewer.reads()[1], submitted());
+    assert(viewer.text().includes("Written back"));
+    assert(!viewer.submitButton(), "locked or submitted");
   },
 );
 
@@ -749,3 +751,173 @@ withInvoice(
     assert(viewer.text().includes("Second"));
   },
 );
+
+/* ── A follow that ends without the other invoice ────────────────────────── */
+
+/** A submit whose canonical reread is in flight. */
+async function rereadPending(viewer: Viewer) {
+  await submitAccepted(viewer);
+  await viewer.elapse();
+  assertEquals(viewer.reads().length, 1);
+}
+
+for (
+  const [title, end] of [
+    [
+      "a follow that fails",
+      (viewer: Viewer) => viewer.fail(viewer.reads()[1], new Error("down")),
+    ],
+    [
+      "a follow answering a tool error",
+      (viewer: Viewer) => viewer.answer(viewer.reads()[1], { isError: true }),
+    ],
+    [
+      "a follow answering another invoice",
+      (viewer: Viewer) =>
+        viewer.answer(viewer.reads()[1], data(payload("SINV-3", "Wrong"))),
+    ],
+    ["coming back", (viewer: Viewer) => viewer.follow("SINV-1")],
+    [
+      "an empty host result",
+      (viewer: Viewer) => viewer.host({ content: [] }),
+    ],
+  ] as const
+) {
+  withInvoice(`${title} resumes the canonical reread`, async (viewer) => {
+    await rereadPending(viewer);
+    await viewer.follow("SINV-2");
+    assertEquals(viewer.reads()[0].signal?.aborted, true);
+    await end(viewer);
+    assertEquals(viewer.reads().length, 3, "the reread is asked again");
+    assertEquals(viewer.reads()[2].arguments, { name: "SINV-1" });
+    await viewer.answer(viewer.reads()[2], submitted());
+    assert(viewer.text().includes("Written back"));
+    assert(!viewer.submitButton(), "no submit button");
+  });
+}
+
+withInvoice("a resumed reread that fails says so", async (viewer) => {
+  await rereadPending(viewer);
+  await viewer.follow("SINV-2");
+  await viewer.fail(viewer.reads()[1], new Error("down"));
+  await viewer.fail(viewer.reads()[2], new Error("Timed out"));
+  assert(viewer.text().includes("Refresh timed out"));
+  assert(!viewer.submitButton(), "still locked");
+});
+
+test("a follow that fails resumes a delayed attachment reread", async (viewer) => {
+  await uploaded(viewer);
+  await viewer.elapse();
+  await viewer.follow("SINV-2");
+  await viewer.fail(viewer.reads()[1], new Error("down"));
+  assertEquals(viewer.reads().length, 3);
+  await viewer.answer(viewer.reads()[2], withFiles("SINV-1", "Reread"));
+  assert(viewer.text().includes("Reread"));
+});
+
+test("a failed follow leaves a later write's block in place", async (viewer) => {
+  await uploaded(viewer);
+  await viewer.elapse();
+  // This reread stays owed: it failed.
+  await viewer.fail(viewer.reads()[0], new Error("down"));
+  await viewer.answer(viewer.of("erpnext_file_list")[1], emptyFileList);
+  await viewer.attach();
+  await viewer.answer(viewer.of("erpnext_file_upload")[1], data({ ok: true }));
+  await viewer.follow("SINV-2");
+  await viewer.fail(viewer.reads()[1], new Error("down"));
+  assertEquals(viewer.reads().length, 2, "the new write is still settling");
+  await viewer.elapse();
+  assertEquals(viewer.reads().length, 3, "its own reread");
+});
+
+withInvoice(
+  "a failed follow resumes the reread of a reopened invoice",
+  async (viewer) => {
+    await viewer.submit();
+    await viewer.host(data(payload("SINV-2", "Second")));
+    await viewer.host(data(payload("SINV-1", "Reopened")));
+    await viewer.follow("SINV-3");
+    await viewer.answer(viewer.of(SUBMIT_TOOL)[0], data({ ok: true }));
+    assertEquals(viewer.reads().length, 1, "only the follow read");
+    await viewer.fail(viewer.reads()[0], new Error("down"));
+    assertEquals(viewer.reads().length, 2);
+    assertEquals(viewer.reads()[1].arguments, { name: "SINV-1" });
+  },
+);
+
+/* ── A host result older than the write ──────────────────────────────────── */
+
+const olderDraft = () => data(payload("SINV-1", "Older draft"));
+
+withInvoice(
+  "a draft older than the submit does not stand in for its readback",
+  async (viewer) => {
+    await rereadPending(viewer);
+    await viewer.host(olderDraft());
+    assert(!viewer.submitButton(), "still locked");
+    assertEquals(viewer.reads().length, 2, "the readback is still owed");
+    await viewer.answer(viewer.reads()[1], submitted());
+    assert(viewer.text().includes("Written back"));
+    assert(!viewer.text().includes("Refresh failed"));
+  },
+);
+
+withInvoice(
+  "a draft older than the submit, during the pause, keeps the lock",
+  async (viewer) => {
+    await submitAccepted(viewer);
+    await viewer.host(olderDraft());
+    assert(!viewer.submitButton(), "still locked");
+    await viewer.focus();
+    assertEquals(viewer.reads().length, 0, "still blocked by the write");
+    await viewer.elapse();
+    await viewer.fail(viewer.reads()[0], new Error("down"));
+    assert(viewer.text().includes("Refresh failed"));
+    assert(!viewer.submitButton(), "still locked");
+  },
+);
+
+withInvoice(
+  "a draft older than the submit aborting a follow resumes the reread",
+  async (viewer) => {
+    await rereadPending(viewer);
+    await viewer.follow("SINV-2");
+    await viewer.host(olderDraft());
+    assert(!viewer.submitButton(), "still locked");
+    assertEquals(viewer.reads().length, 3);
+    assertEquals(viewer.reads()[2].arguments, { name: "SINV-1" });
+  },
+);
+
+/* ── A draft that arrives after the readback ─────────────────────────────── */
+
+withInvoice(
+  "a draft older than the submit arriving after the readback is not shown",
+  async (viewer) => {
+    await submitAccepted(viewer);
+    await viewer.elapse();
+    await viewer.answer(viewer.reads()[0], submitted());
+    assert(viewer.text().includes("Written back"));
+    await viewer.host(olderDraft());
+    assert(!viewer.text().includes("Older draft"));
+    assert(!viewer.submitButton(), "no second submit offered");
+  },
+);
+
+/* ── Coming back during the pause of an upload ───────────────────────────── */
+
+test("coming back to the invoice before the other one arrives keeps the upload's reread", async (viewer) => {
+  await uploaded(viewer);
+  assertEquals(viewer.pauses(), 1);
+  await viewer.follow("SINV-2");
+  await viewer.follow("SINV-1");
+  // The other invoice never arrived: this one is read again, by its name.
+  const reads = viewer.reads().filter((call) =>
+    call.arguments.name === "SINV-1" && !call.signal?.aborted
+  );
+  assertEquals(reads.length, 1, "the upload's reread is asked");
+  await viewer.answer(reads[0], withFiles("SINV-1", "Reread"));
+  assert(viewer.text().includes("Reread"));
+  await viewer.focus();
+  assertEquals(viewer.pauses(), 0);
+});

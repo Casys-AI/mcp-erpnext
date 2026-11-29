@@ -4,6 +4,12 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 
 ## [Unreleased]
 
+- HTTP mode accepts attachments up to the upload limit (10 MiB, or
+  `ERPNEXT_MAX_UPLOAD_BYTES`). Requests were capped at the framework default of
+  1,000,000 bytes, so files above about 750 kB failed with HTTP 413. The request
+  limit is now the base64 size of the largest file plus 1 MiB, and an invalid
+  `ERPNEXT_MAX_UPLOAD_BYTES` fails HTTP startup.
+
 ## [3.5.0] - 2026-11-05
 
 ### Added

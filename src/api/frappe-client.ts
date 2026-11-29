@@ -1245,6 +1245,24 @@ export class FrappeClient {
 
 let _client: FrappeClient | null = null;
 
+/** Upload ceiling in decoded bytes: `ERPNEXT_MAX_UPLOAD_BYTES`, 10 MiB by default. */
+export function configuredUploadLimit(): number {
+  const raw = env("ERPNEXT_MAX_UPLOAD_BYTES");
+  const max = raw?.trim() ? Number(raw) : DEFAULT_MAX_UPLOAD_BYTES;
+  if (!Number.isSafeInteger(max) || max <= 0) {
+    throw new Error("[FrappeClient] maxUploadBytes must be a positive integer");
+  }
+  return max;
+}
+
+/**
+ * Room needed to carry one attachment of `maxUploadBytes` decoded bytes: its
+ * base64 text plus 1 MiB for the JSON around it.
+ */
+export function uploadRequestBytes(maxUploadBytes: number): number {
+  return 4 * Math.ceil(maxUploadBytes / 3) + 1024 * 1024;
+}
+
 /**
  * Get (or lazily create) the singleton FrappeClient.
  * Reads config from environment variables.
@@ -1258,7 +1276,6 @@ export function getFrappeClient(): FrappeClient {
   const url = env("ERPNEXT_URL");
   const apiKey = env("ERPNEXT_API_KEY");
   const apiSecret = env("ERPNEXT_API_SECRET");
-  const maxUploadBytesRaw = env("ERPNEXT_MAX_UPLOAD_BYTES");
   const maxDownloadBytesRaw = env("ERPNEXT_MAX_DOWNLOAD_BYTES");
 
   if (!url) {
@@ -1279,9 +1296,7 @@ export function getFrappeClient(): FrappeClient {
     apiKey,
     apiSecret,
     cache: getCache(),
-    maxUploadBytes: maxUploadBytesRaw?.trim()
-      ? Number(maxUploadBytesRaw)
-      : undefined,
+    maxUploadBytes: configuredUploadLimit(),
     maxDownloadBytes: maxDownloadBytesRaw?.trim()
       ? Number(maxDownloadBytesRaw)
       : undefined,

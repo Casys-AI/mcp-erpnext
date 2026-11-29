@@ -38,7 +38,11 @@ import {
   isToolFilterError,
 } from "./src/tools/selection.ts";
 import { readSelectionConfig } from "./src/tools/selection-config.ts";
-import { FrappeAPIError } from "./src/api/frappe-client.ts";
+import {
+  configuredUploadLimit,
+  FrappeAPIError,
+  uploadRequestBytes,
+} from "./src/api/frappe-client.ts";
 import { UI_VIEWERS, withViewerResourceMeta } from "./src/ui/viewers.ts";
 import {
   BUY_VIEW_APP_MANIFEST,
@@ -317,6 +321,8 @@ async function main() {
       port: httpPort,
       hostname,
       cors: true,
+      // An attachment upload must fit: the framework default stops near 750 kB.
+      maxBodyBytes: uploadRequestBytes(configuredUploadLimit()),
       customRoutes: authMetadataRoute ? [authMetadataRoute] : undefined,
       onListen: (info: { hostname: string; port: number }) => {
         console.error(

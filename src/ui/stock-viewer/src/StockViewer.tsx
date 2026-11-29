@@ -1,8 +1,9 @@
 /** @jsxImportSource preact */
 /**
  * Stock viewer — Direction B v2.
- * Handshake stays on ext-apps (refresh / callServerTool / sendMessage).
- * Presentation: Tailwind classes only, no @mcpview/view dependency.
+ * Handshake stays on ext-apps (callServerTool / sendMessage).
+ * Presentation: Tailwind classes only. The data refresh is the shared
+ * `useViewerRefresh`.
  *
  * Un chevron dans le nom signale les lignes qui ouvrent un détail. L’épingle partage la paire
  * article–entrepôt. Le panneau local propose les actions conversationnelles.
@@ -44,24 +45,19 @@ import {
   formatNumber,
 } from "~/shared/format";
 import {
-  beginUiRefresh,
-  canRequestUiRefresh,
-  completeUiRefresh,
-  createUiRefreshSequence,
   extractToolResultText,
-  invalidateUiRefresh,
-  normalizeUiRefreshFailureMessage,
-  resolveUiRefreshRequest,
   type ToolResultPayload,
   type UiRefreshRequestData,
 } from "~/shared/refresh";
+import { useViewerRefresh } from "~/shared/useViewerRefresh";
+import { STOCK_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
 import { useT } from "~/shared/i18n-hook";
 import { useViewerNav } from "~/shared/useViewerNav";
 import { viewerRootKey } from "~/shared/nav-stack";
 import {
-  canCallViewerTool,
   hasAvailableTool,
   hasExplicitAvailableTool,
+  readAvailableTools,
 } from "~/shared/viewer-tools";
 import { PathBar } from "~/shared/PathBar";
 import { type Jump } from "~/shared/jumps";
@@ -87,7 +83,6 @@ const standaloneApp = /* @__PURE__ */ new App({
   name: "Stock Viewer",
   version: "2.0.0",
 });
-const STOCK_REFRESH_INTERVAL_MS = 15_000;
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 
 type SortKey = keyof StockEntry;
@@ -144,143 +139,56 @@ export function StockViewer() {
   );
   const [loading, setLoading] = useState(!fixture);
   const [connectFailed, setConnectFailed] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [rootFreshEvent, setRootFreshEvent] = useState(0);
   const [rootMutationEvent, setRootMutationEvent] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const dataRef = useRef<StockData | null>(fixture ? STOCK_FIXTURE : null);
-  const refreshRequestRef = useRef<UiRefreshRequestData | null>(null);
-  const refreshSequenceRef = useRef(createUiRefreshSequence());
   const rootEventRef = useRef(0);
-  const lastRefreshStartedAtRef = useRef(0);
 
   function hydrateData(nextData: StockData) {
     dataRef.current = nextData;
-    refreshRequestRef.current = resolveUiRefreshRequest(
-      nextData,
-      refreshRequestRef.current,
-    );
     setData(nextData);
     setRootFreshEvent(++rootEventRef.current);
   }
 
-  function consumeToolResult(result: ToolResultPayload): boolean {
+  /** The applied payload, or `null` when the result holds none. */
+  function consumeToolResult(result: ToolResultPayload): StockData | null {
     if (result.isError) {
       const text = extractToolResultText(result);
       setError(text ?? t("stock.error.tool_error"));
       setLoading(false);
-      return false;
+      return null;
     }
     const text = extractToolResultText(result);
-    if (!text) return false;
+    if (!text) return null;
 
     try {
-      hydrateData(JSON.parse(text) as StockData);
+      const nextData = JSON.parse(text) as StockData;
+      hydrateData(nextData);
       setError(null);
       setLoading(false);
-      return true;
+      return nextData;
     } catch {
       setError(t("common.error.parse_failed"));
       setLoading(false);
-      return false;
+      return null;
     }
   }
 
-  async function requestRefresh(
-    options: { ignoreInterval?: boolean; force?: boolean } = {},
-  ) {
-    if (fixture) return false;
-    const request = resolveUiRefreshRequest(
-      dataRef.current,
-      refreshRequestRef.current,
-    );
-    if (
-      !request ||
-      !canCallViewerTool(
-        app.getHostCapabilities()?.serverTools,
-        dataRef.current?._availableTools,
-        request.toolName,
-      )
-    ) {
-      return false;
-    }
-
-    const sequence = refreshSequenceRef.current;
-    if (sequence.inFlight !== null) {
-      if (options.force) {
-        refreshSequenceRef.current = beginUiRefresh(sequence, {
-          force: true,
-        }).state;
-      }
-      return false;
-    }
-    const forced = Boolean(options.force || sequence.pendingForced);
-    if (
-      !canRequestUiRefresh(
-        {
-          request,
-          visibilityState: typeof document === "undefined"
-            ? "visible"
-            : document.visibilityState,
-          refreshInFlight: false,
-          now: Date.now(),
-          lastRefreshStartedAt: lastRefreshStartedAtRef.current,
-          minIntervalMs: STOCK_REFRESH_INTERVAL_MS,
-        },
-        { ignoreInterval: options.ignoreInterval || forced },
-      )
-    ) {
-      return false;
-    }
-
-    const started = beginUiRefresh(sequence, { force: forced });
-    if (started.generation === null) return false;
-    refreshSequenceRef.current = started.state;
-    lastRefreshStartedAtRef.current = Date.now();
-    setRefreshing(true);
-
-    let result: ToolResultPayload | null = null;
-    let failure: { cause: unknown } | null = null;
-    try {
-      result = await app.callServerTool(
-        { name: request.toolName, arguments: request.arguments },
-        { timeout: TOOL_CALL_TIMEOUT_MS },
-      );
-    } catch (cause) {
-      failure = { cause };
-    }
-
-    const completed = completeUiRefresh(
-      refreshSequenceRef.current,
-      started.generation,
-    );
-    refreshSequenceRef.current = completed.state;
-    let succeeded = false;
-    if (completed.accept) {
-      if (failure) {
-        setError(normalizeUiRefreshFailureMessage(failure.cause));
-      } else if (result?.isError) {
-        setError(t("common.error.refresh_failed"));
-      } else if (result && consumeToolResult(result)) {
-        succeeded = true;
-      } else {
-        setError(t("common.error.refresh_no_data"));
-      }
-    }
-    setRefreshing(false);
-    if (completed.runPending) {
-      void requestRefresh({ ignoreInterval: true, force: true });
-    }
-    return succeeded;
-  }
+  const refresher = useViewerRefresh({
+    app,
+    acceptedTools: STOCK_REFRESH_TOOLS,
+    availableTools: () => readAvailableTools(dataRef.current),
+    onResult: consumeToolResult,
+    onError: setError,
+    timeoutMs: TOOL_CALL_TIMEOUT_MS,
+    enabled: !fixture,
+  });
 
   useEffect(() => {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
-      refreshSequenceRef.current = invalidateUiRefresh(
-        refreshSequenceRef.current,
-      );
-      consumeToolResult(result);
+      refresher.hostResult(consumeToolResult(result));
     };
     app.ontoolinputpartial = () => {
       if (!dataRef.current) setLoading(true);
@@ -288,24 +196,6 @@ export function StockViewer() {
     app.connect().then(() => bindHostContext(app)).catch(() =>
       setConnectFailed(true)
     );
-  }, [fixture]);
-
-  useEffect(() => {
-    if (fixture) return;
-    function handleWindowFocus() {
-      void requestRefresh({ ignoreInterval: true });
-    }
-    function handleVisibilityChange() {
-      if (document.visibilityState === "visible") {
-        void requestRefresh({ ignoreInterval: true });
-      }
-    }
-    window.addEventListener("focus", handleWindowFocus);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      window.removeEventListener("focus", handleWindowFocus);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
   }, [fixture]);
 
   if (connectFailed && !data) {
@@ -334,37 +224,26 @@ export function StockViewer() {
     );
   }
 
-  const rootRefreshRequest = resolveUiRefreshRequest(
-    data,
-    refreshRequestRef.current,
-  );
-  const canRefreshRoot = Boolean(
-    !fixture &&
-      rootRefreshRequest &&
-      app.getHostCapabilities()?.serverTools &&
-      data._availableTools?.includes(rootRefreshRequest.toolName),
-  );
+  const rootRefreshRequest = refresher.target;
+  const canRefreshRoot = refresher.canRefresh;
 
   return (
     <StockContent
       data={data}
       error={error}
-      refreshing={refreshing}
+      refreshing={refresher.refreshing}
       fixture={fixture}
       rootRefreshRequest={rootRefreshRequest}
       rootFreshEvent={rootFreshEvent}
       rootMutationEvent={rootMutationEvent}
       canRefreshRoot={canRefreshRoot}
-      onRefresh={() =>
-        void requestRefresh({ ignoreInterval: true, force: true })}
+      onRefresh={() => void refresher.manual()}
       onMutationInvalidate={() => {
         setRootMutationEvent(++rootEventRef.current);
-        refreshSequenceRef.current = invalidateUiRefresh(
-          refreshSequenceRef.current,
-        );
+        refresher.invalidate();
       }}
       onMutationRefresh={canRefreshRoot
-        ? () => void requestRefresh({ ignoreInterval: true, force: true })
+        ? () => void refresher.afterWrite()
         : undefined}
       onError={setError}
     />

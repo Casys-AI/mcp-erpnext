@@ -9,6 +9,12 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
   1,000,000 bytes, so files above about 750 kB failed with HTTP 413. The request
   limit is now the base64 size of the largest file plus 1 MiB, and an invalid
   `ERPNEXT_MAX_UPLOAD_BYTES` fails HTTP startup.
+- The funnel, stock, chart and KPI viewers re-read only the tools they accept
+  (the funnel, stock, chart and KPI tools of their own view). A new result
+  without a refresh request, or with a tool the view does not accept, now stops
+  the automatic refresh on focus, instead of re-reading the previous data over
+  it. An unreadable or failed result keeps the previous request, so focus and
+  Retry still re-read what is on screen.
 
 ## [4.0.0-beta.6] - 2026-11-29
 

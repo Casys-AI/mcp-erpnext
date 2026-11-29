@@ -83,6 +83,7 @@
       "src/ui/dist/",
       "src/ui/buy-evidence-viewer/src/app_test.ts",
       "src/ui/code-mode/approval_test.ts",
+      "src/ui/shared/useViewerRefresh_test.ts",
       "src/ui/buy-evidence-viewer/test.ts"
     ]
   },

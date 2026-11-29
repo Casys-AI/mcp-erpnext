@@ -15,6 +15,7 @@ import {
   normalizeFrappeSiteUrl,
   setFrappeClient,
   trackMutationDispatch,
+  uploadRequestBytes,
 } from "./frappe-client.ts";
 import { MemoryCache } from "../cache/memory.ts";
 
@@ -2112,4 +2113,11 @@ Deno.test("trackMutationDispatch - a server method called with GET may change ER
   } finally {
     globalThis.fetch = original;
   }
+});
+
+Deno.test("uploadRequestBytes holds one attachment of the limit as base64", () => {
+  const envelope = 1024 * 1024;
+  assertEquals(uploadRequestBytes(3), 4 + envelope);
+  assertEquals(uploadRequestBytes(4), 8 + envelope);
+  assertEquals(uploadRequestBytes(10 * 1024 * 1024), 13_981_016 + envelope);
 });

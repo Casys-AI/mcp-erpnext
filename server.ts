@@ -36,6 +36,10 @@ import { registerCodeModeTools } from "./src/code-mode/register.ts";
 import { registerCodeModeView } from "./src/code-mode/view.ts";
 import { ErpNextToolsClient } from "./src/client.ts";
 import {
+  configuredUploadLimit,
+  uploadRequestBytes,
+} from "./src/api/frappe-client.ts";
+import {
   assertNonEmptySelection,
   isToolFilterError,
 } from "./src/tools/selection.ts";
@@ -328,6 +332,8 @@ async function main() {
       port: httpPort,
       hostname,
       cors: true,
+      // An attachment upload must fit: the framework default stops near 750 kB.
+      maxBodyBytes: uploadRequestBytes(configuredUploadLimit()),
       customRoutes: authMetadataRoute ? [authMetadataRoute] : undefined,
       onListen: (info: { hostname: string; port: number }) => {
         console.error(

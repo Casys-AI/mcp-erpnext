@@ -312,6 +312,14 @@ export function configuredUploadLimit(): number {
   return max;
 }
 
+/**
+ * Room needed to carry one attachment of `maxUploadBytes` decoded bytes: its
+ * base64 text plus 1 MiB for the JSON around it.
+ */
+export function uploadRequestBytes(maxUploadBytes: number): number {
+  return 4 * Math.ceil(maxUploadBytes / 3) + 1024 * 1024;
+}
+
 export function decodeBase64File(
   contentBase64: string,
   maxBytes: number,

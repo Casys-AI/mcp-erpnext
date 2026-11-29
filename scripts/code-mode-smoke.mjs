@@ -132,6 +132,15 @@ async function startFrappe(t) {
           updates.push(fields.status);
           body = { data: task };
         }
+      } else if (request === "GET /api/resource/File") {
+        body = {
+          data: uploads.map(({ name, bytes }) => ({
+            name: "FILE-SMOKE-0001",
+            file_name: name,
+            file_size: bytes,
+            is_private: 1,
+          })),
+        };
       } else if (request === "POST /api/method/upload_file") {
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
@@ -648,6 +657,48 @@ async function checkUpload(client, fixture) {
   assert.deepEqual(fixture.uploads, [{ name, bytes: file.length, sha256 }]);
 }
 
+// The HTTP ceiling follows the upload limit: a full-size attachment sent by the
+// app goes through, and an oversized file or request is refused with a reason.
+async function checkUploadLimit(app, fixture, url, limit) {
+  const target = { attached_to_doctype: "Task", attached_to_name: TASK_ID };
+  const upload = (bytes) => ({
+    ...target,
+    file_name: "smoke-limit.bin",
+    content_base64: Buffer.alloc(bytes, 0x2a).toString("base64"),
+  });
+  const start = fixture.uploads.length;
+
+  const pending = result(await call(app, UPLOAD, upload(limit)));
+  const ticket = pending._meta?.[CONFIRM_META]?.ticket;
+  assert.equal(typeof ticket, "string", JSON.stringify(pending));
+  const done = result(
+    await call(app, CONFIRM, { ticket, decision: "approve" }),
+  );
+  assert.equal(done.isError, undefined, JSON.stringify(done));
+  assert.equal(fixture.uploads[start]?.bytes, limit);
+  const listed = result(await call(app, "erpnext_file_list", target));
+  assert.equal(listed.isError, undefined, JSON.stringify(listed));
+  assert.match(JSON.stringify(listed), /smoke-limit\.bin/);
+
+  const tooBig = await call(app, UPLOAD, upload(limit + 1));
+  failed(tooBig);
+  assert.match(
+    JSON.stringify(tooBig),
+    new RegExp(`exceeds the ${limit}-byte upload limit`),
+  );
+
+  // Refused on its size alone, before the body is parsed or authenticated.
+  const tooLong = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(upload(limit + 1024 * 1024)),
+    signal: AbortSignal.timeout(10_000),
+  });
+  assert.equal(tooLong.status, 413);
+  assert.match(await tooLong.text(), /Payload too large/);
+  assert.equal(fixture.uploads.length, start + 1);
+}
+
 test("installed Code Mode package over stdio and Streamable HTTP", {
   timeout: 60_000,
 }, async (t) => {
@@ -677,6 +728,12 @@ test("installed Code Mode package over stdio and Streamable HTTP", {
     MCP_CACHE_ENABLED: "false",
   };
   const elicitation = { elicitation: { form: {} } };
+  const oauth = {
+    MCP_OAUTH_JWKS_URL: frappe.url + "/jwks",
+    MCP_OAUTH_ISSUER: ISSUER,
+    MCP_OAUTH_AUDIENCE: AUDIENCE,
+    MCP_AUTH_RESOURCE: AUDIENCE,
+  };
   await t.test("stdio", async (t) => {
     const exchange = startStdio(t, bin, cwd, {
       ...env,
@@ -695,11 +752,8 @@ test("installed Code Mode package over stdio and Streamable HTTP", {
   await t.test("authenticated Streamable HTTP", async (t) => {
     const url = await startHttp(t, bin, cwd, {
       ...env,
+      ...oauth,
       MCP_SNIPPETS_DIR: join(cwd, "snippets-http"),
-      MCP_OAUTH_JWKS_URL: frappe.url + "/jwks",
-      MCP_OAUTH_ISSUER: ISSUER,
-      MCP_OAUTH_AUDIENCE: AUDIENCE,
-      MCP_AUTH_RESOURCE: AUDIENCE,
     });
     const alice = httpExchange(url, frappe.bearerFor("alice"));
     const bob = httpExchange(url, frappe.bearerFor("bob"));
@@ -724,6 +778,21 @@ test("installed Code Mode package over stdio and Streamable HTTP", {
       makeClient(bob, elicitation),
     );
     await checkAppWrite(app, frappe, otherApp);
+    await checkUploadLimit(app, frappe, url, 10 * 1024 * 1024);
+  });
+  await t.test("configured upload limit over Streamable HTTP", async (t) => {
+    const limit = 2_000_000;
+    const url = await startHttp(t, bin, cwd, {
+      ...env,
+      ...oauth,
+      MCP_SNIPPETS_DIR: join(cwd, "snippets-limit"),
+      ERPNEXT_MAX_UPLOAD_BYTES: String(limit),
+    });
+    const app = makeClient(
+      httpExchange(url, frappe.bearerFor("alice")),
+      APP_CAPABILITIES,
+    );
+    await checkUploadLimit(app, frappe, url, limit);
   });
   assert.deepEqual(frappe.unexpected, []);
 });

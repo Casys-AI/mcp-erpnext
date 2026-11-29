@@ -6,6 +6,7 @@ import {
 import {
   configuredUploadLimit,
   decodeBase64File,
+  uploadRequestBytes,
 } from "../api/frappe-client.ts";
 import { ProgramFailedAfterWrite, SuspendCodeMode } from "./sandbox.ts";
 import { CodeModeError, codeModeMessage, describeCause } from "./errors.ts";
@@ -534,7 +535,7 @@ export class WriteConfirmations {
       // One full-size configured attachment fits in a single pending entry.
       const maxPendingBytes = Math.max(
         MAX_BYTES,
-        4 * Math.ceil(maxUpload / 3) + 1024 * 1024,
+        uploadRequestBytes(maxUpload),
       );
       this.clean();
       const bytes = key.length + canonical(source).length +

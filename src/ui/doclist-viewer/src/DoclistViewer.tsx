@@ -270,6 +270,7 @@ function DoclistContent({
         ? activeContext.toggleSelectionMode
         : undefined}
       compact={layout !== "wide"}
+      inline={layout === "wide"}
     />
   );
 

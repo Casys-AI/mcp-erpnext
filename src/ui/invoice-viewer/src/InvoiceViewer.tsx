@@ -21,7 +21,6 @@ import {
 } from "preact/hooks";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { ActiveContextChip } from "~/shared/ActiveContextChip";
-import { ContextToggleButton } from "~/shared/ContextToggleButton.tsx";
 import { canShareActiveContextResource } from "~/shared/active-context";
 import { DisclosureChevron } from "@mcpview/components/preact/controls";
 import { bindHostContext } from "~/shared/host-context-hook";
@@ -1083,16 +1082,6 @@ function InvoiceContent({
     false,
     context.selectionMode,
   );
-  const rootContextToggle = rootContextTarget
-    ? (
-      <ContextToggleButton
-        compact
-        label={rootContextTarget.label}
-        pinned={Boolean(rootContextTarget.selected)}
-        onToggle={() => rootContextTarget.onActivate()}
-      />
-    )
-    : null;
 
   const previewTitle = fixture ? t("invoice.preview.title") : undefined;
   const isWide = layout === "wide";
@@ -1127,7 +1116,8 @@ function InvoiceContent({
         ? activeContext.toggleSelectionMode
         : undefined}
       compact={!isWide}
-      popoverAlign={isWide ? "start" : "end"}
+      inline={isWide}
+      popoverAlign="end"
     />
   );
 
@@ -1394,47 +1384,49 @@ function InvoiceContent({
             class="grid gap-5"
             style={{ gridTemplateColumns: "1fr auto" }}
           >
-            <div
-              {...rootItemProps}
-              class={cx(
-                "flex min-w-0 flex-col gap-1.5 focus-visible:outline-2 focus-visible:outline-accent",
-                CONTEXT_ROW_OUTLINE,
-              )}
-            >
-              <span class="font-mono text-micro uppercase tracking-eyebrow text-ink-faint">
-                {doctype}
-              </span>
-              <h2
-                class="m-0 font-display font-semibold text-doc text-ink"
-                style={{ letterSpacing: "-0.015em" }}
+            <div class="flex min-w-0 flex-col gap-1.5">
+              <div class="flex min-w-0 items-center justify-between gap-2">
+                <span class="font-mono text-micro uppercase tracking-eyebrow text-ink-faint">
+                  {doctype}
+                </span>
+                {context.supported && activeContextChip}
+              </div>
+              <div
+                {...rootItemProps}
+                class={cx(
+                  "flex min-w-0 flex-col gap-1.5 focus-visible:outline-2 focus-visible:outline-accent",
+                  CONTEXT_ROW_OUTLINE,
+                )}
               >
-                {nav.isRoot ? data.name : nav.current.title}
-              </h2>
-              <div class="flex items-center gap-2">
-                {nav.isRoot && <StatusBadge status={data.status} />}
-                {refreshing && (
-                  <span class="font-mono text-nano text-ink-faint">
-                    {t("common.refreshing")}
-                  </span>
-                )}
-                {rootStaleIndicator}
-                {nav.isRoot && (
-                  <span class="text-data text-ink-muted">
-                    {partyName}
-                    {data.company ? ` · ${data.company}` : ""}
-                  </span>
-                )}
+                <h2
+                  class="m-0 font-display font-semibold text-doc text-ink"
+                  style={{ letterSpacing: "-0.015em" }}
+                >
+                  {nav.isRoot ? data.name : nav.current.title}
+                </h2>
+                <div class="flex items-center gap-2">
+                  {nav.isRoot && <StatusBadge status={data.status} />}
+                  {refreshing && (
+                    <span class="font-mono text-nano text-ink-faint">
+                      {t("common.refreshing")}
+                    </span>
+                  )}
+                  {rootStaleIndicator}
+                  {nav.isRoot && (
+                    <span class="text-data text-ink-muted">
+                      {partyName}
+                      {data.company ? ` · ${data.company}` : ""}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
             {nav.isRoot && (
               <div class="flex flex-col items-end gap-1 border-l border-line pl-6">
-                <div class="flex items-center gap-2">
-                  {rootContextToggle}
-                  <span class="font-mono text-micro uppercase tracking-label text-ink-faint">
-                    {t("invoice.header.outstanding")}
-                  </span>
-                </div>
+                <span class="font-mono text-micro uppercase tracking-label text-ink-faint">
+                  {t("invoice.header.outstanding")}
+                </span>
                 <span
                   class={cx(
                     "font-display font-semibold tabular-nums leading-[1.05]",
@@ -1452,10 +1444,6 @@ function InvoiceContent({
               </div>
             )}
           </div>
-
-          <ContextChipRow reserve={context.supported}>
-            {activeContextChip}
-          </ContextChipRow>
         </div>
 
         {/* PathBar — invisible au niveau 1 (crumbs.showBar = false) */}
@@ -1655,12 +1643,9 @@ function InvoiceContent({
         class="flex flex-col gap-[10px] border-b border-line px-3 py-[13px]"
       >
         <div class="flex flex-col gap-[3px]">
-          <div class="flex items-center justify-between gap-2">
-            <span class="font-mono text-nano uppercase tracking-eyebrow text-ink-faint">
-              {doctype}
-            </span>
-            {rootContextToggle}
-          </div>
+          <span class="font-mono text-nano uppercase tracking-eyebrow text-ink-faint">
+            {doctype}
+          </span>
           <div
             {...rootItemProps}
             class={cx(

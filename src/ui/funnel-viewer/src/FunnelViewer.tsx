@@ -43,7 +43,6 @@ import {
   stageNavHint,
 } from "./funnel-nav.ts";
 import { ActiveContextChip } from "~/shared/ActiveContextChip.tsx";
-import { ContextToggleButton } from "~/shared/ContextToggleButton.tsx";
 import { DetailToggleButton } from "~/shared/DetailToggleButton.tsx";
 import { CONTEXT_PINNED_STATUS_ID } from "~/shared/document/visual-row-props.ts";
 import { useActiveContext } from "~/shared/useActiveContext.ts";
@@ -920,6 +919,21 @@ function FunnelContent(
                       )}
                     </div>
                   )}
+                  {isWide && activeContext.supported && (
+                    <ActiveContextChip
+                      inline
+                      selections={activeContext.selections}
+                      selection={activeContext.selection}
+                      onRemoveGroup={activeContext.removeGroup}
+                      failed={activeContext.failed}
+                      pending={activeContext.pending}
+                      evictedLabel={activeContext.evictedLabel}
+                      selectionMode={activeContext.selectionMode}
+                      onToggleSelectionMode={activeContext.toggleSelectionMode}
+                      onRemove={(selection) => activeContext.remove(selection)}
+                      onClear={() => activeContext.clear()}
+                    />
+                  )}
                   <span
                     style={{
                       fontFamily: "var(--font-mono)",
@@ -960,26 +974,43 @@ function FunnelContent(
                     </span>
                   )}
                 </div>
+                {isWide && activeContext.supported && (
+                  <ActiveContextChip
+                    inline
+                    selections={activeContext.selections}
+                    selection={activeContext.selection}
+                    onRemoveGroup={activeContext.removeGroup}
+                    failed={activeContext.failed}
+                    pending={activeContext.pending}
+                    evictedLabel={activeContext.evictedLabel}
+                    selectionMode={activeContext.selectionMode}
+                    onToggleSelectionMode={activeContext.toggleSelectionMode}
+                    onRemove={(selection) => activeContext.remove(selection)}
+                    onClear={() => activeContext.clear()}
+                  />
+                )}
               </>
             )}
         </div>
-        <ContextChipRow reserve={activeContext.supported}>
-          <ActiveContextChip
-            compact={!isWide}
-            selections={activeContext.selections}
-            selection={activeContext.selection}
-            onRemoveGroup={activeContext.removeGroup}
-            failed={activeContext.failed}
-            pending={activeContext.pending}
-            evictedLabel={activeContext.evictedLabel}
-            selectionMode={activeContext.selectionMode}
-            onToggleSelectionMode={activeContext.supported
-              ? activeContext.toggleSelectionMode
-              : undefined}
-            onRemove={(selection) => activeContext.remove(selection)}
-            onClear={() => activeContext.clear()}
-          />
-        </ContextChipRow>
+        {!isWide && (
+          <ContextChipRow reserve={activeContext.supported}>
+            <ActiveContextChip
+              compact={!isWide}
+              selections={activeContext.selections}
+              selection={activeContext.selection}
+              onRemoveGroup={activeContext.removeGroup}
+              failed={activeContext.failed}
+              pending={activeContext.pending}
+              evictedLabel={activeContext.evictedLabel}
+              selectionMode={activeContext.selectionMode}
+              onToggleSelectionMode={activeContext.supported
+                ? activeContext.toggleSelectionMode
+                : undefined}
+              onRemove={(selection) => activeContext.remove(selection)}
+              onClear={() => activeContext.clear()}
+            />
+          </ContextChipRow>
+        )}
       </header>
 
       {/* PathBar — visible uniquement en profondeur (renvoie null au niveau 1) */}
@@ -1027,19 +1058,6 @@ function FunnelContent(
                 </span>
               )}
             </span>
-            {documentContext.supported && (
-              <ContextToggleButton
-                compact
-                label={inspected.label}
-                pinned={activeContext.isSelected(
-                  funnelStageContext(data, inspected),
-                )}
-                onToggle={() =>
-                  void activeContext.toggle(
-                    funnelStageContext(data, inspected),
-                  )}
-              />
-            )}
           </div>
         )}
       </LevelBody>

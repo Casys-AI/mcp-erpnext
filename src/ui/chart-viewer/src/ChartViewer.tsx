@@ -94,7 +94,6 @@ import { CHART_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
 import { fixtureFromSearch, isFixtureMode } from "./fixture.ts";
 import type { ChartData, Dataset, ScatterSeries, TreeNode } from "./types.ts";
 import { ActiveContextChip } from "~/shared/ActiveContextChip.tsx";
-import { ContextToggleButton } from "~/shared/ContextToggleButton.tsx";
 import { CONTEXT_PINNED_STATUS_ID } from "~/shared/document/visual-row-props.ts";
 import { useActiveContext } from "~/shared/useActiveContext.ts";
 import {
@@ -2822,29 +2821,46 @@ function ChartContent(
                 )}
               </div>
             )}
+            {!narrow && activeContext.supported && (
+              <ActiveContextChip
+                inline
+                selections={activeContext.selections}
+                selection={activeContext.selection}
+                onRemoveGroup={activeContext.removeGroup}
+                failed={activeContext.failed}
+                pending={activeContext.pending}
+                evictedLabel={activeContext.evictedLabel}
+                selectionMode={activeContext.selectionMode}
+                onToggleSelectionMode={activeContext.toggleSelectionMode}
+                onRemove={(selection) => activeContext.remove(selection)}
+                onClear={() => activeContext.clear()}
+              />
+            )}
             {/* LiveDot large = texte + point ; narrow = point seul */}
             {!narrow
               ? <LiveDot />
               : <span class="size-[5px] shrink-0 rounded-full bg-ok" />}
           </div>
         </div>
-        <ContextChipRow reserve={activeContext.supported}>
-          <ActiveContextChip
-            compact={narrow}
-            selections={activeContext.selections}
-            selection={activeContext.selection}
-            onRemoveGroup={activeContext.removeGroup}
-            failed={activeContext.failed}
-            pending={activeContext.pending}
-            evictedLabel={activeContext.evictedLabel}
-            selectionMode={activeContext.selectionMode}
-            onToggleSelectionMode={activeContext.supported
-              ? activeContext.toggleSelectionMode
-              : undefined}
-            onRemove={(selection) => activeContext.remove(selection)}
-            onClear={() => activeContext.clear()}
-          />
-        </ContextChipRow>
+        {narrow && (
+          <ContextChipRow reserve={activeContext.supported}>
+            <ActiveContextChip
+              compact={narrow}
+              selections={activeContext.selections}
+              selection={activeContext.selection}
+              onRemoveGroup={activeContext.removeGroup}
+              failed={activeContext.failed}
+              pending={activeContext.pending}
+              evictedLabel={activeContext.evictedLabel}
+              selectionMode={activeContext.selectionMode}
+              onToggleSelectionMode={activeContext.supported
+                ? activeContext.toggleSelectionMode
+                : undefined}
+              onRemove={(selection) => activeContext.remove(selection)}
+              onClear={() => activeContext.clear()}
+            />
+          </ContextChipRow>
+        )}
       </header>
 
       {/* Erreur éventuelle */}
@@ -2942,16 +2958,8 @@ function ChartContent(
               {focusedItem.label}
               {focusedItem.value && ` · ${focusedItem.value}`}
             </span>
-            <div class="ml-auto flex shrink-0 items-center gap-1">
-              {activeContext.supported && (
-                <ContextToggleButton
-                  compact
-                  label={focusedItem.label}
-                  pinned={activeContext.isSelected(focusedItem)}
-                  onToggle={() => void activeContext.toggle(focusedItem)}
-                />
-              )}
-              {detailAction && (
+            {detailAction && (
+              <div class="ml-auto flex shrink-0 items-center gap-1">
                 <ChartDetailBar
                   action={detailAction}
                   expanded={pointExpansionState(
@@ -2967,8 +2975,8 @@ function ChartContent(
                       detailAction.index,
                     )}
                 />
-              )}
-            </div>
+              </div>
+            )}
           </div>
         )}
 

@@ -356,10 +356,10 @@ export const bn: Record<string, string> = {
   "context.active.clear": "{label} সক্রিয় প্রসঙ্গ থেকে সরান",
   "context.active.clear_all": "সব মুছুন",
   "context.active.pinned_status": "সক্রিয় প্রসঙ্গে আছে",
+  "context.active.browse_mode": "দেখুন",
   "context.active.select_mode": "নির্বাচন",
-  "context.active.select_done": "সম্পন্ন",
   "context.active.select_mode_hint":
-    "প্রসঙ্গের জন্য আইটেম নির্বাচন করুন (অথবা Cmd/Ctrl+ক্লিক)",
+    "দেখুন ও নির্বাচনের মধ্যে বদলান (অথবা Cmd/Ctrl+ক্লিক)",
   "context.active.error": "প্রসঙ্গ হালনাগাদ হয়নি",
   "context.active.pending": "প্রসঙ্গ হালনাগাদ হচ্ছে…",
   "context.active.evicted": "সর্বোচ্চ ৮ · {label} সরানো হয়েছে",

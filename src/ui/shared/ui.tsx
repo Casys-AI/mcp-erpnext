@@ -128,7 +128,8 @@ export function ViewerHeader(
           )}
           {live && !narrow && <LiveDot />}
         </div>
-        <div class="flex shrink-0 items-center gap-1.5">
+        <div class="flex min-w-0 shrink-0 items-center gap-1.5">
+          {!narrow && contextSupported && contextChip}
           {layout !== "panel" && actions}
           {narrow && live && (
             <span
@@ -139,7 +140,11 @@ export function ViewerHeader(
           )}
         </div>
       </div>
-      <ContextChipRow reserve={contextSupported}>{contextChip}</ContextChipRow>
+      {narrow && (
+        <ContextChipRow reserve={contextSupported}>
+          {contextChip}
+        </ContextChipRow>
+      )}
     </header>
   );
 }

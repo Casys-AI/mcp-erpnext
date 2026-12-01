@@ -86,7 +86,7 @@ Deno.test("KPI monthly gestures preserve linked periods and select the same cont
   assertEquals(source.split("{renderSparkline()}").length - 1, 2);
 });
 
-Deno.test("KPI wires selectionMode, ARIA pin contract and ContextToggleButton on inspected bar", () => {
+Deno.test("KPI wires selectionMode and ARIA pin contract without duplicate ContextToggleButton", () => {
   assertStringIncludes(source, "selectionMode: activeContext.selectionMode");
   assertStringIncludes(
     source,
@@ -114,5 +114,5 @@ Deno.test("KPI wires selectionMode, ARIA pin contract and ContextToggleButton on
     'data-visual-pinned={pinned ? "true" : undefined}',
   );
   assertStringIncludes(source, "CONTEXT_PINNED_STATUS_ID");
-  assertStringIncludes(source, "<ContextToggleButton");
+  assertEquals(source.includes("<ContextToggleButton"), false);
 });

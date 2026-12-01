@@ -821,6 +821,7 @@ function DocumentContent({
         ? activeContext.toggleSelectionMode
         : undefined}
       compact={layout !== "wide"}
+      inline={layout === "wide"}
     />
   );
   const headerActions = (

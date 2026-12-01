@@ -120,6 +120,7 @@ function PinnableEvidence({ data, app, lifetime, surface, locale }: {
             ? active.toggleSelectionMode
             : undefined}
           compact={surface.layout !== "wide"}
+          inline={surface.layout === "wide"}
         />
       }
     />

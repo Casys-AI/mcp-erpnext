@@ -293,15 +293,15 @@ All nine viewers share a zero-latency interaction model:
   linked Compose panel immediately — no double-click delay. A leading chevron
   marks inline-expandable rows; a lateral arrow (`→`) marks rows synced with a
   sibling Compose panel.
-- **Selection Mode (`Select` / `Done`)**: click the `Select` toggle in the
-  context bar to turn every click, tap, `Enter`, and `Space` into an immediate
-  context pin/unpin without opening details. Press `Escape` (or click `Done`) to
-  exit.
+- **Selection Mode (`Browse` / `Select`)**: flip the compact header switch from
+  `Browse` to `Select` to turn every click, tap, `Enter`, and `Space` into an
+  immediate context pin/unpin without opening details. Press `Escape` (or flip
+  the switch back to `Browse`) to exit.
 - **Direct shortcuts**: `Cmd/Ctrl+click` (0 ms), marquee rectangle drag across
-  rows/bars/cards, `Shift+Space`, touch long-press, or the single contextual
-  `+ Context` / `✓ Context` button inside inspected chart bars, Kanban modals,
-  and document/invoice headers. Items with no drill action (such as a document
-  header or chart title) toggle directly on a single click.
+  rows/bars/cards, `Shift+Space`, or touch long-press. Items with no drill
+  action (such as a document/invoice title or chart title) toggle directly on a
+  single click; opened Kanban card modals also keep a compact `+ Context`
+  action.
 
 Viewers use the capabilities announced by the host:
 

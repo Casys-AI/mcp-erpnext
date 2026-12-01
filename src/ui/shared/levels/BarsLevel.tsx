@@ -9,7 +9,6 @@ import {
   activateNearestChartMark,
   useChartGestures,
 } from "./use-chart-gestures.ts";
-import { ContextToggleButton } from "../ContextToggleButton.tsx";
 import { DetailToggleButton } from "../DetailToggleButton.tsx";
 import { CONTEXT_PINNED_STATUS_ID } from "../document/visual-row-props.ts";
 import { formatCurrency, formatNumber, formatPercent } from "../format";
@@ -622,21 +621,6 @@ export function BarsLevel(
           ))}
           {caption && (
             <span class="font-sans text-note text-ink-dim">{caption}</span>
-          )}
-          {contextEnabled && inspected && onPointContext && (
-            <ContextToggleButton
-              compact
-              class="ml-auto"
-              label={`${labels[inspected.labelIndex]} · ${
-                datasets[inspected.seriesIndex]?.label ||
-                `#${inspected.seriesIndex + 1}`
-              }`}
-              pinned={Boolean(
-                isPointSelected?.(inspected.labelIndex, inspected.seriesIndex),
-              )}
-              onToggle={() =>
-                onPointContext(inspected.labelIndex, inspected.seriesIndex)}
-            />
           )}
         </div>
       )}

@@ -372,10 +372,10 @@ export const en: Record<string, string> = {
   "context.active.clear": "Remove {label} from active context",
   "context.active.clear_all": "Clear all",
   "context.active.pinned_status": "In active context",
+  "context.active.browse_mode": "Browse",
   "context.active.select_mode": "Select",
-  "context.active.select_done": "Done",
   "context.active.select_mode_hint":
-    "Select items for context (or Cmd/Ctrl+click)",
+    "Switch between Browse and Select (or Cmd/Ctrl+click)",
   "context.active.error": "Context not updated",
   "context.active.pending": "Updating context…",
   "context.active.evicted": "8 max · removed {label}",

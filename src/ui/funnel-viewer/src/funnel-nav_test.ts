@@ -166,7 +166,7 @@ Deno.test("funnel charts expose context state and a keyboard shortcut on stages"
     'data-visual-pinned={pinned ? "true" : undefined}',
   );
   assertStringIncludes(source, "CONTEXT_PINNED_STATUS_ID");
-  assertStringIncludes(source, "<ContextToggleButton");
+  assertEquals(source.includes("<ContextToggleButton"), false);
   assertEquals(
     source.match(/data-visual-selection-surface=\{chart.contextEnabled/g)
       ?.length,

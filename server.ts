@@ -181,7 +181,7 @@ async function main() {
   // Build MCP server
   const server = new McpApp({
     name: "mcp-erpnext",
-    version: "3.6.0",
+    version: "3.6.1",
     instructions: serverInstructions(serverMode.mode),
     transport: "stateless",
     advertiseAppOnlyTools: isCodeMode,

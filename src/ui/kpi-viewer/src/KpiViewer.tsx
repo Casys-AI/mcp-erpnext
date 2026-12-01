@@ -70,7 +70,6 @@ import {
   kpiTrendContextResource,
 } from "./kpi-sparkline.ts";
 import { ActiveContextChip } from "~/shared/ActiveContextChip.tsx";
-import { ContextToggleButton } from "~/shared/ContextToggleButton.tsx";
 import { DetailToggleButton } from "~/shared/DetailToggleButton.tsx";
 import { CONTEXT_PINNED_STATUS_ID } from "~/shared/document/visual-row-props.ts";
 import { useActiveContext } from "~/shared/useActiveContext.ts";
@@ -772,22 +771,12 @@ function KpiCard({
             : undefined}
         />
         {inspected && (
-          <div class="flex items-center justify-between gap-2">
-            <span
-              role="status"
-              class="min-w-0 truncate font-mono text-micro text-ink"
-            >
-              {sparklinePoints[index].label} · {inspected.value}
-            </span>
-            {contextEnabled && (
-              <ContextToggleButton
-                compact
-                label={inspected.label}
-                pinned={activeContext.isSelected(inspected)}
-                onToggle={() => void activeContext.toggle(inspected)}
-              />
-            )}
-          </div>
+          <span
+            role="status"
+            class="min-w-0 truncate font-mono text-micro text-ink"
+          >
+            {sparklinePoints[index].label} · {inspected.value}
+          </span>
         )}
       </div>
     );
@@ -970,37 +959,37 @@ function KpiCard({
       >
         {/* Colonne gauche */}
         <div class="flex min-w-0 flex-col gap-[10px] p-[18px_16px]">
-          {/* Label + dot */}
-          <div class="flex min-w-0 items-center gap-2">
-            <span class="font-mono text-micro uppercase tracking-eyebrow text-ink-faint">
-              {displayLabel}
-            </span>
-            {partial && (
-              <span class="shrink-0 rounded-badge border border-line bg-sunken px-1.5 py-0.5 text-[10px] text-ink-muted">
-                {t("kpi.coverage.badge")}
+          {/* Label + dot + inline context switch */}
+          <div class="flex min-w-0 items-center justify-between gap-2">
+            <div class="flex min-w-0 items-center gap-2">
+              <span class="font-mono text-micro uppercase tracking-eyebrow text-ink-faint">
+                {displayLabel}
               </span>
-            )}
-            {!partial && data.trend !== undefined && (
-              <StatusDot trend={data.trend} trendIsGood={data.trendIsGood} />
+              {partial && (
+                <span class="shrink-0 rounded-badge border border-line bg-sunken px-1.5 py-0.5 text-[10px] text-ink-muted">
+                  {t("kpi.coverage.badge")}
+                </span>
+              )}
+              {!partial && data.trend !== undefined && (
+                <StatusDot trend={data.trend} trendIsGood={data.trendIsGood} />
+              )}
+            </div>
+            {activeContext.supported && (
+              <ActiveContextChip
+                inline
+                selections={activeContext.selections}
+                selection={activeContext.selection}
+                onRemoveGroup={activeContext.removeGroup}
+                failed={activeContext.failed}
+                pending={activeContext.pending}
+                evictedLabel={activeContext.evictedLabel}
+                selectionMode={activeContext.selectionMode}
+                onToggleSelectionMode={activeContext.toggleSelectionMode}
+                onRemove={(selection) => activeContext.remove(selection)}
+                onClear={() => activeContext.clear()}
+              />
             )}
           </div>
-          <ContextChipRow reserve={activeContext.supported}>
-            <ActiveContextChip
-              selections={activeContext.selections}
-              selection={activeContext.selection}
-              onRemoveGroup={activeContext.removeGroup}
-              failed={activeContext.failed}
-              pending={activeContext.pending}
-              evictedLabel={activeContext.evictedLabel}
-              popoverAlign="start"
-              selectionMode={activeContext.selectionMode}
-              onToggleSelectionMode={activeContext.supported
-                ? activeContext.toggleSelectionMode
-                : undefined}
-              onRemove={(selection) => activeContext.remove(selection)}
-              onClear={() => activeContext.clear()}
-            />
-          </ContextChipRow>
 
           {renderNumber()}
 
@@ -1167,6 +1156,7 @@ function KpiViewerContent({
           contextChip={
             <ActiveContextChip
               compact={layout !== "wide"}
+              inline={layout === "wide"}
               selections={activeContext.selections}
               selection={activeContext.selection}
               onRemoveGroup={activeContext.removeGroup}

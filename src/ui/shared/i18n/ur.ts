@@ -370,10 +370,10 @@ export const ur: Record<string, string> = {
   "context.active.clear": "{label} فعال سیاق سے ہٹائیں",
   "context.active.clear_all": "سب صاف کریں",
   "context.active.pinned_status": "فعال سیاق میں شامل ہے",
+  "context.active.browse_mode": "دیکھیں",
   "context.active.select_mode": "منتخب کریں",
-  "context.active.select_done": "مکمل",
   "context.active.select_mode_hint":
-    "سیاق کے لیے آئٹمز منتخب کریں (یا Cmd/Ctrl+کلک)",
+    "دیکھیں اور منتخب کریں کے درمیان بدلیں (یا Cmd/Ctrl+کلک)",
   "context.active.error": "سیاق اپ ڈیٹ نہیں ہوا",
   "context.active.pending": "سیاق اپ ڈیٹ ہو رہا ہے…",
   "context.active.evicted": "زیادہ سے زیادہ 8 · {label} ہٹایا گیا",

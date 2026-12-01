@@ -366,10 +366,10 @@ export const ta: Record<string, string> = {
   "context.active.clear": "{label} ஐச் செயல் சூழலிலிருந்து நீக்கு",
   "context.active.clear_all": "அனைத்தையும் நீக்கு",
   "context.active.pinned_status": "செயல் சூழலில் உள்ளது",
+  "context.active.browse_mode": "பார்",
   "context.active.select_mode": "தேர்ந்தெடு",
-  "context.active.select_done": "முடிந்தது",
   "context.active.select_mode_hint":
-    "சூழலுக்கு உருப்படிகளைத் தேர்ந்தெடுக்கவும் (அல்லது Cmd/Ctrl+கிளிக்)",
+    "பார் மற்றும் தேர்ந்தெடு இடையே மாற்று (அல்லது Cmd/Ctrl+கிளிக்)",
   "context.active.error": "சூழல் புதுப்பிக்கப்படவில்லை",
   "context.active.pending": "சூழல் புதுப்பிக்கிறது…",
   "context.active.evicted": "அதிகம் 8 · {label} நீக்கப்பட்டது",

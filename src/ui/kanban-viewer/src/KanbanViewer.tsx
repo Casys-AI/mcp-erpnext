@@ -1223,6 +1223,21 @@ function KanbanBoardWithNav({
               )}
             </div>
             <div class="ml-auto flex min-w-0 shrink-0 items-center gap-2">
+              {!narrow && context.supported && (
+                <ActiveContextChip
+                  inline
+                  selections={activeContext.selections}
+                  selection={activeContext.selection}
+                  onRemoveGroup={activeContext.removeGroup}
+                  failed={activeContext.failed}
+                  pending={activeContext.pending}
+                  evictedLabel={activeContext.evictedLabel}
+                  onRemove={activeContext.remove}
+                  onClear={activeContext.clear}
+                  selectionMode={selectionMode}
+                  onToggleSelectionMode={activeContext.toggleSelectionMode}
+                />
+              )}
               {!narrow && nav.isRoot && (
                 <div class="flex shrink-0 items-center gap-2">
                   {nav.current.stale && (
@@ -1283,23 +1298,25 @@ function KanbanBoardWithNav({
               )}
             </div>
           </div>
-          <ContextChipRow reserve={context.supported}>
-            <ActiveContextChip
-              selections={activeContext.selections}
-              selection={activeContext.selection}
-              onRemoveGroup={activeContext.removeGroup}
-              failed={activeContext.failed}
-              pending={activeContext.pending}
-              evictedLabel={activeContext.evictedLabel}
-              onRemove={activeContext.remove}
-              onClear={activeContext.clear}
-              selectionMode={selectionMode}
-              onToggleSelectionMode={context.supported
-                ? activeContext.toggleSelectionMode
-                : undefined}
-              compact={narrow}
-            />
-          </ContextChipRow>
+          {narrow && (
+            <ContextChipRow reserve={context.supported}>
+              <ActiveContextChip
+                selections={activeContext.selections}
+                selection={activeContext.selection}
+                onRemoveGroup={activeContext.removeGroup}
+                failed={activeContext.failed}
+                pending={activeContext.pending}
+                evictedLabel={activeContext.evictedLabel}
+                onRemove={activeContext.remove}
+                onClear={activeContext.clear}
+                selectionMode={selectionMode}
+                onToggleSelectionMode={context.supported
+                  ? activeContext.toggleSelectionMode
+                  : undefined}
+                compact={narrow}
+              />
+            </ContextChipRow>
+          )}
         </header>
 
         {/* Fil de navigation — invisible au niveau 1, visible dès le premier saut */}

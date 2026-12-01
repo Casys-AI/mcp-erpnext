@@ -288,7 +288,7 @@ function StatefulSelectionChip(
 
 for (const compact of [false, true]) {
   const mode = compact ? "compact" : "wide";
-  Deno.test(`context chip (${mode}): selection mode toggle transitions off -> on -> off with aria-pressed`, async () => {
+  Deno.test(`context chip (${mode}): selection mode switch transitions off -> on -> off with role=switch and aria-checked`, async () => {
     await withDom(
       () => h(StatefulSelectionChip, { compact, selections: [] }),
       async (root, doc) => {
@@ -296,18 +296,30 @@ for (const compact of [false, true]) {
           root.querySelector<HTMLButtonElement>(
             "[data-context-selection-toggle]",
           );
-        assert(toggle(), "missing selection mode toggle button");
-        assertEquals(toggle()?.getAttribute("aria-pressed"), "false");
+        assert(toggle(), "missing selection mode switch");
+        assertEquals(toggle()?.getAttribute("role"), "switch");
+        assertEquals(toggle()?.getAttribute("aria-checked"), "false");
+        assertEquals(toggle()?.textContent?.trim(), "Browse");
+        assert(
+          toggle()?.querySelector("[data-context-selection-track]"),
+          "missing sliding switch track",
+        );
+        assert(
+          toggle()?.querySelector("[data-context-selection-thumb]"),
+          "missing sliding switch thumb",
+        );
 
         await act(() => {
           dispatchPointerEvent(doc, toggle()!, "click");
         });
-        assertEquals(toggle()?.getAttribute("aria-pressed"), "true");
+        assertEquals(toggle()?.getAttribute("aria-checked"), "true");
+        assertEquals(toggle()?.textContent?.trim(), "Select");
 
         await act(() => {
           dispatchPointerEvent(doc, toggle()!, "click");
         });
-        assertEquals(toggle()?.getAttribute("aria-pressed"), "false");
+        assertEquals(toggle()?.getAttribute("aria-checked"), "false");
+        assertEquals(toggle()?.textContent?.trim(), "Browse");
       },
     );
   });

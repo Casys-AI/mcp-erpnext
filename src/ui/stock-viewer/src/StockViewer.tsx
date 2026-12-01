@@ -611,6 +611,21 @@ function StockContent(
                     {warehouse}
                   </span>
                 )}
+                {!isMobile && context.supported && (
+                  <ActiveContextChip
+                    inline
+                    selections={activeContext.selections}
+                    selection={activeContext.selection}
+                    onRemoveGroup={activeContext.removeGroup}
+                    failed={activeContext.failed}
+                    pending={activeContext.pending}
+                    evictedLabel={activeContext.evictedLabel}
+                    onRemove={activeContext.remove}
+                    onClear={activeContext.clear}
+                    selectionMode={context.selectionMode}
+                    onToggleSelectionMode={activeContext.toggleSelectionMode}
+                  />
+                )}
                 <SearchControl
                   value={filter}
                   layout={layout}
@@ -622,23 +637,25 @@ function StockContent(
             )}
           </div>
         </div>
-        <ContextChipRow reserve={context.supported}>
-          <ActiveContextChip
-            selections={activeContext.selections}
-            selection={activeContext.selection}
-            onRemoveGroup={activeContext.removeGroup}
-            failed={activeContext.failed}
-            pending={activeContext.pending}
-            evictedLabel={activeContext.evictedLabel}
-            onRemove={activeContext.remove}
-            onClear={activeContext.clear}
-            selectionMode={context.selectionMode}
-            onToggleSelectionMode={context.supported
-              ? activeContext.toggleSelectionMode
-              : undefined}
-            compact={isMobile}
-          />
-        </ContextChipRow>
+        {isMobile && (
+          <ContextChipRow reserve={context.supported}>
+            <ActiveContextChip
+              selections={activeContext.selections}
+              selection={activeContext.selection}
+              onRemoveGroup={activeContext.removeGroup}
+              failed={activeContext.failed}
+              pending={activeContext.pending}
+              evictedLabel={activeContext.evictedLabel}
+              onRemove={activeContext.remove}
+              onClear={activeContext.clear}
+              selectionMode={context.selectionMode}
+              onToggleSelectionMode={context.supported
+                ? activeContext.toggleSelectionMode
+                : undefined}
+              compact={isMobile}
+            />
+          </ContextChipRow>
+        )}
       </header>
 
       {isRoot && layout === "mobile" && searchOpen && (

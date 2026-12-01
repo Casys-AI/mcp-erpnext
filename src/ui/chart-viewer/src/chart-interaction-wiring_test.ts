@@ -141,7 +141,7 @@ Deno.test("chart wiring - full chart and legend expose the visible subset", () =
     content,
     "onToggleSelectionMode={activeContext.supported",
   );
-  assertStringIncludes(content, "<ContextToggleButton");
+  assertEquals(content.includes("<ContextToggleButton"), false);
   assertStringIncludes(content, "isSeriesSelected=");
   assertStringIncludes(content, "void activeContext.toggle(chartContext)");
   assertEquals(content.includes("activeContext.toggleReversible("), false);

@@ -79,6 +79,7 @@ export function ActiveContextChip(
     selectionMode = false,
     onToggleSelectionMode,
     compact = false,
+    inline = false,
     popoverAlign = "end",
     class: klass,
   }: {
@@ -98,6 +99,7 @@ export function ActiveContextChip(
     selectionMode?: boolean;
     onToggleSelectionMode?: () => void;
     compact?: boolean;
+    inline?: boolean;
     popoverAlign?: "start" | "end";
     class?: string;
   },
@@ -211,27 +213,44 @@ export function ActiveContextChip(
     ? (
       <button
         type="button"
+        role="switch"
+        aria-checked={selectionMode}
+        aria-label={t("context.active.select_mode")}
         data-context-selection-toggle
-        aria-pressed={selectionMode}
-        title={selectionMode
-          ? t("context.active.select_done")
-          : t("context.active.select_mode_hint")}
+        title={t("context.active.select_mode_hint")}
         onClick={onToggleSelectionMode}
         class={cx(
-          "inline-flex h-7 shrink-0 items-center gap-1 rounded-chip border px-2 font-mono text-chip transition-colors",
-          "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
+          "group inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-2 rounded-control border px-2 font-mono text-chip leading-none transition-colors",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
           selectionMode
-            ? "border-accent-edge bg-accent/15 font-medium text-accent-text hover:bg-accent/20"
-            : "border-line bg-control/60 text-ink-muted hover:border-line-strong hover:text-ink",
+            ? "border-accent-edge bg-accent/12 font-medium text-accent-text hover:bg-accent/18"
+            : "border-line bg-control text-ink-muted hover:border-line-hover hover:text-ink",
         )}
       >
-        <span aria-hidden="true" class="text-[11px] leading-none">
-          {selectionMode ? "✓" : "☐"}
+        <span
+          aria-hidden="true"
+          data-context-selection-track
+          class={cx(
+            "relative inline-flex h-[14px] w-[26px] shrink-0 items-center rounded-[3px] border p-[2px] transition-colors duration-150 motion-reduce:transition-none",
+            selectionMode
+              ? "border-accent bg-accent"
+              : "border-line-hover bg-track group-hover:border-ink-faint",
+          )}
+        >
+          <span
+            data-context-selection-thumb
+            class={cx(
+              "block h-[8px] w-[10px] rounded-[2px] transition-transform duration-150 ease-out motion-reduce:transition-none",
+              selectionMode
+                ? "translate-x-[10px] rtl:-translate-x-[10px] bg-surface"
+                : "translate-x-0 bg-ink-muted",
+            )}
+          />
         </span>
-        <span>
+        <span aria-hidden="true">
           {selectionMode
-            ? t("context.active.select_done")
-            : t("context.active.select_mode")}
+            ? t("context.active.select_mode")
+            : t("context.active.browse_mode")}
         </span>
       </button>
     )
@@ -243,8 +262,11 @@ export function ActiveContextChip(
       ref={wrapperRef}
       aria-busy={pending || undefined}
       class={cx(
-        "relative flex h-8 w-full shrink-0 min-w-0 items-center gap-1.5",
-        popoverAlign === "start" ? "justify-start" : "justify-end",
+        inline
+          ? "relative inline-flex h-7 min-w-0 max-w-full items-center gap-1.5"
+          : "relative flex h-8 w-full shrink-0 min-w-0 items-center gap-1.5",
+        !inline &&
+          (popoverAlign === "start" ? "justify-start" : "justify-end"),
         "font-mono text-chip text-ink-muted",
         klass,
       )}
@@ -256,7 +278,10 @@ export function ActiveContextChip(
       {hasContent && (
         <span
           data-context-chip
-          class="inline-flex h-7 min-w-0 max-w-full items-center gap-1 rounded-chip border border-accent-edge bg-accent/8 pl-2 pr-0.5"
+          class={cx(
+            "inline-flex h-7 min-w-0 items-center gap-1 rounded-chip border border-accent-edge bg-accent/8 pl-2 pr-0.5",
+            inline ? "max-w-[200px]" : "max-w-full",
+          )}
         >
           {count > 1 && (
             <button

@@ -4,6 +4,29 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 
 ## [Unreleased]
 
+## [3.6.1] - 2026-12-01
+
+- **Compact inline `Browse` / `Select` mode switch across all viewers**:
+  - Replaced the flat `Select` / `Done` chip with a Direction B v2
+    rounded-rectangle sliding switch (`role="switch"`, `aria-checked`) that
+    toggles cleanly between `Browse` and `Select` (`Consulter` / `Sélectionner`)
+    in all 8 locales (including RTL support for Urdu) and both light and dark
+    themes.
+  - Moved the active context basket (`Context · N`) and mode switch inline onto
+    the wide viewer header row across `doclist-viewer`, `stock-viewer`,
+    `chart-viewer`, `funnel-viewer`, `kanban-viewer`, `kpi-viewer`,
+    `invoice-viewer`, `doc-viewer`, and `buy-evidence-viewer` (eliminating the
+    empty second header row on desktop while keeping the dedicated
+    `ContextChipRow` on mobile/narrow panels).
+  - Removed the redundant `+ Context` button from KPI sparklines, charts,
+    funnels, nested bar levels, and document/invoice headers (keeping a single
+    unified context gesture everywhere, plus `+ Context` inside opened Kanban
+    card modals).
+- **Updated README viewer screenshots (`docs/assets/`)** to the current
+  Direction B v2 visuals and aligned `README.md`, `README.zh-TW.md`, and
+  `skills/erpnext-code-mode/SKILL.md` with the inline `Browse` / `Select`
+  switch.
+
 ## [3.6.0] - 2026-12-01
 
 - **Opt-in Code Mode (`--mode=code-mode` / `ERPNEXT_MODE=code-mode`) on stable**

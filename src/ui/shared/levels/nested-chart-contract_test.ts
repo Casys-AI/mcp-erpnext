@@ -44,7 +44,7 @@ Deno.test("nested chart delegates direct point, path and rectangle gestures", ()
     bars,
     "aria-pressed={selectionMode && contextEnabled",
   );
-  assertStringIncludes(bars, "<ContextToggleButton");
+  assertEquals(bars.includes("<ContextToggleButton"), false);
   assertEquals(bars.includes("ContextPinButton"), false);
 });
 

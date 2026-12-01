@@ -3,15 +3,16 @@ import { assertEquals, assertMatch, assertStringIncludes } from "@std/assert";
 const source = (path: string) =>
   Deno.readTextFile(new URL(path, import.meta.url));
 
-Deno.test("context header: dedicated full-width row reserves a fixed height", async () => {
+Deno.test("context header: dedicated full-width row reserves a fixed height on narrow layouts and inlines on wide", async () => {
   const ui = await source("./ui.tsx");
   assertMatch(
     ui,
     /export function ContextChipRow[\s\S]*?data-context-chip-row[\s\S]*?class="flex h-8 min-h-8 min-w-0 w-full shrink-0 items-center"/,
   );
-  assertStringIncludes(
+  assertStringIncludes(ui, "{!narrow && contextSupported && contextChip}");
+  assertMatch(
     ui,
-    "<ContextChipRow reserve={contextSupported}>{contextChip}</ContextChipRow>",
+    /\{narrow && \(\s*<ContextChipRow reserve=\{contextSupported\}>\s*\{contextChip\}\s*<\/ContextChipRow>\s*\)\}/,
   );
 });
 
@@ -35,15 +36,15 @@ Deno.test("doclist context row is independent of selection and panel layout", as
   );
 });
 
-Deno.test("all clickable viewers keep the context chip on its own row", async () => {
+Deno.test("all clickable viewers inline the context switch on wide headers and reserve ContextChipRow on narrow", async () => {
   for (
     const [path, expectedRows, capability] of [
       ["../stock-viewer/src/StockViewer.tsx", 1, "context.supported"],
       ["../chart-viewer/src/ChartViewer.tsx", 1, "activeContext.supported"],
       ["../funnel-viewer/src/FunnelViewer.tsx", 1, "activeContext.supported"],
       ["../kanban-viewer/src/KanbanViewer.tsx", 1, "context.supported"],
-      ["../kpi-viewer/src/KpiViewer.tsx", 2, "activeContext.supported"],
-      ["../invoice-viewer/src/InvoiceViewer.tsx", 2, "context.supported"],
+      ["../kpi-viewer/src/KpiViewer.tsx", 1, "activeContext.supported"],
+      ["../invoice-viewer/src/InvoiceViewer.tsx", 1, "context.supported"],
     ] as const
   ) {
     const viewer = await source(path);
@@ -66,6 +67,7 @@ Deno.test("all clickable viewers keep the context chip on its own row", async ()
   assertEquals(
     [...header.matchAll(/<ContextChipRow reserve=\{contextSupported\}>/g)]
       .length,
-    2,
+    1,
   );
+  assertStringIncludes(header, "{contextSupported && contextChip}");
 });

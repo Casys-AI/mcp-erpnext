@@ -5,8 +5,8 @@ Read timing depends on the subsystem, which matters when diagnosing a failure:
 - **ERPNext connection and file-limit variables** are read when the singleton
   ERPNext client is first created. This is normally the first tool call, but a
   configured cache warm-up can create it during startup.
-- **HTTP authentication, MRTR and tool selection variables** are read at process
-  startup.
+- **Server mode, HTTP authentication, MRTR and tool selection variables** are
+  read at process startup.
 - **Cache variables are lazy:** `MCP_CACHE_ENABLED` is read when the cache
   singleton is first created, while `MCP_CACHE_TTL_MS` is read for each Frappe
   document/list cache insertion. `MCP_CACHE_WARM_TOOLS` is read during startup.
@@ -31,7 +31,45 @@ Always required, regardless of transport (stdio or HTTP).
 
 ---
 
+## Server mode (Standard vs Code Mode)
+
+Chooses which MCP tool surface the server exposes. Read once at process startup.
+
+| Variable       | CLI flag                     | Type                        | Default    | Notes                                                                                                                                      |
+| -------------- | ---------------------------- | --------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ERPNEXT_MODE` | `--mode=standard\|code-mode` | `"standard" \| "code-mode"` | `standard` | `standard` registers the direct `erpnext_*` catalog. `code-mode` registers the single `execute` tool, QuickJS worker sandbox, and Compose. |
+
+Rules:
+
+- **CLI over environment.** `--mode=code-mode` overrides `ERPNEXT_MODE=standard`
+  and vice versa.
+- **Unset or blank `ERPNEXT_MODE`** defaults to `standard`.
+- **Malformed, duplicate, empty, or unknown values fail startup** (exit code 1)
+  with a structured `INVALID_SERVER_MODE` JSON line on stderr (`context.reason`:
+  `MALFORMED_FLAG`, `DUPLICATE_FLAG`, `EMPTY_VALUE`, or `UNKNOWN_MODE`). Use
+  `--mode=code-mode` with `=`, never `--mode code-mode`.
+- **Zero sandbox overhead in `standard` mode.** Code Mode resources, the snippet
+  store, and the QuickJS worker are never initialized when running in `standard`
+  mode.
+
+Examples:
+
+```bash
+# Default (standard mode — direct erpnext_* tools)
+npx -y @casys/mcp-erpnext
+
+# Opt-in Code Mode via CLI flag
+npx -y @casys/mcp-erpnext --mode=code-mode
+
+# Opt-in Code Mode via environment variable (convenient for Docker / HTTP)
+ERPNEXT_MODE=code-mode npx -y @casys/mcp-erpnext --http --port=3012
+```
+
+---
+
 ## Code Mode snippet storage
+
+Applies when running in `--mode=code-mode` / `ERPNEXT_MODE=code-mode`.
 
 Set `MCP_SNIPPETS_DIR` to choose the directory for saved scripts. The default is
 `mcp-erpnext/snippets` inside `XDG_STATE_HOME` or `LOCALAPPDATA`, falling back
@@ -51,9 +89,9 @@ using the same static bearer token and ERPNext connection share a catalog.
 
 ## Signed multi-round-trip requests
 
-| Variable               | Type                            | Default                  | Required | Notes                                                                                                                                                                |
-| ---------------------- | ------------------------------- | ------------------------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MCP_MRTR_SIGNING_KEY` | string (64 lowercase hex chars) | Ephemeral key on startup | No       | Signs MCP multi-round-trip requests. A configured key must match `/^[0-9a-f]{64}$/`. Beta confirmation tickets and replay state are process-local. Run one instance. |
+| Variable               | Type                            | Default                                                     | Required | Notes                                                                                                                                                                     |
+| ---------------------- | ------------------------------- | ----------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MCP_MRTR_SIGNING_KEY` | string (64 lowercase hex chars) | Opt-in (`standard`); ephemeral key on startup (`code-mode`) | No       | Signs MCP multi-round-trip requests. A configured key must match `/^[0-9a-f]{64}$/`. Code Mode confirmation tickets and replay state are process-local. Run one instance. |
 
 ---
 
@@ -165,6 +203,8 @@ together to disable attachments.
 ---
 
 <!-- Maintainer source references (not user-facing):
+  ERPNEXT_MODE / --mode:
+    src/server-mode.ts (readServerMode), server.ts
   ERPNEXT_URL / ERPNEXT_API_KEY / ERPNEXT_API_SECRET /
   ERPNEXT_MAX_UPLOAD_BYTES / ERPNEXT_MAX_DOWNLOAD_BYTES:
     src/api/frappe-client.ts (file limits and getFrappeClient)

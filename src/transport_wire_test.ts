@@ -604,8 +604,13 @@ Deno.test("server.ts configures the stateless transport", async () => {
   );
   assert(
     /mrtr:\s*mrtrConfig/.test(source) &&
-      /enableLinkDisambiguation:\s*true/.test(source),
-    "server.ts must enable signed MRTR for confirmations and native Link-field forms",
+      /enableLinkDisambiguation:\s*mrtrConfig\s*!==\s*undefined/.test(source),
+    "server.ts must enable Link-field MRTR only when signed MRTR config exists",
+  );
+  assert(
+    /readServerMode\(args\)/.test(source) &&
+      /serverInstructions\(serverMode\.mode\)/.test(source),
+    "server.ts must select standard vs opt-in code-mode via readServerMode(args)",
   );
   assert(
     !source.includes("io.modelcontextprotocol/tasks"),

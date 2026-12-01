@@ -19,22 +19,18 @@ Code、VS Code Copilot 或自訂代理）。
 > 這是驅動本專案的 MCP 伺服器框架（並行處理、驗證、MCP Apps、可觀測性）。詳見
 > [mcpview.dev](https://mcpview.dev)。
 
-> **試用 Code Mode 測試版。** 下方快速入門使用 npm 預設的 `@latest`
-> 標籤安裝穩定版。若要試用測試版，請在 MCP 主機設定中將 `"command"` 設為
-> `"npx"`，並將 `"args"` 設為 `["-y", "@casys/mcp-erpnext@next"]`。保留現有的
-> ERPNext 連線設定。可執行 `npm view @casys/mcp-erpnext dist-tags`
-> 查詢已發布的版本。
+> **兩種伺服器模式 — Standard（預設）與選用的 Code Mode。** 預設情況下，
+> `@casys/mcp-erpnext` 直接提供完整的具型別 `erpnext_*` 工具目錄
+> （`--mode=standard`），與所有現有 MCP 主機完全相容。若要啟用 **Code Mode**，
+> 請加上 `--mode=code-mode`（或設定 `ERPNEXT_MODE=code-mode`），向 LLM 提供單一
+> `execute` 工具，並支援 QuickJS worker 沙盒、Compose 多面板儀表板、可重複執行的
+> 參數化程式片段，以及明確的寫入確認流程。
 >
-> 測試版只向 LLM 提供一個工具 `execute`。npm 和 JSR 套件均附有
-> [ERPNext Code Mode 技能](skills/erpnext-code-mode/SKILL.md)。在主機安裝技能後，LLM
-> 即可依指引查找可用操作、開啟發票清單與明細。若主機支援匯入 ZIP
-> 技能檔，可到對應的
-> [Code Mode 測試版發行頁面](https://github.com/Casys-AI/mcp-erpnext/releases)下載
-> `erpnext-code-mode-skill.zip`。安裝方式請參閱[這裡](#安裝-code-mode-技能)。
->
-> 查完發票後，跟助理說「把這份查詢存起來，星期一再用」，即可看到儲存確認。說「列出我的程式片段」可開啟清單，依名稱或說明搜尋，也能查看儲存的
-> JavaScript。下次用同一個連線開新對話，只要說「再查一次星期一那份發票清單，門檻改成
-> 3,000 歐元」，就能看到最新結果。
+> npm 與 JSR 套件皆內附選用的
+> [ERPNext Code Mode 技能](skills/erpnext-code-mode/SKILL.md)，協助 LLM 探索可用
+> 操作、組合連動儀表板與跨對話儲存／重跑查詢。詳見
+> [Code Mode（選用）](#code-mode選用)
+> 與[安裝 Code Mode 技能](#安裝-code-mode-技能)。
 
 ## 截圖
 
@@ -176,18 +172,40 @@ Code、VS Code Copilot 或自訂代理）。
 [如何執行 HTTP 伺服器](docs/http-deployment.md)。 請注意，3.0.0 對 2026 年前的
 HTTP 用戶端屬於破壞性變更。
 
+### Code Mode（選用）
+
+預設的標準模式（`--mode=standard`）直接提供所有 `erpnext_*` 工具，啟動時不會建立
+沙盒。若要啟用 **Code Mode**，加入 `--mode=code-mode`（或在 `env` 中設定
+`ERPNEXT_MODE=code-mode`）：
+
+```json
+{
+  "mcpServers": {
+    "erpnext": {
+      "command": "npx",
+      "args": ["-y", "@casys/mcp-erpnext", "--mode=code-mode"],
+      "env": {
+        "ERPNEXT_URL": "http://localhost:8000",
+        "ERPNEXT_API_KEY": "your-api-key",
+        "ERPNEXT_API_SECRET": "your-api-secret"
+      }
+    }
+  }
+}
+```
+
 ### 安裝 Code Mode 技能
 
-測試版套件包含選用技能，路徑為 `skills/erpnext-code-mode/SKILL.md`。
+npm 與 JSR 套件包含選用技能，路徑為 `skills/erpnext-code-mode/SKILL.md`。
 
-**ChatGPT 網頁版。** 在「Plugins」選擇「Add custom MCP
-server」，輸入您自己的測試版伺服器 HTTPS `/mcp` 網址，然後建立並安裝外掛程式。
-請參閱
+**ChatGPT 網頁版。** 在「Plugins」選擇「Add custom MCP server」，輸入已啟用
+`--mode=code-mode`（或 `ERPNEXT_MODE=code-mode`）的伺服器 HTTPS `/mcp`
+網址，然後 建立並安裝外掛程式。請參閱
 [ChatGPT MCP 連線設定](https://developers.openai.com/api/docs/guides/custom-mcp-server)。
 
 在「Skills」分頁選擇「Create → Upload from your computer」，匯入套件中的
-`SKILL.md` 或
-[GitHub 預發行版本](https://github.com/Casys-AI/mcp-erpnext/releases)中的
+`SKILL.md` 或對應
+[GitHub 發行版本](https://github.com/Casys-AI/mcp-erpnext/releases)中的
 `erpnext-code-mode-skill.zip`。請參閱
 [ChatGPT 技能說明](https://help.openai.com/en/articles/20001066-skills-in-chatgpt)。
 
@@ -196,7 +214,7 @@ Codex 為例。若使用其他受支援的用戶端，請將 `-a` 設為該用�
 [Skills CLI 指令說明](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)。
 
 ```sh
-npm install -D @casys/mcp-erpnext@next
+npm install -D @casys/mcp-erpnext
 npx --yes skills add ./node_modules/@casys/mcp-erpnext/skills/erpnext-code-mode -a codex -y
 ```
 
@@ -248,6 +266,11 @@ CLI 值會分別覆寫 `ERPNEXT_CATEGORIES`、`ERPNEXT_EXCLUDE_CATEGORIES` 與
 等待與拒絕畫面仍使用英文；這些共用畫面的主機語言支援仍待上游 MCP View 補足。
 
 ### 導覽與作用中內容
+
+所有九個檢視器皆採用零延遲互動模型：單擊或輕觸立即（0 ms）展開詳情或同步相鄰
+Compose 面板；點擊上下文列中的「選取／完成」切換鈕（按 `Escape` 退出）、使用
+`Cmd/Ctrl+點擊`、框選拖曳、長按或詳情列／表頭中的 `+ 上下文` 按鈕，即可將資料
+加入或移出作用中上下文。
 
 檢視器會依主機宣告的能力，逐步採用最合適的互動方式：
 
@@ -350,17 +373,18 @@ doclist-viewer。通用與專用的文件讀取會使用 doc-viewer，但銷售�
 
 ## 環境變數
 
-| 變數                         | 必填 | 說明                                                                                                      |
-| ---------------------------- | ---- | --------------------------------------------------------------------------------------------------------- |
-| `ERPNEXT_URL`                | 是   | ERPNext 基礎 URL — 自行託管（例如 `http://localhost:8000`）或雲端（例如 `https://mycompany.erpnext.com`） |
-| `ERPNEXT_API_KEY`            | 是   | 來自使用者設定的 API Key                                                                                  |
-| `ERPNEXT_API_SECRET`         | 是   | 來自使用者設定的 API Secret                                                                               |
-| `ERPNEXT_MAX_UPLOAD_BYTES`   | 否   | 解碼後檔案上傳大小上限（正整數位元組；預設 10 MiB）                                                       |
-| `ERPNEXT_MAX_DOWNLOAD_BYTES` | 否   | 附件下載大小上限（正整數位元組；預設 10 MiB）                                                             |
-| `ERPNEXT_METHOD_ALLOWLIST`   | 否   | 以逗號分隔的完整方法路徑或 `prefix.*`；未設定時 `erpnext_method_call` 會拒絕所有方法，`*` 則允許全部      |
-| `MCP_MRTR_SIGNING_KEY`       | 否   | 多輪請求的簽章金鑰，須為 64 個小寫十六進位字元。測試版預設在啟動時產生暫時金鑰。                          |
+| 變數                         | 必填 | 說明                                                                                                                           |
+| ---------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `ERPNEXT_URL`                | 是   | ERPNext 基礎 URL — 自行託管（例如 `http://localhost:8000`）或雲端（例如 `https://mycompany.erpnext.com`）                      |
+| `ERPNEXT_API_KEY`            | 是   | 來自使用者設定的 API Key                                                                                                       |
+| `ERPNEXT_API_SECRET`         | 是   | 來自使用者設定的 API Secret                                                                                                    |
+| `ERPNEXT_MODE`               | 否   | 伺服器模式：`standard`（預設，直接提供 `erpnext_*` 工具）或 `code-mode`（單一 `execute` 工具與 Compose）。CLI `--mode=` 優先。 |
+| `ERPNEXT_MAX_UPLOAD_BYTES`   | 否   | 解碼後檔案上傳大小上限（正整數位元組；預設 10 MiB）                                                                            |
+| `ERPNEXT_MAX_DOWNLOAD_BYTES` | 否   | 附件下載大小上限（正整數位元組；預設 10 MiB）                                                                                  |
+| `ERPNEXT_METHOD_ALLOWLIST`   | 否   | 以逗號分隔的完整方法路徑或 `prefix.*`；未設定時 `erpnext_method_call` 會拒絕所有方法，`*` 則允許全部                           |
+| `MCP_MRTR_SIGNING_KEY`       | 否   | 多輪請求的簽章金鑰，須為 64 個小寫十六進位字元。標準模式為選用；Code Mode 預設在啟動時產生暫時金鑰。                           |
 
-**測試版的變更確認流程。** 請以單一伺服器行程執行。支援 MCP
+**Code Mode 的變更確認流程。** 請以單一伺服器行程執行。支援 MCP
 多輪表單的主機可顯示原生確認視窗； 支援 MCP Apps
 的主機則可在工作區內顯示操作及其參數，由使用者決定是否繼續。
 缺少確認介面的純文字主機仍可讀取資料。透過 HTTP 寫入時，MCP 用戶端須完成驗證。
@@ -380,7 +404,9 @@ ERPNext 使用已設定的 Frappe 憑證檢查權限。
 ## npm 套件
 
 npm 套件（`@casys/mcp-erpnext`）是一個完全自包含的套件，無任何執行時相依套件。UI
-檢視器已內嵌其中。需要 Node >= 20。
+檢視器已內嵌其中。需要 Node >= 20。`bin/` 目錄中亦隨附 `sandbox-worker.mjs` 與
+`emscripten-module.wasm`（用於選用的 Code Mode
+沙盒）；複製伺服器檔案時請一併保留。
 
 ## 貢獻
 

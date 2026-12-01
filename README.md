@@ -19,27 +19,19 @@ Works with **self-hosted** and **ERPNext Cloud** (frappe.cloud) instances.
 > server framework (concurrency, auth, MCP Apps, observability) that powers this
 > project. See [mcpview.dev](https://mcpview.dev).
 
-> **Try the Code Mode beta.** The quick start below uses npm’s default `@latest`
-> tag for the stable release. To opt in to the beta, set `"command"` to `"npx"`
-> and `"args"` to `["-y", "@casys/mcp-erpnext@next"]` in your MCP host
-> configuration. Keep your existing ERPNext connection settings. Run
-> `npm view @casys/mcp-erpnext dist-tags` to see the published versions.
+> **Two server modes — Standard (default) and opt-in Code Mode.** By default,
+> `@casys/mcp-erpnext` exposes the full typed `erpnext_*` tool catalog directly
+> (`--mode=standard`), fully backwards-compatible with every MCP host. To opt in
+> to **Code Mode**, pass `--mode=code-mode` (or set `ERPNEXT_MODE=code-mode`) to
+> expose a single `execute` tool backed by a QuickJS worker sandbox, Compose
+> multi-panel dashboards, saved parameterized snippets, and explicit write
+> confirmations.
 >
-> The beta exposes one tool to the LLM, `execute`. Both npm and JSR include the
-> [ERPNext Code Mode skill](skills/erpnext-code-mode/SKILL.md). Install the
-> skill in your host to teach the LLM how to discover operations and open views
-> such as the invoice list and invoice details. If your host imports skills as
-> ZIP files, download `erpnext-code-mode-skill.zip` from the matching
-> [Code Mode prerelease](https://github.com/Casys-AI/mcp-erpnext/releases). See
+> Both npm and JSR include the optional
+> [ERPNext Code Mode skill](skills/erpnext-code-mode/SKILL.md) to teach your LLM
+> how to discover operations, compose linked dashboards, and save or replay
+> snippets across chats. See [Code Mode (opt-in)](#code-mode-opt-in) and
 > [how to install the skill](#install-the-code-mode-skill).
->
-> Ask “Save this for Monday” after a successful run to see a save confirmation.
-> Ask “Show my snippets” to search saved programs and read their JavaScript. In
-> a new chat on the same connection, ask “Run my Monday invoice list at €3,000”
-> to see updated results. In a Compose dashboard, you can move or widen a panel
-> and ask “Update my Monday snippet”. Reopening the snippet restores your
-> arrangement with fresh ERP data. Months or records you attach to the
-> conversation stay in that chat.
 
 ## Screenshots
 
@@ -184,18 +176,50 @@ For a shared, always-on server rather than one process per client:
 [how to run the HTTP server](docs/http-deployment.md). Note it is breaking for
 pre-2026 HTTP clients in 3.0.0.
 
+### Code Mode (opt-in)
+
+Standard mode (`--mode=standard`) is the default and exposes the full
+`erpnext_*` tool catalog with zero sandbox startup overhead.
+
+Opt in to **Code Mode** with `--mode=code-mode` (or `ERPNEXT_MODE=code-mode` in
+`env`):
+
+```json
+{
+  "mcpServers": {
+    "erpnext": {
+      "command": "npx",
+      "args": ["-y", "@casys/mcp-erpnext", "--mode=code-mode"],
+      "env": {
+        "ERPNEXT_URL": "http://localhost:8000",
+        "ERPNEXT_API_KEY": "your-api-key",
+        "ERPNEXT_API_SECRET": "your-api-secret"
+      }
+    }
+  }
+}
+```
+
+In Code Mode, the server exposes a single `execute` tool to the LLM. Programs
+run inside an isolated QuickJS worker (`@mcpview/compose`), can compose linked
+multi-panel dashboards (`erp.panel` / `erp.sync`), save and replay parameterized
+snippets across chats (ask “Save this for Monday”, “Show my snippets”, or “Run
+my Monday invoice list at €3,000”), and require explicit user confirmation
+before writing to ERPNext.
+
 ### Install the Code Mode skill
 
-The beta packages include the optional skill at
+Both npm and JSR include the optional skill at
 `skills/erpnext-code-mode/SKILL.md`.
 
-**ChatGPT web.** In Plugins, choose **Add custom MCP server**, enter your own
-beta server's HTTPS `/mcp` URL, then create and install the plugin. See
+**ChatGPT web.** In Plugins, choose **Add custom MCP server**, enter your HTTP
+server's HTTPS `/mcp` URL (started with `--mode=code-mode` or
+`ERPNEXT_MODE=code-mode`), then create and install the plugin. See
 [ChatGPT MCP connection setup](https://developers.openai.com/api/docs/guides/custom-mcp-server).
 
 In the **Skills** tab, choose **Create → Upload from your computer** and import
-the packaged `SKILL.md` or `erpnext-code-mode-skill.zip` from the
-[GitHub prerelease](https://github.com/Casys-AI/mcp-erpnext/releases). See
+the packaged `SKILL.md` or `erpnext-code-mode-skill.zip` from the matching
+[GitHub release](https://github.com/Casys-AI/mcp-erpnext/releases). See
 [Skills in ChatGPT](https://help.openai.com/en/articles/20001066-skills-in-chatgpt).
 
 **Local clients that support Agent Skills.** In your project directory, use the
@@ -204,7 +228,7 @@ client's ID for other supported clients. See the
 [Skills CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md).
 
 ```sh
-npm install -D @casys/mcp-erpnext@next
+npm install -D @casys/mcp-erpnext
 npx --yes skills add ./node_modules/@casys/mcp-erpnext/skills/erpnext-code-mode -a codex -y
 ```
 
@@ -263,12 +287,21 @@ screens remains an upstream MCP View follow-up.
 
 ### Navigation and active context
 
-In the Code Mode beta, clicking a document row opens its detail. A leading
-chevron marks rows you can open. Use the pin at the right to attach that record
-to the conversation, or the double pin in the header to attach all loaded rows
-matching the current filter. On linked KPI cards, clicking a month updates the
-neighbouring card. Pinning the month keeps it in context while you explore
-another.
+All nine viewers share a zero-latency interaction model:
+
+- **Primary click / tap (0 ms)**: opens inline details, drills down, or syncs a
+  linked Compose panel immediately — no double-click delay. A leading chevron
+  marks inline-expandable rows; a lateral arrow (`→`) marks rows synced with a
+  sibling Compose panel.
+- **Selection Mode (`Select` / `Done`)**: click the `Select` toggle in the
+  context bar to turn every click, tap, `Enter`, and `Space` into an immediate
+  context pin/unpin without opening details. Press `Escape` (or click `Done`) to
+  exit.
+- **Direct shortcuts**: `Cmd/Ctrl+click` (0 ms), marquee rectangle drag across
+  rows/bars/cards, `Shift+Space`, touch long-press, or the single contextual
+  `+ Context` / `✓ Context` button inside inspected chart bars, Kanban modals,
+  and document/invoice headers. Items with no drill action (such as a document
+  header or chart title) toggle directly on a single click.
 
 Viewers use the capabilities announced by the host:
 
@@ -403,23 +436,24 @@ Full per-tool reference with parameters: [`docs/tools.md`](docs/tools.md).
 
 ## Environment Variables
 
-| Variable                     | Required | Description                                                                                                                       |
-| ---------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `ERPNEXT_URL`                | Yes      | ERPNext base URL — self-hosted (e.g. `http://localhost:8000`) or cloud (e.g. `https://mycompany.erpnext.com`)                     |
-| `ERPNEXT_API_KEY`            | Yes      | API Key from User Settings                                                                                                        |
-| `ERPNEXT_API_SECRET`         | Yes      | API Secret from User Settings                                                                                                     |
-| `ERPNEXT_MAX_UPLOAD_BYTES`   | No       | Maximum decoded file-upload size in bytes (positive integer; default: 10 MiB)                                                     |
-| `ERPNEXT_MAX_DOWNLOAD_BYTES` | No       | Maximum attachment-download size in bytes (positive integer; default: 10 MiB)                                                     |
-| `ERPNEXT_METHOD_ALLOWLIST`   | No       | Comma-separated exact method paths or `prefix.*`; unset means `erpnext_method_call` denies every method, while `*` allows all     |
-| `MCP_MRTR_SIGNING_KEY`       | No       | Optional signing key for multi-round-trip requests (64 lowercase hex characters). The beta generates an ephemeral key by default. |
+| Variable                     | Required | Description                                                                                                                                                     |
+| ---------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ERPNEXT_URL`                | Yes      | ERPNext base URL — self-hosted (e.g. `http://localhost:8000`) or cloud (e.g. `https://mycompany.erpnext.com`)                                                   |
+| `ERPNEXT_API_KEY`            | Yes      | API Key from User Settings                                                                                                                                      |
+| `ERPNEXT_API_SECRET`         | Yes      | API Secret from User Settings                                                                                                                                   |
+| `ERPNEXT_MODE`               | No       | Server execution mode: `standard` (default, direct `erpnext_*` tools) or `code-mode` (single `execute` tool + Compose). CLI `--mode=` overrides.                |
+| `ERPNEXT_MAX_UPLOAD_BYTES`   | No       | Maximum decoded file-upload size in bytes (positive integer; default: 10 MiB)                                                                                   |
+| `ERPNEXT_MAX_DOWNLOAD_BYTES` | No       | Maximum attachment-download size in bytes (positive integer; default: 10 MiB)                                                                                   |
+| `ERPNEXT_METHOD_ALLOWLIST`   | No       | Comma-separated exact method paths or `prefix.*`; unset means `erpnext_method_call` denies every method, while `*` allows all                                   |
+| `MCP_MRTR_SIGNING_KEY`       | No       | Optional signing key for multi-round-trip requests (64 lowercase hex characters). Opt-in in `standard` mode; `code-mode` generates an ephemeral key by default. |
 
-**Confirming changes in the beta.** Run one server process. A host that supports
-MCP request/retry with form elicitation can present a native confirmation. An
-MCP Apps host can present the proposal in the workspace. The user sees the
-operation and arguments and chooses whether to continue. A text-only host
-without a supported confirmation flow can read ERP records. HTTP writes require
-an authenticated MCP identity. ERPNext checks permissions using the configured
-Frappe credentials.
+**Confirming changes in Code Mode.** Run one server process. A host that
+supports MCP request/retry with form elicitation can present a native
+confirmation. An MCP Apps host can present the proposal in the workspace. The
+user sees the operation and arguments and chooses whether to continue. A
+text-only host without a supported confirmation flow can read ERP records. HTTP
+writes require an authenticated MCP identity. ERPNext checks permissions using
+the configured Frappe credentials.
 
 An approval is single-use, expires after five minutes and belongs to the
 initiating identity and program. Starting a new program or restarting the server

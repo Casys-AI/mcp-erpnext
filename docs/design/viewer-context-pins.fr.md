@@ -1,8 +1,8 @@
 # Consulter les données et les joindre au contexte
 
-Dans la bêta de travail, un clic ou un toucher bref ouvre immédiatement (0 ms)
-le détail disponible, sans attente de double-clic. Dans un tableau Compose lié,
-il affiche la facture dans le panneau voisin ou recalcule la marge sur le mois
+Dans les vues ERPNext, un clic ou un toucher bref ouvre immédiatement (0 ms) le
+détail disponible, sans attente de double-clic. Dans un tableau Compose lié, il
+affiche la facture dans le panneau voisin ou recalcule la marge sur le mois
 choisi. Si un point dispose uniquement d’une valeur à lire, le clic affiche
 cette valeur.
 

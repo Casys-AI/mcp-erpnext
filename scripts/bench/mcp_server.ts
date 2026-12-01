@@ -123,6 +123,7 @@ export async function startServer(
         `--allow-write=${snippets}`,
         `--allow-env=${CHILD_ENV_ALLOW}`,
         `${root}/server.ts`,
+        "--mode=code-mode",
       ],
       cwd: root,
       clearEnv: true,

@@ -34,6 +34,9 @@ src/
     mod.ts            # Tool registry
     types.ts          # Tool interface
   client.ts           # ErpNextToolsClient
+  server-mode.ts      # --mode=standard|code-mode / ERPNEXT_MODE parser
+  server-instructions.ts # Mode-aware MCP server instructions
+  code-mode/          # Opt-in Code Mode: execute, QuickJS worker sandbox, Compose view, confirmations
   runtime.ts          # Deno runtime adapter
   runtime.node.ts     # Node.js runtime adapter
   *_test.ts           # Tests are colocated with source files

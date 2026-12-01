@@ -4,6 +4,22 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-01
+
+- **Opt-in Code Mode (`--mode=code-mode` / `ERPNEXT_MODE=code-mode`) on stable**
+  while keeping **`standard` mode as the default** (full `erpnext_*` tool
+  catalog, zero breaking change from `3.5.0`, zero sandbox startup overhead when
+  not enabled):
+  - Opting into Code Mode exposes a single `execute` tool backed by the QuickJS
+    worker sandbox of `@mcpview/compose@0.15.1`, Compose multi-panel linked
+    dashboards (`erp.panel` / `erp.sync`), saved parameterized snippets
+    (`MCP_SNIPPETS_DIR`), explicit single-use write confirmations, and the
+    packaged `skills/erpnext-code-mode/SKILL.md`.
+  - Invalid `--mode` / `ERPNEXT_MODE` values fail startup immediately with exit
+    code 1 and a structured `INVALID_SERVER_MODE` diagnostic on stderr.
+  - Note for users migrating from the `4.0.0-beta.*` `@next` prereleases: Code
+    Mode programs now run in a worker thread on `@mcpview/compose`'s sandbox and
+    report the framework's coded errors below.
 - **Zero-latency interactions & Selection Mode across all viewers** (upgraded to
   `@mcpview/components@0.16.0` and `@mcpview/compose@0.15.1`):
   - Primary click/tap opens details or syncs sibling panels immediately at 0 ms
@@ -27,13 +43,13 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
   - Fixed inline detail footer clearance above the sticky total row, localized
     Kanban card dates to the active viewer locale, and restored Kanban
     horizontal drag-scrolling outside Selection Mode.
-
-- **Breaking (4.0 beta): Code Mode programs now run in a worker thread, on the
-  sandbox of `@mcpview/compose`, and fail with the framework's error codes.** A
-  program that computes for a long time no longer blocks the server. The limits
-  are unchanged: 12 ERP calls, 1.5 s of CPU (waiting for ERPNext is not
-  counted), 60 s of wall time, 16 MiB of memory and 1 MiB of JSON per value. An
-  agent or a saved snippet that reads the old codes must read the new ones:
+- **Code Mode worker sandbox & error codes (`--mode=code-mode`):** Code Mode
+  programs run in a worker thread on the sandbox of `@mcpview/compose` and
+  report structured error codes. A program that computes for a long time no
+  longer blocks the server. The limits are unchanged: 12 ERP calls, 1.5 s of CPU
+  (waiting for ERPNext is not counted), 60 s of wall time, 16 MiB of memory and
+  1 MiB of JSON per value. An agent or a saved snippet that reads the old codes
+  must read the new ones:
 
   | Before                                                    | Now                                                                                                                        |
   | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |

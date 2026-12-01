@@ -74,21 +74,23 @@ The source is a Sales Invoice list from `erpnext_sales_invoice_list` or
 `erpnext_doc_list` with `doctype: "Sales Invoice"` and the `name` field. The
 target is an original result from `erpnext_sales_invoice_get`. Use the exact
 requested invoice as the initial detail, or the first row when the user asks to
-start with the first invoice. Clicking a row opens that invoice in the linked
-panel. Double-clicking or holding a row toggles that invoice in the conversation
-context. Dragging a rectangle adds the rows it covers on the visible page. The
-basket preserves records the user has already joined from other pages. When
-answering questions about pinned records, use the host's current context and
-respect any reported limit on the number of records it contains. Show just the
-list if there is no invoice to open.
+start with the first invoice. Clicking a row opens that invoice immediately in
+the linked panel. `Cmd/Ctrl+click`, Selection Mode (`Select` / `Done`), long
+press, or the contextual `+ Context` button toggles that invoice in the
+conversation context. Dragging a rectangle adds the rows it covers on the
+visible page. The basket preserves records the user has already joined from
+other pages. When answering questions about pinned records, use the host's
+current context and respect any reported limit on the number of records it
+contains. Show just the list if there is no invoice to open.
 
 To let the user recalculate gross margin for a month in the Sales Order revenue
 series, link the cards as shown below. Clicking a monthly bar updates the margin
-for that month. Double-clicking or holding a month adds or removes that month
-from context, even while the margin shows a different month. Drag a rectangle
-over several bars to add those months together. Start the margin at the current
-month to date and keep any requested company or valuation options in the
-original margin call.
+immediately for that month. `Cmd/Ctrl+click`, Selection Mode (`Select` /
+`Done`), long press, or the contextual `+ Context` button adds or removes that
+month from context, even while the margin shows a different month. Drag a
+rectangle over several bars to add those months together. Start the margin at
+the current month to date and keep any requested company or valuation options in
+the original margin call.
 
 ```js
 const revenue = await erp.call("erpnext_kpi_revenue", {});

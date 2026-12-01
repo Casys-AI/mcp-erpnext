@@ -95,8 +95,9 @@ real ERP): `--seed-date=YYYY-MM-DD|today`, `--port=N`, `--erp-port=N`,
 
 ## What is real, what is fake
 
-- Real: `server.ts` from this checkout over stdio (as Claude Desktop runs it),
-  the built viewers and Code Mode app, the `execute` tool, write approvals.
+- Real: `server.ts --mode=code-mode` from this checkout over stdio (as Claude
+  Desktop runs it in Code Mode), the built viewers and Code Mode app, the
+  `execute` tool, write approvals.
 - Fake: the ERP (`fake_erp.ts`): Customers, Sales Invoices (10, drafts are
   `ACC-SINV-2026-00007` to `-00009`), Sales Orders (8), Tasks (5). The viewers
   fed by other doctypes (stock, funnel, chart) show empty states.

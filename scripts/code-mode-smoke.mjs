@@ -201,8 +201,12 @@ function spawnServer(t, bin, cwd, env, args, stdio) {
   return child;
 }
 
-function startStdio(t, bin, cwd, env) {
-  const child = spawnServer(t, bin, cwd, env, [], ["pipe", "pipe", "pipe"]);
+function startStdio(t, bin, cwd, env, extraArgs = []) {
+  const child = spawnServer(t, bin, cwd, env, extraArgs, [
+    "pipe",
+    "pipe",
+    "pipe",
+  ]);
   const lines = createInterface({ input: child.stdout })
     [Symbol.asyncIterator]();
   let stderr = "";
@@ -218,12 +222,19 @@ function startStdio(t, bin, cwd, env) {
   };
 }
 
-function startHttp(t, bin, cwd, env) {
-  const child = spawnServer(t, bin, cwd, env, ["--http", "--port=0"], [
-    "ignore",
-    "ignore",
-    "pipe",
-  ]);
+function startHttp(t, bin, cwd, env, extraArgs = []) {
+  const child = spawnServer(
+    t,
+    bin,
+    cwd,
+    env,
+    ["--http", "--port=0", ...extraArgs],
+    [
+      "ignore",
+      "ignore",
+      "pipe",
+    ],
+  );
   let stderr = "";
   return new Promise((resolve, reject) => {
     child.stderr.setEncoding("utf8");
@@ -735,11 +746,57 @@ test("installed Code Mode package over stdio and Streamable HTTP", {
     MCP_OAUTH_AUDIENCE: AUDIENCE,
     MCP_AUTH_RESOURCE: AUDIENCE,
   };
-  await t.test("stdio", async (t) => {
+  await t.test("default standard mode over stdio and HTTP", async (t) => {
+    const checkStandard = async (client) => {
+      const { tools } = result(await client("tools/list"));
+      const names = tools.map((tool) => tool.name);
+      assert.ok(names.includes(LIST), "standard mode must expose " + LIST);
+      assert.ok(names.includes(GET), "standard mode must expose " + GET);
+      assert.ok(
+        !names.includes("execute"),
+        "standard mode must not expose execute",
+      );
+      const { resources } = result(await client("resources/list"));
+      assert.equal(
+        resources.find(({ uri }) => uri === EXECUTE_VIEW),
+        undefined,
+        "standard mode must not register Code Mode view",
+      );
+      const list = result(await call(client, LIST, {}));
+      assertInvoiceView(list, LIST_VIEW, LIST, {});
+      assert.equal(list.structuredContent.data[0].name, INVOICE_ID);
+      const invoice = result(await call(client, GET, { name: INVOICE_ID }));
+      assertInvoiceView(invoice, INVOICE_VIEW, GET, { name: INVOICE_ID });
+      assert.equal(invoice.structuredContent.data.name, INVOICE_ID);
+    };
+
+    const stdioClient = makeClient(startStdio(t, bin, cwd, env));
+    await checkStandard(stdioClient);
+
+    const url = await startHttp(t, bin, cwd, { ...env, ...oauth });
+    const httpClient = makeClient(httpExchange(url, frappe.bearerFor("alice")));
+    await checkStandard(httpClient);
+
+    // Invalid --mode fails fast on stderr with exit code 1 and no stdout noise.
+    const bad = spawnServer(t, bin, cwd, env, ["--mode=bogus"], [
+      "ignore",
+      "pipe",
+      "pipe",
+    ]);
+    let badOut = "";
+    let badErr = "";
+    bad.stdout.setEncoding("utf8").on("data", (chunk) => badOut += chunk);
+    bad.stderr.setEncoding("utf8").on("data", (chunk) => badErr += chunk);
+    const [code] = await once(bad, "exit");
+    assert.equal(code, 1);
+    assert.equal(badOut, "");
+    assert.match(badErr, /INVALID_SERVER_MODE/);
+  });
+  await t.test("stdio (--mode=code-mode)", async (t) => {
     const exchange = startStdio(t, bin, cwd, {
       ...env,
       MCP_SNIPPETS_DIR: join(cwd, "snippets-stdio"),
-    });
+    }, ["--mode=code-mode"]);
     const plain = makeClient(exchange);
     await checkModel(plain, frappe);
     const app = makeClient(exchange, APP_CAPABILITIES);
@@ -750,10 +807,11 @@ test("installed Code Mode package over stdio and Streamable HTTP", {
     await checkUpload(mrtr, frappe);
     await checkAppWrite(app, frappe);
   });
-  await t.test("authenticated Streamable HTTP", async (t) => {
+  await t.test("authenticated Streamable HTTP (ERPNEXT_MODE=code-mode)", async (t) => {
     const url = await startHttp(t, bin, cwd, {
       ...env,
       ...oauth,
+      ERPNEXT_MODE: "code-mode",
       MCP_SNIPPETS_DIR: join(cwd, "snippets-http"),
     });
     const alice = httpExchange(url, frappe.bearerFor("alice"));
@@ -786,6 +844,7 @@ test("installed Code Mode package over stdio and Streamable HTTP", {
     const url = await startHttp(t, bin, cwd, {
       ...env,
       ...oauth,
+      ERPNEXT_MODE: "code-mode",
       MCP_SNIPPETS_DIR: join(cwd, "snippets-limit"),
       ERPNEXT_MAX_UPLOAD_BYTES: String(limit),
     });
@@ -829,7 +888,7 @@ test(
         ERPNEXT_API_SECRET: "smoke-secret",
         MCP_CACHE_ENABLED: "false",
         MCP_SNIPPETS_DIR: join(cwd, "snippets-" + name),
-      }));
+      }, ["--mode=code-mode"]));
       return execute(client, program);
     };
     await t.test("both files present: the program runs", async () => {

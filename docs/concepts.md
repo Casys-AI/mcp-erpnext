@@ -10,16 +10,39 @@ controls which data, and viewer selections shared with the model.
 
 On compatible hosts, user selections in ERPNext viewers are shared as model
 context with the shape
-`{ schema: "casys.erpnext/active-context", version: 2, items: [{ id, view, label, value? }] }`.
-The snapshot contains up to eight compact references, with an optional visible
-`value`; it helps identify the documents and values the user is referring to.
-The server instructions describe this format to the model.
+`{ schema: "casys.erpnext/active-context", version: 3, items: [{ id, view, label, value?, fields?, query? }] }`.
+The snapshot contains up to eight compact references, with optional visible
+`value`, compact `fields`, or a replayable `query` for large list selections; it
+helps identify the documents and values the user is referring to. The server
+instructions describe this format to the model (for direct `erpnext_*` tool
+calls in `standard` mode, or `erp.call(...)` in `code-mode`).
 
 Document IDs have the form `record:<doctype>:<name>`. The `<name>` component is
 accepted as the `name` argument by the matching `*_get` tool; `erpnext_doc_get`
 accepts `<doctype>` and `<name>` as separate arguments. The full context ID is
 not a tool's document name. Child-row selections append `:row:<table>:<row>` to
 the parent document ID.
+
+## Server modes: Standard vs Code Mode
+
+The server supports two execution modes configured once at startup via `--mode=`
+or `ERPNEXT_MODE` (see
+[Environment variables](environment-variables.md#server-mode-standard-vs-code-mode)):
+
+- **`standard` (default)** exposes the full typed `erpnext_*` tool catalog
+  directly to the MCP host. Every interactive viewer, active-context snapshot,
+  category/tool filter, cache, and HTTP auth option works out of the box with
+  zero sandbox overhead.
+- **`code-mode` (opt-in)** collapses the model-facing surface to a single
+  `execute` tool backed by a QuickJS worker sandbox (`@mcpview/compose`). The
+  model inspects `erp.catalog`, orchestrates multiple reads in one turn,
+  composes linked multi-panel dashboards (`erp.panel` / `erp.sync`), saves and
+  replays parameterized snippets across chats, and routes writes through
+  explicit single-use confirmations.
+
+Keeping `standard` as the default preserves full backwards compatibility across
+every MCP client while letting Compose- and coding-capable hosts opt into Code
+Mode on the same stable release.
 
 ## How link resolution works — and why writes are stricter
 

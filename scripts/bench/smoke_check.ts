@@ -84,6 +84,21 @@ Deno.test("bench: read, refused submit, accepted submit, fault, reset, stop", as
     // Read.
     const before = await modifiedOf();
 
+    // A Code Mode program runs in the sandbox worker under the server's
+    // restricted permissions and reads the ERP through erp.call.
+    const requestsAtProgram = (await get("/erp/requests")).next;
+    const program = await tool("execute", {
+      code: 'const list = await erp.call("erpnext_sales_invoice_get", ' +
+        `{ name: "${INVOICE}" }); return list.data.name;`,
+    });
+    assertEquals(program.isError, false, JSON.stringify(program.result));
+    assertEquals(program.result.content[0].text, JSON.stringify(INVOICE));
+    assertEquals(
+      (await get(`/erp/requests?since=${requestsAtProgram}`)).requests
+        .map((r: Json) => `${r.method} ${r.path}`),
+      [`GET /api/resource/Sales%20Invoice/${INVOICE}`],
+    );
+
     // Another user changes the draft: the read is now stale.
     const change = await post("/doc/change", {
       doctype: "Sales Invoice",

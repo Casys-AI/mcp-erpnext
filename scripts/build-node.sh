@@ -9,9 +9,14 @@
 # 3. Installs the Node build dependencies in dist-node/
 #    (@mcpview/server comes from npm — its own npm build — not from a
 #    re-bundle of its Deno/JSR source)
-# 4. Produces a publishable npm package in dist-node/bin/
-#    (dist-node/esbuild-metafile.json records what got bundled; it stays out
-#    of bin/ and feeds scripts/third-party-notices.mjs)
+# 4. Produces a publishable npm package in dist-node/bin/: the server bundle
+#    (mcp-erpnext.mjs), the Code Mode sandbox worker bundle
+#    (sandbox-worker.mjs, started by URL from the server bundle) and the
+#    QuickJS engine's WebAssembly file (emscripten-module.wasm, read by URL by
+#    both). dist-node/esbuild-metafile.json and
+#    dist-node/esbuild-metafile-sandbox-worker.json record what got bundled and
+#    dist-node/shipped-files.json what was copied; they stay out of bin/ and
+#    feed scripts/third-party-notices.mjs
 #
 # Usage:
 #   cd lib/erpnext && ./scripts/build-node.sh
@@ -85,23 +90,49 @@ pushd "$DIST_DIR" >/dev/null
 npm install --no-fund --no-audit
 # Install @mcpview/server from npm: its npm build ships the same runtime
 # selector as the JSR source, so the bundle stays Node-clean (no Deno.*).
-# MCP_SERVER_OVERRIDE lets CI/local builds point at a tarball for pre-release
-# end-to-end validation.
+# MCP_SERVER_OVERRIDE, MCP_COMPOSE_OVERRIDE and MCP_CONTRACTS_OVERRIDE let
+# CI/local builds point at a tarball for pre-release end-to-end validation.
+# @mcpview/compose brings the QuickJS engine (quickjs-emscripten) with it.
 npm install --no-fund --no-audit \
   "${MCP_SERVER_OVERRIDE:-$(npm_spec @mcpview/server)}" \
-  "$(npm_spec @mcpview/compose)" \
-  "${MCP_CONTRACTS_OVERRIDE:-$(npm_spec @mcpview/contracts)}" \
-  "$(npm_spec quickjs-emscripten-core)" \
-  "$(npm_spec @jitl/quickjs-singlefile-browser-release-sync)"
-./node_modules/.bin/esbuild server.ts \
-  --bundle \
-  --platform=node \
-  --target=node20 \
-  --format=esm \
-  --outfile=bin/mcp-erpnext.mjs \
-  --metafile=esbuild-metafile.json \
-  --external:node:* \
-  --banner:js='import { createRequire } from "node:module"; const require = createRequire(import.meta.url);'
+  "${MCP_COMPOSE_OVERRIDE:-$(npm_spec @mcpview/compose)}" \
+  "${MCP_CONTRACTS_OVERRIDE:-$(npm_spec @mcpview/contracts)}"
+# Two bundles with the same settings: the server, and the worker in which Code
+# Mode programs run (src/code-mode/sandbox.ts starts it as
+# ./sandbox-worker.mjs beside the server bundle).
+esbuild_bundle() {
+  ./node_modules/.bin/esbuild "$1" \
+    --bundle \
+    --platform=node \
+    --target=node20 \
+    --format=esm \
+    --outfile="$2" \
+    --metafile="$3" \
+    --external:node:* \
+    --banner:js='import { createRequire } from "node:module"; const require = createRequire(import.meta.url);'
+}
+esbuild_bundle server.ts bin/mcp-erpnext.mjs esbuild-metafile.json
+esbuild_bundle src/code-mode/sandbox-worker.ts bin/sandbox-worker.mjs esbuild-metafile-sandbox-worker.json
+# The engine's WebAssembly file is found by URL at run time, so no bundler
+# carries it: copy it next to the bundles under the name the engine expects.
+# Resolved along the dependency chain: @mcpview/compose -> quickjs-emscripten
+# -> @jitl/quickjs-wasmfile-release-sync.
+WASM_SOURCE="$(node --input-type=module -e '
+import { createRequire } from "node:module";
+const fromHere = createRequire(process.cwd() + "/");
+const compose = fromHere.resolve("@mcpview/compose/code-mode/sandbox");
+const quickjs = createRequire(compose).resolve("quickjs-emscripten");
+console.log(createRequire(quickjs).resolve("@jitl/quickjs-wasmfile-release-sync/wasm"));
+')"
+cp "$WASM_SOURCE" bin/emscripten-module.wasm
+# What was copied and where it came from, for scripts/third-party-notices.mjs.
+node --input-type=module -e '
+import { relative } from "node:path";
+console.log(JSON.stringify({
+  version: 1,
+  files: [{ file: "emscripten-module.wasm", from: relative(process.cwd(), process.argv[1]) }],
+}, null, 2));
+' "$WASM_SOURCE" > shipped-files.json
 tmp_shebang="$(mktemp)"
 printf '#!/usr/bin/env node\n' > "$tmp_shebang"
 cat bin/mcp-erpnext.mjs >> "$tmp_shebang"
@@ -125,6 +156,8 @@ cat > bin/package.json <<PKGJSON
     "LICENSE",
     "THIRD_PARTY_NOTICES.txt",
     "mcp-erpnext.mjs",
+    "sandbox-worker.mjs",
+    "emscripten-module.wasm",
     "ui-dist/**/*",
     "skills/**/*",
     "README.md"

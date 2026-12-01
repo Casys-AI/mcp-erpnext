@@ -79,6 +79,7 @@ is 1:
 | `BENCH_UI_DEPS_MISSING`                       | no `src/ui/node_modules`                                    | `cd src/ui && npm ci`                |
 | `BENCH_HOST_BUILD_FAILED`                     | the host page did not bundle                                | see `context.stderr`                 |
 | `BENCH_PORT_IN_USE`                           | `--port` / `--erp-port` taken                               | drop the flag: a free port is picked |
+| `BENCH_SANDBOX_NOT_FOUND`                     | the QuickJS engine file is not installed                    | `deno cache server.ts`               |
 | `BENCH_SPAWN_FAILED`                          | `deno` or `node` not on PATH                                | install / fix PATH                   |
 | `BENCH_SERVER_START_FAILED`                   | the server does not list `execute` or serve the view        | read `context.logFile`               |
 | `BENCH_SERVER_EXITED`, `BENCH_SERVER_TIMEOUT` | the server died / did not answer                            | read `context.logFile`               |
@@ -100,9 +101,12 @@ real ERP): `--seed-date=YYYY-MM-DD|today`, `--port=N`, `--erp-port=N`,
   `ACC-SINV-2026-00007` to `-00009`), Sales Orders (8), Tasks (5). The viewers
   fed by other doctypes (stock, funnel, chart) show empty states.
 - Safe by construction: the server runs with a cleared environment, made-up
-  keys, `--allow-net` limited to the fake ERP, read limited to the sources,
-  write limited to its snippet folder, `--no-prompt`. Everything listens on
-  127.0.0.1; the control API rejects other `Host` headers and non-JSON POSTs.
+  keys, `--allow-net` limited to the fake ERP, read limited to the sources (plus
+  what Code Mode programs need: the engine's `emscripten-module.wasm` file, and
+  the folder of Compose's worker module when `deno.json` links a local checkout
+  of it; see `sandbox_access.ts`), write limited to its snippet folder,
+  `--no-prompt`. Everything listens on 127.0.0.1; the control API rejects other
+  `Host` headers and non-JSON POSTs.
 - The server's read cache is off (a change shows on the next read). `--cache`
   turns it on.
 - Dates: seeded data is relative to the seed date (default fixed, printed).

@@ -42,6 +42,31 @@ Deno.test("the beta shares its filtered operation surface with viewers and fails
   );
 });
 
+Deno.test("the whole catalog of every operation reaches a program", async () => {
+  // The catalog is a constant of the program, and a constant must be JSON
+  // within 1 MiB: a catalog that outgrew it would fail every program.
+  const client = new ErpNextToolsClient();
+  let execute: ToolHandler | undefined;
+  registerCodeModeTools(
+    {
+      registerTool: (tool, handler) => {
+        if (tool.name === "execute") execute = handler;
+      },
+      registerAppOnlyTool: () => {},
+    },
+    client,
+    { resourceUri: "ui://test", mountableResourceUris: [] },
+  );
+  const result = await execute!({
+    code:
+      "return [erp.catalog.length, JSON.stringify(erp.catalog).length, erp.catalog.every((entry) => typeof entry.name === 'string')];",
+  }) as { structuredContent: { value: [number, number, boolean] } };
+  const [operations, characters, named] = result.structuredContent.value;
+  assert(operations > 100, `${operations} operations`);
+  assert(characters < 1024 * 1024, `${characters} characters`);
+  assert(named);
+});
+
 Deno.test("beta refuses an input selection with no program-visible operations", () => {
   const client = new ErpNextToolsClient({
     excludeTools: allTools.map((t) => t.name).filter((n) =>
@@ -267,4 +292,35 @@ Deno.test("isBusinessFailure recognises resolved ok:false values only", () => {
   assertEquals(isBusinessFailure({ ok: true }), false);
   assertEquals(isBusinessFailure(null), false);
   assertEquals(isBusinessFailure("x"), false);
+});
+
+Deno.test("pre-dispatch write validation errors are marked not sent", async () => {
+  const client = new ErpNextToolsClient({ categories: ["operations"] });
+  let execute: ToolHandler | undefined;
+  registerCodeModeTools(
+    {
+      registerTool: (tool, handler) => {
+        if (tool.name === "execute") execute = handler;
+      },
+      registerAppOnlyTool: () => {},
+    },
+    client,
+    { resourceUri: "ui://test", mountableResourceUris: [] },
+  );
+  for (
+    const code of [
+      `try { await erp.call("erpnext_method_call", { method: "frappe.evil.method" }); } catch (e) { return [e.code, e.recovery]; }`,
+      `try { await erp.call("erpnext_doc_submit", {}); } catch (e) { return [e.code, e.recovery]; }`,
+    ]
+  ) {
+    const result = await execute!({ code }) as {
+      structuredContent: { value: [string, string] };
+    };
+    const [errCode, recovery] = result.structuredContent.value;
+    assertEquals(errCode, "OPERATION_FAILED");
+    assert(
+      !recovery.includes("may have been applied"),
+      `unexpected write recovery for locally rejected call: ${recovery}`,
+    );
+  }
 });

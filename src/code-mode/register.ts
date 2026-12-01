@@ -17,10 +17,10 @@ import { allowedMethod } from "../tools/method-allowlist.ts";
 import { assertNonEmptySelection } from "../tools/selection.ts";
 import {
   isAppsHost,
-  markNotSent,
   type Operation,
   WriteConfirmations,
 } from "./confirmation.ts";
+import { markNotSent } from "./errors.ts";
 import { STAGE_BOARD_LAYOUT_TOOL } from "./board-layout.ts";
 import { createCodeModeExecute } from "./execute.ts";
 import { trackMutationDispatch } from "../api/frappe-client.ts";
@@ -126,16 +126,21 @@ export function registerCodeModeTools(
     ctx: ToolHandlerContext | undefined,
     write?: Write,
   ): Promise<unknown> {
-    if (
-      ctx?.request &&
-      tool.requiredScopes?.some((scope) =>
-        !ctx.authInfo?.scopes.includes(scope)
-      )
-    ) {
-      throw new Error("Insufficient ERPNext operation scope.");
+    try {
+      if (
+        ctx?.request &&
+        tool.requiredScopes?.some((scope) =>
+          !ctx.authInfo?.scopes.includes(scope)
+        )
+      ) {
+        throw new Error("Insufficient ERPNext operation scope.");
+      }
+      schemas.validateOrThrow(tool.name, args);
+      if (tool.name === "erpnext_method_call") allowedMethod(args.method);
+    } catch (error) {
+      markNotSent(error);
+      throw error;
     }
-    schemas.validateOrThrow(tool.name, args);
-    if (tool.name === "erpnext_method_call") allowedMethod(args.method);
     const invoke = async () => {
       // Track the writes this approved invocation dispatches itself: a failed
       // preflight read (a GET) or an unrelated concurrent request never counts.
@@ -160,7 +165,11 @@ export function registerCodeModeTools(
     ) {
       return await invoke();
     }
-    if (!write) throw new Error("An ERPNext write requires host confirmation.");
+    if (!write) {
+      const error = new Error("An ERPNext write requires host confirmation.");
+      markNotSent(error);
+      throw error;
+    }
     return await write({ name: tool.name, args }, invoke);
   }
 

@@ -228,8 +228,10 @@ export function createCodeModeExecute(options: CodeModeExecuteOptions): {
       "erp.catalog is an array of available business operations with name, description, inputSchema and annotations.",
       "Use await erp.call(name, args) for business operations. The host asks for confirmation before each write.",
       "For attachment bytes or large arguments, pass the complete operation argument object as execute.input and use await erp.callWithInput(name). The input stays on the server.",
-      "Return an original response to display its declared view, or return any computed JSON value.",
-      "To display several business views together, call erp.panel(originalResponse, optionalTitle) for each in the desired order, then return a short JSON summary. Only original responses with declared business views may be selected.",
+      "Return an original response to display its declared view, or return any computed JSON value; a program that returns nothing fails with RESULT_INVALID unless it selected views with erp.panel, and return null is valid.",
+      "Await every erp.call: a write the program does not await is not sent and fails the run with UNAWAITED_OPERATION. A program may make at most 12 ERP calls and runs for at most 1.5 s of CPU and 60 s in all.",
+      "A failed ERP call rejects with an error that has name CodeModeError, code, recovery and message; rethrow it itself (throw error) to keep its code, since a copy is reported as GUEST_ERROR. erp is a parameter of the function: do not declare it.",
+      "To display several business views together, call erp.panel(originalResponse, optionalTitle) for each in the desired order, then return a short JSON summary. Only original responses with declared business views may be selected. erp.panel takes effect in the order written and needs no await; a selection the server refuses ends the program with PANEL_INVALID, which try/catch cannot stop.",
       ...(linkedLists.length &&
           declaresView(SALES_INVOICE_GET, invoiceDetailPort.resourceUri)
         ? [
@@ -258,8 +260,8 @@ export function createCodeModeExecute(options: CodeModeExecuteOptions): {
     inputSchema: {
       type: "object",
       properties: {
-        // No minLength: a blank program is answered with PROGRAM_FAILED and its
-        // recovery by the handler, not by an uncoded schema rejection.
+        // No minLength: a blank program is answered with INVALID_INPUT and its
+        // recovery by the sandbox, not by an uncoded schema rejection.
         code: { type: "string", maxLength: 16_384 },
         input: {
           type: "object",

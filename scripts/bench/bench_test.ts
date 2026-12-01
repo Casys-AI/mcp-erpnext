@@ -11,6 +11,7 @@ import {
   parseSeedDate,
 } from "./seed.ts";
 import { toolCallOutcome } from "./bench.ts";
+import { composeWorkerDir, sandboxReadGrants } from "./sandbox_access.ts";
 
 const AUTH = { authorization: `token ${FAKE_API_KEY}:${FAKE_API_SECRET}` };
 
@@ -163,4 +164,56 @@ Deno.test("tool call outcome: error code comes from the rendered error text", ()
     }).errorCode,
     "RPC_-32601",
   );
+});
+
+Deno.test("sandbox access: a local Compose grants only the worker's folder, a remote one nothing", () => {
+  assertEquals(
+    composeWorkerDir("file:///work/compose/src/code-mode/sandbox-worker.ts"),
+    "/work/compose/src/code-mode",
+  );
+  // A built checkout under a user's own `src` folder must not climb to it.
+  assertEquals(
+    composeWorkerDir(
+      "file:///Users/alice/src/compose-built/dist/code-mode/sandbox-worker.js",
+    ),
+    "/Users/alice/src/compose-built/dist/code-mode",
+  );
+  assertEquals(
+    composeWorkerDir("file:///work/my%20compose/code-mode/sandbox-worker.ts"),
+    "/work/my compose/code-mode",
+  );
+  assertEquals(
+    composeWorkerDir("https://jsr.io/@mcpview/compose/0.15.0/src/x.ts"),
+    null,
+  );
+});
+
+Deno.test("sandbox access: the engine file is granted by exact path, a missing install fails fast", async () => {
+  const root = Deno.makeTempDirSync();
+  try {
+    const remote = () => "https://jsr.io/@mcpview/compose/0.15.0/src/x.ts";
+    const error = await sandboxReadGrants(root, remote).catch((e) => e);
+    assert(error instanceof BenchError);
+    assertEquals(error.code, "BENCH_SANDBOX_NOT_FOUND");
+
+    const wasm =
+      `${root}/node_modules/.deno/@jitl+quickjs-wasmfile-release-sync@9.9.9/node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm`;
+    Deno.mkdirSync(wasm.slice(0, wasm.lastIndexOf("/")), { recursive: true });
+    Deno.writeFileSync(wasm, new Uint8Array([0, 97, 115, 109]));
+    // Another engine variant is not granted.
+    Deno.mkdirSync(
+      `${root}/node_modules/.deno/@jitl+quickjs-wasmfile-debug-sync@9.9.9`,
+      { recursive: true },
+    );
+    assertEquals(await sandboxReadGrants(root, remote), [wasm]);
+    assertEquals(
+      await sandboxReadGrants(
+        root,
+        () => "file:///work/compose/src/code-mode/sandbox-worker.ts",
+      ),
+      ["/work/compose/src/code-mode", wasm],
+    );
+  } finally {
+    Deno.removeSync(root, { recursive: true });
+  }
 });

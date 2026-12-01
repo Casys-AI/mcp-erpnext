@@ -8,6 +8,7 @@ import {
   buildEntries,
   collectJsrPackages,
   collectNodePackages,
+  collectShippedPackages,
   collectUiPackages,
   declaredLicense,
   DENO_MIT_LICENSE,
@@ -41,7 +42,10 @@ function codeOf(fn: () => unknown): string {
 const MIT =
   "MIT License\n\nCopyright (c) 2026 Someone\n\nPermission is hereby granted";
 
-/** Builds a throwaway repository with two viewers and a Node bundle. */
+/**
+ * Builds a throwaway repository with two viewers, the server bundle, the
+ * sandbox worker bundle and one file copied unbundled next to them.
+ */
 function fixture() {
   const root = Deno.makeTempDirSync();
   const write = (path: string, content: string) => {
@@ -67,6 +71,8 @@ function fixture() {
   pkg("src/ui", "@scope/kit", "1.2.3");
   pkg("dist-node", "hono", "4.0.0");
   pkg("dist-node", "preact", "10.0.0");
+  pkg("dist-node", "quickjs-emscripten-core", "0.32.0");
+  pkg("dist-node", "@jitl/quickjs-wasmfile-release-sync", "0.32.0");
   write(
     "src/ui/.build-meta/a-viewer.json",
     JSON.stringify({
@@ -99,6 +105,32 @@ function fixture() {
           },
         },
       },
+    }),
+  );
+  write(
+    "dist-node/esbuild-metafile-sandbox-worker.json",
+    JSON.stringify({
+      outputs: {
+        "bin/sandbox-worker.mjs": {
+          inputs: {
+            "node_modules/quickjs-emscripten-core/dist/index.mjs": {
+              bytesInOutput: 70,
+            },
+            "src/code-mode/sandbox-worker.ts": { bytesInOutput: 20 },
+          },
+        },
+      },
+    }),
+  );
+  write(
+    "dist-node/shipped-files.json",
+    JSON.stringify({
+      version: 1,
+      files: [{
+        file: "emscripten-module.wasm",
+        from:
+          "node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm",
+      }],
     }),
   );
   write("LICENSE", "MIT License\n\nCopyright (c) 2026 Casys AI\n\nRepo terms");
@@ -197,6 +229,86 @@ Deno.test("collectNodePackages keeps only inputs that reached the output", () =>
       codeOf(() => collectNodePackages(`${root}/missing.json`, root)),
       "META_MISSING",
     );
+  } finally {
+    Deno.removeSync(root, { recursive: true });
+  }
+});
+
+Deno.test("collectNodePackages reads every bundle, collectShippedPackages the copied files", () => {
+  const { root } = fixture();
+  try {
+    const base = `${root}/dist-node`;
+    const roots = collectNodePackages([
+      `${base}/esbuild-metafile.json`,
+      `${base}/esbuild-metafile-sandbox-worker.json`,
+    ], base);
+    assertEquals([...roots].sort(), [
+      `${base}/node_modules/hono`,
+      `${base}/node_modules/preact`,
+      `${base}/node_modules/quickjs-emscripten-core`,
+    ]);
+    assertEquals(
+      [...collectShippedPackages(`${base}/shipped-files.json`, base)],
+      [`${base}/node_modules/@jitl/quickjs-wasmfile-release-sync`],
+    );
+    // A bundle whose metafile is missing is an error, not an empty bundle.
+    assertEquals(
+      codeOf(() =>
+        collectNodePackages([
+          `${base}/esbuild-metafile.json`,
+          `${base}/absent.json`,
+        ], base)
+      ),
+      "META_MISSING",
+    );
+    assertEquals(
+      codeOf(() => collectShippedPackages(`${base}/absent.json`, base)),
+      "META_MISSING",
+    );
+  } finally {
+    Deno.removeSync(root, { recursive: true });
+  }
+});
+
+Deno.test("collectShippedPackages rejects a copied file that is not from an npm package", () => {
+  const { root, write } = fixture();
+  try {
+    const path = `${root}/dist-node/shipped-files.json`;
+    write(
+      "dist-node/shipped-files.json",
+      JSON.stringify({
+        version: 1,
+        files: [{ file: "engine.wasm", from: "vendor/engine.wasm" }],
+      }),
+    );
+    assertEquals(
+      codeOf(() => collectShippedPackages(path, `${root}/dist-node`)),
+      "SHIPPED_FILE_UNOWNED",
+    );
+    write("dist-node/shipped-files.json", JSON.stringify({ version: 2 }));
+    assertEquals(
+      codeOf(() => collectShippedPackages(path, `${root}/dist-node`)),
+      "META_INVALID",
+    );
+  } finally {
+    Deno.removeSync(root, { recursive: true });
+  }
+});
+
+Deno.test("run: a package only in the worker bundle or only shipped is noticed", () => {
+  const { root, write } = fixture();
+  try {
+    const report = run("write", root);
+    const text = Deno.readTextFileSync(`${root}/THIRD_PARTY_NOTICES.txt`);
+    assertStringIncludes(text, "quickjs-emscripten-core@0.32.0");
+    assertStringIncludes(text, "@jitl/quickjs-wasmfile-release-sync@0.32.0");
+    assertEquals(report.packages, { total: 5, ui: 2, node: 4 });
+    // Dropping the worker metafile or the shipped list is a failure, not a smaller notice.
+    Deno.removeSync(`${root}/dist-node/esbuild-metafile-sandbox-worker.json`);
+    assertEquals(codeOf(() => run("check", root)), "META_MISSING");
+    write("dist-node/esbuild-metafile-sandbox-worker.json", '{"outputs":{}}');
+    Deno.removeSync(`${root}/dist-node/shipped-files.json`);
+    assertEquals(codeOf(() => run("check", root)), "META_MISSING");
   } finally {
     Deno.removeSync(root, { recursive: true });
   }
@@ -339,7 +451,7 @@ Deno.test("run: --write then --check passes, drift is reported with recovery", (
   try {
     const written = run("write", root);
     assertEquals(written.changed, true);
-    assertEquals(written.packages, { total: 3, ui: 2, node: 2 });
+    assertEquals(written.packages, { total: 5, ui: 2, node: 4 });
     assertEquals(run("write", root).changed, false);
     assertEquals(run("check", root).changed, false);
 
@@ -747,7 +859,7 @@ Deno.test("run: vendored JSR packages are reported, then drift when a new one ap
     };
     write("dist-node/esbuild-metafile.json", metafileOf(inputs));
     const written = run("write", root);
-    assertEquals(written.packages, { total: 6, ui: 2, node: 5 });
+    assertEquals(written.packages, { total: 8, ui: 2, node: 7 });
     assertEquals(written.jsr_packages, [{
       package: "@std/yaml@1.3.0",
       license: "MIT",

@@ -990,7 +990,7 @@ Deno.test("a program that throws after two approved writes reports both, with th
   assert(error.message.includes("summary failed"));
 });
 
-Deno.test("an empty program passes schema validation and gets the coded PROGRAM_FAILED answer", async () => {
+Deno.test("an empty program passes schema validation and gets the coded INVALID_INPUT answer", async () => {
   const { tool, handler } = createCodeModeExecute({
     tools: [list, get],
     mountableResourceUris: [table, detail],
@@ -1002,7 +1002,7 @@ Deno.test("an empty program passes schema validation and gets the coded PROGRAM_
   for (const code of ["", "   "]) {
     const error = await assertRejects(async () => await handler({ code }));
     const parsed = parseToolInputError((error as Error).message);
-    assertEquals(parsed?.code, "PROGRAM_FAILED");
+    assertEquals(parsed?.code, "INVALID_INPUT");
     assert(parsed?.recovery);
   }
 });

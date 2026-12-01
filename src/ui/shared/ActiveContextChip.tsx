@@ -11,6 +11,7 @@ import {
   activeContextRemovalFocus,
 } from "./active-context-chip.ts";
 import type { SelectionState } from "./selection-projection.ts";
+import { CONTEXT_PINNED_STATUS_ID } from "./document/visual-row-props.ts";
 import { useT } from "./i18n-hook.ts";
 import { cx } from "./ui.tsx";
 
@@ -75,6 +76,8 @@ export function ActiveContextChip(
     onRemove,
     onRemoveGroup,
     onClear,
+    selectionMode = false,
+    onToggleSelectionMode,
     compact = false,
     popoverAlign = "end",
     class: klass,
@@ -92,6 +95,8 @@ export function ActiveContextChip(
       scopeKey: string,
     ) => unknown | Promise<unknown>;
     onClear: ContextMutation;
+    selectionMode?: boolean;
+    onToggleSelectionMode?: () => void;
     compact?: boolean;
     popoverAlign?: "start" | "end";
     class?: string;
@@ -127,6 +132,7 @@ export function ActiveContextChip(
     }
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
+      event.preventDefault();
       setOpen(false);
       triggerRef.current?.focus();
     }
@@ -201,18 +207,52 @@ export function ActiveContextChip(
     }
   };
 
+  const selectionToggleButton = onToggleSelectionMode
+    ? (
+      <button
+        type="button"
+        data-context-selection-toggle
+        aria-pressed={selectionMode}
+        title={selectionMode
+          ? t("context.active.select_done")
+          : t("context.active.select_mode_hint")}
+        onClick={onToggleSelectionMode}
+        class={cx(
+          "inline-flex h-7 shrink-0 items-center gap-1 rounded-chip border px-2 font-mono text-chip transition-colors",
+          "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
+          selectionMode
+            ? "border-accent-edge bg-accent/15 font-medium text-accent-text hover:bg-accent/20"
+            : "border-line bg-control/60 text-ink-muted hover:border-line-strong hover:text-ink",
+        )}
+      >
+        <span aria-hidden="true" class="text-[11px] leading-none">
+          {selectionMode ? "✓" : "☐"}
+        </span>
+        <span>
+          {selectionMode
+            ? t("context.active.select_done")
+            : t("context.active.select_mode")}
+        </span>
+      </button>
+    )
+    : null;
+
   return (
     <span
       data-context-slot
       ref={wrapperRef}
       aria-busy={pending || undefined}
       class={cx(
-        "relative flex h-8 w-full shrink-0 min-w-0 items-center",
+        "relative flex h-8 w-full shrink-0 min-w-0 items-center gap-1.5",
         popoverAlign === "start" ? "justify-start" : "justify-end",
         "font-mono text-chip text-ink-muted",
         klass,
       )}
     >
+      <span id={CONTEXT_PINNED_STATUS_ID} class="sr-only">
+        {t("context.active.pinned_status")}
+      </span>
+      {popoverAlign === "start" && selectionToggleButton}
       {hasContent && (
         <span
           data-context-chip
@@ -346,6 +386,7 @@ export function ActiveContextChip(
           )}
         </span>
       )}
+      {popoverAlign !== "start" && selectionToggleButton}
       {count > 1 && open && (
         <span
           id={popoverId}

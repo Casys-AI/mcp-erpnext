@@ -345,12 +345,21 @@ export const bn: Record<string, string> = {
   "message.send_error": "কথোপকথনে পাঠানো যায়নি",
   "context.active.partly_shared":
     "আংশিক শেয়ার করা হয়েছে ({total}টির মধ্যে {shared}টি)",
+  "context.active.details_shared": "বিবরণ শেয়ার করা হয়েছে",
+  "context.active.rows_selected": "{count}টি সারি · {doctype}",
+  "context.active.truncated_selection":
+    "নির্বাচিত প্রথম {included}টি (মোট {total}টি)",
   "context.active.label": "প্রসঙ্গ",
   "context.active.items": "সক্রিয় প্রসঙ্গ নির্বাচন",
   "context.active.attachment": "{name} · {size} · এই ফাইলটি মডেলে পাঠানো হবে",
   "context.active.select": "{label} সক্রিয় প্রসঙ্গে যোগ করুন",
   "context.active.clear": "{label} সক্রিয় প্রসঙ্গ থেকে সরান",
   "context.active.clear_all": "সব মুছুন",
+  "context.active.pinned_status": "সক্রিয় প্রসঙ্গে আছে",
+  "context.active.select_mode": "নির্বাচন",
+  "context.active.select_done": "সম্পন্ন",
+  "context.active.select_mode_hint":
+    "প্রসঙ্গের জন্য আইটেম নির্বাচন করুন (অথবা Cmd/Ctrl+ক্লিক)",
   "context.active.error": "প্রসঙ্গ হালনাগাদ হয়নি",
   "context.active.pending": "প্রসঙ্গ হালনাগাদ হচ্ছে…",
   "context.active.evicted": "সর্বোচ্চ ৮ · {label} সরানো হয়েছে",

@@ -6,6 +6,7 @@ export interface KanbanBadgeData {
 export interface KanbanMetricData {
   label: string;
   value: string;
+  isoDate?: string;
 }
 
 export interface KanbanColumnData {

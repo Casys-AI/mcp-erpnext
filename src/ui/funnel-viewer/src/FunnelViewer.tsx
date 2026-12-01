@@ -43,7 +43,9 @@ import {
   stageNavHint,
 } from "./funnel-nav.ts";
 import { ActiveContextChip } from "~/shared/ActiveContextChip.tsx";
+import { ContextToggleButton } from "~/shared/ContextToggleButton.tsx";
 import { DetailToggleButton } from "~/shared/DetailToggleButton.tsx";
+import { CONTEXT_PINNED_STATUS_ID } from "~/shared/document/visual-row-props.ts";
 import { useActiveContext } from "~/shared/useActiveContext.ts";
 import {
   DisclosureChevron,
@@ -97,6 +99,8 @@ interface FunnelChartProps {
   activeStage: string | null;
   onInspect: (label: string) => void;
   contextEnabled: boolean;
+  selectionMode: boolean;
+  onExitSelectionMode: () => void;
   isPinned: (stage: FunnelStage) => boolean;
   onTogglePin: (stage: FunnelStage) => void;
   onAddPins: (stages: readonly FunnelStage[]) => void;
@@ -112,6 +116,8 @@ function useFunnelGestures(
   const findStage = (id: string) =>
     chart.stages.find(({ label }) => label === id);
   return useVisualItemGestures<HTMLDivElement>({
+    selectionMode: chart.selectionMode,
+    onExitSelectionMode: chart.onExitSelectionMode,
     onActivate: (id) => {
       const stage = findStage(id);
       if (stage) activate(stage);
@@ -316,6 +322,7 @@ function WideFunnelChart(chart: FunnelChartProps) {
                   type="button"
                   class="flex w-full cursor-pointer flex-col justify-end gap-2 rounded-[3px] text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   data-visual-item={stage.label}
+                  data-visual-pinned={pinned ? "true" : undefined}
                   data-visual-selection-start={chart.contextEnabled
                     ? ""
                     : undefined}
@@ -326,7 +333,12 @@ function WideFunnelChart(chart: FunnelChartProps) {
                     ? t("interaction.detail.open", { label: summary })
                     : summary}
                   aria-current={isSelected || undefined}
-                  aria-pressed={chart.contextEnabled ? pinned : undefined}
+                  aria-describedby={pinned
+                    ? CONTEXT_PINNED_STATUS_ID
+                    : undefined}
+                  aria-pressed={chart.contextEnabled && chart.selectionMode
+                    ? pinned
+                    : undefined}
                 >
                   <span
                     style={{
@@ -526,6 +538,7 @@ function MobileFunnelChart(chart: FunnelChartProps & { touch: boolean }) {
                   minHeight: touch ? 44 : 36,
                 }}
                 data-visual-item={stage.label}
+                data-visual-pinned={pinned ? "true" : undefined}
                 data-visual-selection-start={chart.contextEnabled
                   ? ""
                   : undefined}
@@ -536,7 +549,10 @@ function MobileFunnelChart(chart: FunnelChartProps & { touch: boolean }) {
                   ? t("interaction.detail.open", { label: summary })
                   : summary}
                 aria-current={isSelected || undefined}
-                aria-pressed={chart.contextEnabled ? pinned : undefined}
+                aria-describedby={pinned ? CONTEXT_PINNED_STATUS_ID : undefined}
+                aria-pressed={chart.contextEnabled && chart.selectionMode
+                  ? pinned
+                  : undefined}
               >
                 <span class="flex min-w-0 items-center gap-1 font-mono text-[10.5px] uppercase text-ink-muted">
                   {opensDetail && <DisclosureChevron expanded={false} />}
@@ -690,6 +706,8 @@ function FunnelContent(
   const hostCapabilities = fixture ? undefined : app.getHostCapabilities();
   const documentContext: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
     activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
@@ -791,6 +809,8 @@ function FunnelContent(
     activeStage: inspected?.label ?? null,
     onInspect: (label) => setInspection({ root: rootKey, label }),
     contextEnabled: documentContext.supported,
+    selectionMode: Boolean(documentContext.selectionMode),
+    onExitSelectionMode: activeContext.exitSelectionMode,
     isPinned: (stage) =>
       activeContext.isSelected(funnelStageContext(data, stage)),
     onTogglePin: (stage) =>
@@ -952,6 +972,10 @@ function FunnelContent(
             failed={activeContext.failed}
             pending={activeContext.pending}
             evictedLabel={activeContext.evictedLabel}
+            selectionMode={activeContext.selectionMode}
+            onToggleSelectionMode={activeContext.supported
+              ? activeContext.toggleSelectionMode
+              : undefined}
             onRemove={(selection) => activeContext.remove(selection)}
             onClear={() => activeContext.clear()}
           />
@@ -993,16 +1017,28 @@ function FunnelContent(
           ? <WideFunnelChart key={rootKey} {...chart} />
           : <MobileFunnelChart key={rootKey} {...chart} touch={isMobile} />}
         {inspected && (
-          <div
-            role="status"
-            class="flex items-baseline gap-3 border-t border-line px-4 py-2 text-cell"
-          >
-            <strong>{inspected.label}</strong>
-            <span class="font-mono tabular-nums">{inspected.count}</span>
-            {inspected.value != null && inspected.value > 0 && (
-              <span class="font-mono tabular-nums text-ink-muted">
-                {funnelStageValueText(inspected.value, data.currency)}
-              </span>
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2 text-cell">
+            <span role="status" class="flex flex-wrap items-baseline gap-3">
+              <strong>{inspected.label}</strong>
+              <span class="font-mono tabular-nums">{inspected.count}</span>
+              {inspected.value != null && inspected.value > 0 && (
+                <span class="font-mono tabular-nums text-ink-muted">
+                  {funnelStageValueText(inspected.value, data.currency)}
+                </span>
+              )}
+            </span>
+            {documentContext.supported && (
+              <ContextToggleButton
+                compact
+                label={inspected.label}
+                pinned={activeContext.isSelected(
+                  funnelStageContext(data, inspected),
+                )}
+                onToggle={() =>
+                  void activeContext.toggle(
+                    funnelStageContext(data, inspected),
+                  )}
+              />
             )}
           </div>
         )}

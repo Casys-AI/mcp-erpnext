@@ -252,6 +252,8 @@ function ChartLevel({
       narrow={layout !== "wide"}
       caption={caption}
       contextEnabled={contextEnabled}
+      selectionMode={context?.selectionMode}
+      onExitSelectionMode={context?.exitSelectionMode}
       isPointSelected={contextEnabled
         ? (labelIndex, seriesIndex) => {
           const item = itemAt(labelIndex, seriesIndex);
@@ -505,6 +507,9 @@ function RecordDocumentLevel({
         )
         : undefined}
       actions={actions}
+      contextSupported={Boolean(context?.supported)}
+      selectionMode={context?.selectionMode}
+      onExitSelectionMode={context?.exitSelectionMode}
       contextTarget={contextTarget}
       renderChildRowActions={renderChildRowActions}
       renderChildRowContextTarget={renderChildRowContextTarget}

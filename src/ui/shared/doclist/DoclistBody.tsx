@@ -51,6 +51,7 @@ import {
 
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 const CANONICAL_READBACK_DELAY_MS = 1_500;
+const DETAIL_SCROLL_MARGIN_PX = 12;
 
 export function resolveRowId(
   row: Row,
@@ -152,6 +153,7 @@ export function DoclistBody(
   activeRowIdRef.current = expandedId;
   const mountedRef = useRef(true);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const userInteractedRef = useRef(false);
   useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -461,21 +463,55 @@ export function DoclistBody(
   // asynchrone le premier passage vise le squelette (144 px) ; quand
   // l'enveloppe arrive, `id` ne change pas, il faut un second scroll.
   useEffect(() => {
-    if (expanded.id === null) return;
+    if (expanded.id === null) {
+      userInteractedRef.current = false;
+      return;
+    }
+    userInteractedRef.current = false;
     const panel = document.getElementById(doclistDetailPanelId(expanded.id));
     const scroller = scrollerRef.current;
     if (!panel || !scroller) return;
     const still = typeof matchMedia === "function" &&
       matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const delta = nearestScrollDelta(
-      scroller.getBoundingClientRect(),
-      panel.getBoundingClientRect(),
-    );
-    if (delta === 0) return;
-    scroller.scrollTo({
-      top: scroller.scrollTop + delta,
-      behavior: still ? "auto" : "smooth",
-    });
+    const scrollNearest = () => {
+      if (userInteractedRef.current) return;
+      const delta = nearestScrollDelta(
+        scroller.getBoundingClientRect(),
+        panel.getBoundingClientRect(),
+        DETAIL_SCROLL_MARGIN_PX,
+      );
+      if (delta === 0) return;
+      scroller.scrollTo({
+        top: scroller.scrollTop + delta,
+        behavior: still ? "auto" : "smooth",
+      });
+    };
+    scrollNearest();
+    const markInteracted = () => {
+      userInteractedRef.current = true;
+    };
+    scroller.addEventListener("wheel", markInteracted, { passive: true });
+    scroller.addEventListener("touchstart", markInteracted, { passive: true });
+    scroller.addEventListener("pointerdown", markInteracted, { passive: true });
+    let lastHeight = panel.getBoundingClientRect().height;
+    const observer = typeof ResizeObserver === "function"
+      ? new ResizeObserver(() => {
+        const nextHeight = panel.getBoundingClientRect().height;
+        if (nextHeight <= lastHeight) {
+          lastHeight = nextHeight;
+          return;
+        }
+        lastHeight = nextHeight;
+        scrollNearest();
+      })
+      : undefined;
+    observer?.observe(panel);
+    return () => {
+      scroller.removeEventListener("wheel", markInteracted);
+      scroller.removeEventListener("touchstart", markInteracted);
+      scroller.removeEventListener("pointerdown", markInteracted);
+      observer?.disconnect();
+    };
   }, [expanded.id, expanded.loading]);
 
   function rowInteractionTarget(
@@ -787,31 +823,35 @@ export function DoclistBody(
           ref={scrollerRef}
           class="scroll-slim min-h-0 flex-1 overflow-y-auto"
         >
-          <DoclistTable
-            columns={list.tableColumns}
-            rows={list.pageRows}
-            rowId={(row, index) =>
-              resolveRowId(row, payloadRowAction, String(index))}
-            selectedId={expandedId}
-            isFollowed={following && invoiceSelection
-              ? (row) => {
-                const invoice = invoiceSelectionRef(data.doctype, row);
-                return invoice !== null && invoiceSelection.isOpen(invoice);
-              }
-              : undefined}
-            struckId={stale?.subject ?? null}
-            sortKey={list.sortKey}
-            sortDir={list.sortDir}
-            onSort={(key) => {
-              cancelFollow?.();
-              list.handleSort(key);
-            }}
-            interactionTarget={rowInteractionTarget}
-            selection={selection}
-            layout={layout}
-            amountKey={list.amountKey}
-            detail={inlineDetail}
-          />
+          <div class={inspecting ? "pb-3" : undefined}>
+            <DoclistTable
+              columns={list.tableColumns}
+              rows={list.pageRows}
+              rowId={(row, index) =>
+                resolveRowId(row, payloadRowAction, String(index))}
+              selectedId={expandedId}
+              isFollowed={following && invoiceSelection
+                ? (row) => {
+                  const invoice = invoiceSelectionRef(data.doctype, row);
+                  return invoice !== null && invoiceSelection.isOpen(invoice);
+                }
+                : undefined}
+              struckId={stale?.subject ?? null}
+              sortKey={list.sortKey}
+              sortDir={list.sortDir}
+              onSort={(key) => {
+                cancelFollow?.();
+                list.handleSort(key);
+              }}
+              interactionTarget={rowInteractionTarget}
+              selection={selection}
+              selectionMode={context?.selectionMode}
+              onExitSelectionMode={context?.exitSelectionMode}
+              layout={layout}
+              amountKey={list.amountKey}
+              detail={inlineDetail}
+            />
+          </div>
         </div>
         {list.amountTotal !== null && (
           <TotalRow

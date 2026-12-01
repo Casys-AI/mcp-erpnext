@@ -569,6 +569,9 @@ function InlineDocument({
           )
           : undefined}
         actions={actions}
+        contextSupported={Boolean(context?.supported)}
+        selectionMode={context?.selectionMode}
+        onExitSelectionMode={context?.exitSelectionMode}
         scrollMode={embedded ? "flow" : "contained"}
         renderChildRowActions={renderChildRowActions}
         childRowActionsPlacement={embedded ? "visible" : "disclosure"}

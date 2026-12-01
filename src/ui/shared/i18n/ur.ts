@@ -358,6 +358,10 @@ export const ur: Record<string, string> = {
   "message.send_error": "گفتگو میں نہیں بھیجا جا سکا",
   "context.active.partly_shared":
     "جزوی طور پر شیئر ہوا (کل {total} میں سے {shared})",
+  "context.active.details_shared": "تفصیلات شیئر کی گئیں",
+  "context.active.rows_selected": "{count} قطاریں · {doctype}",
+  "context.active.truncated_selection":
+    "منتخب میں سے پہلے {included} (کل {total})",
   "context.active.label": "سیاق",
   "context.active.items": "فعال سیاق کے انتخابات",
   "context.active.attachment":
@@ -365,6 +369,11 @@ export const ur: Record<string, string> = {
   "context.active.select": "{label} فعال سیاق میں شامل کریں",
   "context.active.clear": "{label} فعال سیاق سے ہٹائیں",
   "context.active.clear_all": "سب صاف کریں",
+  "context.active.pinned_status": "فعال سیاق میں شامل ہے",
+  "context.active.select_mode": "منتخب کریں",
+  "context.active.select_done": "مکمل",
+  "context.active.select_mode_hint":
+    "سیاق کے لیے آئٹمز منتخب کریں (یا Cmd/Ctrl+کلک)",
   "context.active.error": "سیاق اپ ڈیٹ نہیں ہوا",
   "context.active.pending": "سیاق اپ ڈیٹ ہو رہا ہے…",
   "context.active.evicted": "زیادہ سے زیادہ 8 · {label} ہٹایا گیا",

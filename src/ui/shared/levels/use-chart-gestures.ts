@@ -6,6 +6,8 @@ export function useChartGestures<T extends HTMLElement>(
 ) {
   return useVisualItemGestures<T>({
     ...options,
+    selectionMode: options.selectionMode,
+    onExitSelectionMode: options.onExitSelectionMode,
     intersectsItem: chartMarkIntersects,
     getItemBounds: (item) =>
       item.hasAttribute("data-chart-no-range")

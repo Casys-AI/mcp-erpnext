@@ -11,6 +11,7 @@ import {
   removeSelectionGroup,
   removeSelectionGroupMembers,
   removeSelectionItem,
+  selectionGroupChipSummary,
   type SelectionGroupConfig,
   type SelectionGroupMemberInput,
   selectionGroupSummary,
@@ -97,6 +98,11 @@ Deno.test("group summary : expanded groups share their date and amount summary",
     selectionGroupSummary(state.groups[0]),
     "2 Sales Invoice · 2026-01-01–2026-03-31 · 100–200 EUR",
   );
+  assertEquals(
+    selectionGroupChipSummary(state.groups[0]),
+    "2026-01-01–2026-03-31 · 100–200 EUR",
+  );
+  assertEquals(selectionGroupChipSummary(group(1).groups[0]), undefined);
 });
 Deno.test("projectSelection : paliers 1, 2, 3, 4 et 8, groupe 8 puis 9", () => {
   for (const count of [1, 2, 3, 4, 8]) {

@@ -57,6 +57,9 @@ Deno.test("issue kanban adapter - maps issues to normalized cards", () => {
       priority: "High",
       customer: "Acme Corp",
       raised_by: "alice@example.com",
+      resolution_by: "2026-12-04 09:30:00",
+      opening_date: "2026-11-27",
+      resolution_date: "2026-12-01",
     },
   ]);
 
@@ -66,7 +69,12 @@ Deno.test("issue kanban adapter - maps issues to normalized cards", () => {
   assertEquals(cards[0].subtitle, "Acme Corp");
   assertEquals(cards[0].columnId, "on-hold");
   assertEquals(cards[0].badges?.[0].label, "High");
-  assertEquals(cards[0].metrics?.[0].value, "alice@example.com");
+  assertEquals(cards[0].metrics, [
+    { label: "Raised By", value: "alice@example.com" },
+    { label: "SLA", value: "Dec 4", isoDate: "2026-12-04" },
+    { label: "Opened", value: "Nov 27", isoDate: "2026-11-27" },
+    { label: "Resolved", value: "Dec 1", isoDate: "2026-12-01" },
+  ]);
 });
 
 Deno.test("issue kanban adapter - executes an allowed move through Issue update", async () => {

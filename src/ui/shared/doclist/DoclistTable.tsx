@@ -22,6 +22,7 @@ import {
   toneForStatus,
 } from "~/shared/status";
 import { type ComponentChildren, Fragment } from "preact";
+import { useEffect, useRef } from "preact/hooks";
 import { DisclosureChevron } from "@mcpview/components/preact/controls";
 import type { ContextInteractionTarget } from "~/shared/document/context-interaction";
 import { useVisualItemGestures } from "@mcpview/components/preact/controls";
@@ -32,7 +33,10 @@ import { formatCell, isStatusField } from "./helpers";
 import { pickNarrowColumns, shortenId } from "./columns";
 import { StatusCell } from "./StatusCell";
 import { doclistRowEvents } from "./selection.ts";
-import { getBrowserPlatform } from "~/shared/platform.ts";
+import {
+  getBrowserPlatform,
+  isMacControlClickEcho,
+} from "~/shared/platform.ts";
 import type { SortDir } from "./types";
 
 export interface DoclistColumn {
@@ -45,6 +49,7 @@ interface RowShape {
   id: string;
   row: Record<string, unknown>;
   selected: boolean;
+  followed: boolean;
   open: boolean;
   interactionTarget?: ContextInteractionTarget;
   tone: Tone;
@@ -66,6 +71,8 @@ interface CommonProps {
   /** Détail accordéon inséré immédiatement sous la ligne sélectionnée. */
   detail?: ComponentChildren;
   selection?: DoclistSelectionControls;
+  selectionMode?: boolean;
+  onExitSelectionMode?: () => void;
 }
 
 interface DoclistSelectionControls {
@@ -83,6 +90,7 @@ interface DoclistSelectionControls {
 type ModeProps = CommonProps & {
   shape: (row: Record<string, unknown>, index: number) => RowShape;
   amountKey?: string;
+  onMacControlMenu?: () => void;
 };
 
 export function DoclistTable(
@@ -97,11 +105,43 @@ export function DoclistTable(
     },
 ) {
   const t = useT();
+  const outerRef = useRef<HTMLDivElement>(null);
+  const macCtrlMenuEchoRef = useRef(false);
+  useEffect(() => {
+    const outer = outerRef.current;
+    if (!outer) return;
+    const clearMacCtrlEcho = () => {
+      macCtrlMenuEchoRef.current = false;
+    };
+    const onClickCapture = (event: MouseEvent) => {
+      if (
+        macCtrlMenuEchoRef.current &&
+        isMacControlClickEcho(event, getBrowserPlatform())
+      ) {
+        macCtrlMenuEchoRef.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    const opts = { capture: true } as const;
+    outer.addEventListener("pointerdown", clearMacCtrlEcho, opts);
+    outer.addEventListener("mousedown", clearMacCtrlEcho, opts);
+    outer.addEventListener("keydown", clearMacCtrlEcho, opts);
+    outer.addEventListener("click", onClickCapture, opts);
+    return () => {
+      outer.removeEventListener("pointerdown", clearMacCtrlEcho, opts);
+      outer.removeEventListener("mousedown", clearMacCtrlEcho, opts);
+      outer.removeEventListener("keydown", clearMacCtrlEcho, opts);
+      outer.removeEventListener("click", onClickCapture, opts);
+    };
+  }, []);
   const rowsById = new Map(common.rows.map((row, index) => [
     common.rowId(row, index),
     { row, index },
   ]));
   const visualItemsRef = useVisualItemGestures({
+    selectionMode: common.selectionMode,
+    onExitSelectionMode: common.onExitSelectionMode,
     onActivate: (id) => {
       const entry = rowsById.get(id);
       if (entry) {
@@ -124,11 +164,14 @@ export function DoclistTable(
   const statusKey = common.columns.find((c) => isStatusField(c.id))?.id;
   const shape = (row: Record<string, unknown>, index: number): RowShape => {
     const id = common.rowId(row, index);
+    const selected = common.selectedId === id;
+    const followed = Boolean(common.isFollowed?.(row));
     return {
       id,
       row,
-      selected: common.selectedId === id,
-      open: common.selectedId === id || Boolean(common.isFollowed?.(row)),
+      selected,
+      followed,
+      open: selected || followed,
       interactionTarget: common.interactionTarget?.(row, index),
       struck: common.struckId === id,
       tone: statusKey ? toneForStatus(String(row[statusKey] ?? "")) : "neutral",
@@ -139,61 +182,113 @@ export function DoclistTable(
     ...common,
     shape,
     amountKey,
+    onMacControlMenu: () => {
+      macCtrlMenuEchoRef.current = true;
+    },
   };
   return (
-    <div
-      ref={visualItemsRef}
-      data-visual-selection-surface={common.selection ? "" : undefined}
-      class={common.selection ? "touch-pan-y" : undefined}
-    >
-      {layout === "mobile"
-        ? <CompactTable {...props} />
-        : layout === "panel"
-        ? <StackedList {...props} />
-        : (
-          <WideTable
-            {...props}
-            statusKey={statusKey}
-            sortKey={sortKey}
-            sortDir={sortDir}
-            onSort={onSort}
-          />
+    <div ref={outerRef}>
+      <div
+        ref={visualItemsRef}
+        data-visual-selection-surface={common.selection ? "" : undefined}
+        class={common.selection ? "touch-pan-y" : undefined}
+      >
+        {layout === "mobile"
+          ? <CompactTable {...props} />
+          : layout === "panel"
+          ? <StackedList {...props} />
+          : (
+            <WideTable
+              {...props}
+              statusKey={statusKey}
+              sortKey={sortKey}
+              sortDir={sortDir}
+              onSort={onSort}
+            />
+          )}
+        {common.rows.length === 0 && (
+          <p class="px-4 py-10 text-center text-data text-ink-muted">
+            {t("doclist.table.no_match")}
+          </p>
         )}
-      {common.rows.length === 0 && (
-        <p class="px-4 py-10 text-center text-data text-ink-muted">
-          {t("doclist.table.no_match")}
-        </p>
-      )}
+      </div>
     </div>
   );
 }
 
+/**
+ * `pinned` est lu une fois par ligne, dans la sélection (`pressedFor`), et sert
+ * à la fois aux attributs du kit et au contour `data-mcp-view-context-row`.
+ */
 function rowInteractionProps(
   target: ContextInteractionTarget | undefined,
   id: string,
   row: Record<string, unknown>,
   index: number,
+  pinned: boolean | "mixed" | undefined,
   selection: DoclistSelectionControls | undefined,
+  selectionMode = false,
+  onMacControlMenu?: () => void,
 ) {
+  let inContextMenu = false;
+  const events = doclistRowEvents({
+    platform: getBrowserPlatform(),
+    onToggle: selection
+      ? (shiftKey) => {
+        if (inContextMenu) onMacControlMenu?.();
+        selection.onToggle(row, index, shiftKey);
+      }
+      : undefined,
+  });
   return {
-    ...visualRowProps(id, target, selection?.pressedFor(id)),
-    ...doclistRowEvents({
-      platform: getBrowserPlatform(),
-      onToggle: selection
-        ? (shiftKey) => selection.onToggle(row, index, shiftKey)
-        : undefined,
-    }),
+    ...visualRowProps(id, target, pinned, pinned !== undefined, selectionMode),
+    ...events,
+    onContextMenu: (event: Parameters<typeof events.onContextMenu>[0]) => {
+      inContextMenu = true;
+      try {
+        events.onContextMenu(event);
+      } finally {
+        inContextMenu = false;
+      }
+    },
   };
 }
 
-function RowIdentity({ interactive, open, children }: {
+function LateralIndicator({ active }: { active: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 16 16"
+      width="16"
+      height="16"
+      class={active
+        ? "shrink-0 text-accent rtl:rotate-180"
+        : "shrink-0 text-ink-faint rtl:rotate-180"}
+      fill="none"
+      stroke="currentColor"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      stroke-width="1.5"
+    >
+      <path d="M3.5 8h9m-3.5-3.5L12.5 8 9 11.5" />
+    </svg>
+  );
+}
+
+function RowIdentity({ interactive, expanded, lateral, followed, children }: {
   interactive: boolean;
-  open: boolean;
+  expanded: boolean;
+  lateral: boolean;
+  followed: boolean;
   children: ComponentChildren;
 }) {
   return (
     <span class="inline-flex max-w-full items-center gap-1 align-middle">
-      {interactive && <DisclosureChevron expanded={open} />}
+      {interactive &&
+        (lateral
+          ? <LateralIndicator active={followed} />
+          : <DisclosureChevron expanded={expanded} />)}
       <span class="min-w-0 truncate">{children}</span>
     </span>
   );
@@ -282,6 +377,8 @@ function WideTable(
     onSort,
     detail,
     selection,
+    selectionMode,
+    onMacControlMenu,
   }:
     & ModeProps
     & {
@@ -292,191 +389,236 @@ function WideTable(
     },
 ) {
   return (
-    <table class="w-full table-auto border-collapse">
-      <thead>
-        <tr class="bg-sunken">
-          {columns.map((column, index) => {
-            const { compact, endAligned } = wideColumnLayout(
-              column,
-              index === 0,
-            );
-            return (
-              <th
-                key={column.id}
-                scope="col"
-                aria-sort={sortKey === column.id
-                  ? (sortDir === "desc" ? "descending" : "ascending")
-                  : "none"}
-                class={[
-                  "border-b border-line py-[7px] font-normal",
-                  index === 0 ? "pl-4 pr-3.5" : "px-3.5",
-                  compact && "w-px",
-                  endAligned ? "text-right" : "text-left",
-                ].join(" ")}
-              >
-                <button
-                  type="button"
-                  onClick={() => onSort(column.id)}
-                  class={`w-max max-w-[min(28ch,15vw)] [overflow-wrap:anywhere] [text-align:inherit] font-mono text-micro uppercase tracking-label transition-colors hover:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                    sortKey === column.id ? "text-accent" : "text-ink-faint"
-                  }`}
+    <div class="doclist-table-wrap">
+      <table class="w-full table-auto border-collapse">
+        <thead>
+          <tr class="bg-sunken">
+            {columns.map((column, index) => {
+              const { compact, endAligned } = wideColumnLayout(
+                column,
+                index === 0,
+              );
+              return (
+                <th
+                  key={column.id}
+                  scope="col"
+                  data-col-priority={index >= 4 ? "low" : undefined}
+                  aria-sort={sortKey === column.id
+                    ? (sortDir === "desc" ? "descending" : "ascending")
+                    : "none"}
+                  class={[
+                    "border-b border-line py-[7px] font-normal",
+                    index === 0 ? "pl-4 pr-3.5" : "px-3.5",
+                    compact && "w-px",
+                    endAligned ? "text-right" : "text-left",
+                  ].join(" ")}
                 >
-                  {column.label}
-                  {sortKey === column.id && (
-                    <svg
-                      aria-hidden="true"
-                      width="7"
-                      height="5"
-                      viewBox="0 0 7 5"
-                      fill="none"
-                      class="ml-1 inline-block text-accent"
-                    >
-                      {sortDir === "asc"
-                        ? (
-                          <path
-                            d="M1 4L3.5 1L6 4"
-                            stroke="currentColor"
-                            stroke-width="1.5"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                          />
-                        )
-                        : (
-                          <path
-                            d="M1 1L3.5 4L6 1"
-                            stroke="currentColor"
-                            stroke-width="1.5"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                          />
-                        )}
-                    </svg>
-                  )}
-                </button>
-              </th>
-            );
-          })}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((raw, index) => {
-          const { id, row, selected, open, interactionTarget, tone, struck } =
-            shape(
+                  <button
+                    type="button"
+                    onClick={() => onSort(column.id)}
+                    class={`w-max max-w-[min(28ch,15vw)] [overflow-wrap:anywhere] [text-align:inherit] font-mono text-micro uppercase tracking-label transition-colors hover:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                      sortKey === column.id ? "text-accent" : "text-ink-faint"
+                    }`}
+                  >
+                    {column.label}
+                    {sortKey === column.id && (
+                      <svg
+                        aria-hidden="true"
+                        width="7"
+                        height="5"
+                        viewBox="0 0 7 5"
+                        fill="none"
+                        class="ml-1 inline-block text-accent"
+                      >
+                        {sortDir === "asc"
+                          ? (
+                            <path
+                              d="M1 4L3.5 1L6 4"
+                              stroke="currentColor"
+                              stroke-width="1.5"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                            />
+                          )
+                          : (
+                            <path
+                              d="M1 1L3.5 4L6 1"
+                              stroke="currentColor"
+                              stroke-width="1.5"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                            />
+                          )}
+                      </svg>
+                    )}
+                  </button>
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((raw, index) => {
+            const {
+              id,
+              row,
+              selected,
+              followed,
+              open,
+              interactionTarget,
+              tone,
+              struck,
+            } = shape(
               raw,
               index,
             );
-          const interactive = Boolean(interactionTarget);
-          const {
-            role,
-            tabIndex,
-            "aria-pressed": pressed,
-            "aria-label": label,
-            "aria-keyshortcuts": shortcuts,
-            "aria-expanded": expanded,
-            "aria-controls": controls,
-            ...pointerProps
-          } = rowInteractionProps(interactionTarget, id, raw, index, selection);
-          return (
-            <Fragment key={id}>
-              <tr
-                class={`border-b border-line-soft [@media(pointer:coarse)]:h-11 ${
-                  rowClasses(open, interactive, struck)
-                }`}
-                {...pointerProps}
-                data-mcp-view-context-row={pressed ? "selected" : "idle"}
-                aria-current={open || undefined}
-              >
-                {columns.map((column, columnIndex) => {
-                  const value = row[column.id];
-                  const isFirst = columnIndex === 0;
-                  const isLast = columnIndex === columns.length - 1;
-                  const { compact, endAligned } = wideColumnLayout(
-                    column,
-                    isFirst,
-                  );
-                  const cell =
-                    statusKey === column.id && typeof value === "string"
-                      ? <StatusCell value={value} />
-                      : value == null
-                      ? <span class="text-ink-ghost">—</span>
-                      : isFirst
-                      ? shortenId(formatCell(value))
-                      : formatCell(value);
-                  return (
-                    <td
-                      key={column.id}
-                      class={[
-                        "py-2",
-                        // Le liseré occupe 2 px du padding gauche de la 1re cellule.
-                        isFirst
-                          ? `border-l-2 ${TONE_RULE[tone]} pl-[14px] pr-3.5`
-                          : "px-3.5",
-                        // Et le bord de sélection 2 px de la dernière : sur <tr>
-                        // il ne se peindrait pas en border-collapse.
-                        isLast &&
-                        selectionEdge(
-                          open,
-                          interactive,
-                        ),
-                        endAligned && "text-right font-mono tabular-nums",
-                        isFirst ? "font-mono text-data" : "text-cell",
-                        // La première cellule (ID) est en accent-text quand la ligne
-                        // est sélectionnée : elle sert d'ancre visuelle. Les autres
-                        // cellules restent en text-ink (légèrement plus clair).
-                        isFirst && open
-                          ? "text-accent-text"
-                          : open
-                          ? "text-ink"
-                          : "text-ink-2",
-                      ].filter(Boolean).join(" ")}
-                    >
-                      <div
-                        class={compact
-                          ? "max-w-[22ch] truncate"
-                          : "[contain:inline-size]"}
+            const interactive = Boolean(interactionTarget);
+            const lateral = interactive &&
+              interactionTarget?.expanded === undefined;
+            // Lu une fois dans la sélection, pas dans `aria-pressed` : hors mode
+            // sélection, une ligne qui ouvre un détail porte `data-visual-pinned`
+            // et `aria-describedby`. Le contour vient donc de `pinned`, jamais
+            // de `aria-pressed`.
+            const pinned = selection?.pressedFor(id);
+            const {
+              role,
+              tabIndex,
+              "aria-pressed": pressed,
+              // Le texte « dans le contexte » se lit sur le bouton, pas sur la <tr>.
+              "aria-describedby": describedBy,
+              "aria-label": label,
+              "aria-keyshortcuts": shortcuts,
+              "aria-expanded": expanded,
+              "aria-controls": controls,
+              ...pointerProps
+            } = rowInteractionProps(
+              interactionTarget,
+              id,
+              raw,
+              index,
+              pinned,
+              selection,
+              selectionMode,
+              onMacControlMenu,
+            );
+            return (
+              <Fragment key={id}>
+                <tr
+                  class={`border-b border-line-soft [@media(pointer:coarse)]:h-11 ${
+                    rowClasses(open, interactive, struck)
+                  }`}
+                  {...pointerProps}
+                  data-mcp-view-context-row={pinned ? "selected" : "idle"}
+                  aria-current={open || undefined}
+                >
+                  {columns.map((column, columnIndex) => {
+                    const value = row[column.id];
+                    const isFirst = columnIndex === 0;
+                    const isLast = columnIndex === columns.length - 1;
+                    const isNarrowLast = columnIndex === 3 &&
+                      columns.length > 4;
+                    const { compact, endAligned } = wideColumnLayout(
+                      column,
+                      isFirst,
+                    );
+                    const cell =
+                      statusKey === column.id && typeof value === "string"
+                        ? <StatusCell value={value} />
+                        : value == null
+                        ? <span class="text-ink-ghost">—</span>
+                        : isFirst
+                        ? shortenId(formatCell(value))
+                        : formatCell(value);
+                    return (
+                      <td
+                        key={column.id}
+                        data-col-priority={columnIndex >= 4 ? "low" : undefined}
+                        data-narrow-last={isNarrowLast
+                          ? (open
+                            ? "selected"
+                            : interactive
+                            ? "interactive"
+                            : "idle")
+                          : undefined}
+                        class={[
+                          "py-2",
+                          // Le liseré occupe 2 px du padding gauche de la 1re cellule.
+                          isFirst
+                            ? `border-l-2 ${TONE_RULE[tone]} pl-[14px] pr-3.5`
+                            : "px-3.5",
+                          // Et le bord de sélection 2 px de la dernière : sur <tr>
+                          // il ne se peindrait pas en border-collapse.
+                          isLast &&
+                          selectionEdge(
+                            open,
+                            interactive,
+                          ),
+                          endAligned && "text-right font-mono tabular-nums",
+                          isFirst ? "font-mono text-data" : "text-cell",
+                          // La première cellule (ID) est en accent-text quand la ligne
+                          // est sélectionnée : elle sert d'ancre visuelle. Les autres
+                          // cellules restent en text-ink (légèrement plus clair).
+                          isFirst && open
+                            ? "text-accent-text"
+                            : open
+                            ? "text-ink"
+                            : "text-ink-2",
+                        ].filter(Boolean).join(" ")}
                       >
-                        {isFirst
-                          ? (
-                            <span
-                              role={role}
-                              tabIndex={tabIndex}
-                              aria-pressed={pressed}
-                              aria-label={label}
-                              aria-keyshortcuts={shortcuts}
-                              aria-expanded={expanded}
-                              aria-controls={controls}
-                              data-visual-activate
-                              class="inline-block max-w-full rounded-sm focus-visible:outline-2 focus-visible:outline-accent"
-                            >
-                              <RowIdentity
-                                interactive={interactive}
-                                open={open}
+                        <div
+                          class={isFirst
+                            ? "min-w-[140px] max-w-[26ch]"
+                            : compact
+                            ? "max-w-[22ch] truncate"
+                            : "[contain:inline-size]"}
+                        >
+                          {isFirst
+                            ? (
+                              <span
+                                role={role}
+                                tabIndex={tabIndex}
+                                aria-pressed={pressed}
+                                aria-describedby={describedBy}
+                                aria-label={label}
+                                aria-keyshortcuts={shortcuts}
+                                aria-expanded={expanded}
+                                aria-controls={controls}
+                                aria-current={followed ? "true" : undefined}
+                                data-visual-activate
+                                class="inline-block max-w-full rounded-sm focus-visible:outline-2 focus-visible:outline-accent"
                               >
-                                {cell}
-                              </RowIdentity>
-                            </span>
-                          )
-                          : <span class="block truncate">{cell}</span>}
-                      </div>
-                    </td>
-                  );
-                })}
-              </tr>
-              {selected && detail && (
-                <tr>
-                  <td
-                    class="p-0"
-                    colSpan={columns.length}
-                  >
-                    {detail}
-                  </td>
+                                <RowIdentity
+                                  interactive={interactive}
+                                  expanded={selected}
+                                  lateral={lateral}
+                                  followed={followed}
+                                >
+                                  {cell}
+                                </RowIdentity>
+                              </span>
+                            )
+                            : <span class="block truncate">{cell}</span>}
+                        </div>
+                      </td>
+                    );
+                  })}
                 </tr>
-              )}
-            </Fragment>
-          );
-        })}
-      </tbody>
-    </table>
+                {selected && detail && (
+                  <tr>
+                    <td
+                      class="p-0"
+                      colSpan={columns.length}
+                    >
+                      {detail}
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -507,6 +649,8 @@ function CompactTable(
     amountKey,
     detail,
     selection,
+    selectionMode,
+    onMacControlMenu,
   }: ModeProps,
 ) {
   const t = useT();
@@ -552,12 +696,23 @@ function CompactTable(
 
       <ul>
         {rows.map((raw, index) => {
-          const { id, row, selected, open, interactionTarget, tone, struck } =
-            shape(
-              raw,
-              index,
-            );
+          const {
+            id,
+            row,
+            selected,
+            followed,
+            open,
+            interactionTarget,
+            tone,
+            struck,
+          } = shape(
+            raw,
+            index,
+          );
           const interactive = Boolean(interactionTarget);
+          const lateral = interactive &&
+            interactionTarget?.expanded === undefined;
+          const pinned = selection?.pressedFor(id);
           const trailingValue = trailingIsAmount
             ? dueValue(row, amountKey)
             : trailingKey
@@ -567,9 +722,7 @@ function CompactTable(
           return (
             <li
               key={id}
-              data-mcp-view-context-row={selection?.pressedFor(id)
-                ? "selected"
-                : "idle"}
+              data-mcp-view-context-row={pinned ? "selected" : "idle"}
               data-mcp-view-context-row-break={selected && detail
                 ? ""
                 : undefined}
@@ -596,16 +749,24 @@ function CompactTable(
                     id,
                     raw,
                     index,
+                    pinned,
                     selection,
+                    selectionMode,
+                    onMacControlMenu,
                   )}
-                  aria-current={open || undefined}
+                  aria-current={followed ? "true" : open || undefined}
                 >
                   <span
                     class={`min-w-0 truncate font-mono text-data ${
                       open ? "text-accent-text" : "text-ink-2"
                     }`}
                   >
-                    <RowIdentity interactive={interactive} open={open}>
+                    <RowIdentity
+                      interactive={interactive}
+                      expanded={selected}
+                      lateral={lateral}
+                      followed={followed}
+                    >
                       {idKey ? shortenId(formatCell(row[idKey]), 10, 1) : ""}
                     </RowIdentity>
                   </span>
@@ -657,6 +818,8 @@ function StackedList(
     amountKey,
     detail,
     selection,
+    selectionMode,
+    onMacControlMenu,
   }: ModeProps,
 ) {
   const { idKey, labelKey, trailingKey } = pickNarrowColumns(
@@ -671,12 +834,23 @@ function StackedList(
     <>
       <ul class="flex flex-col">
         {rows.map((raw, index) => {
-          const { id, row, selected, open, interactionTarget, tone, struck } =
-            shape(
-              raw,
-              index,
-            );
+          const {
+            id,
+            row,
+            selected,
+            followed,
+            open,
+            interactionTarget,
+            tone,
+            struck,
+          } = shape(
+            raw,
+            index,
+          );
           const interactive = Boolean(interactionTarget);
+          const lateral = interactive &&
+            interactionTarget?.expanded === undefined;
+          const pinned = selection?.pressedFor(id);
           const trailingValue = trailingIsAmount
             ? dueValue(row, amountKey)
             : trailingKey
@@ -686,9 +860,7 @@ function StackedList(
           return (
             <li
               key={id}
-              data-mcp-view-context-row={selection?.pressedFor(id)
-                ? "selected"
-                : "idle"}
+              data-mcp-view-context-row={pinned ? "selected" : "idle"}
               data-mcp-view-context-row-break={selected && detail
                 ? ""
                 : undefined}
@@ -714,9 +886,12 @@ function StackedList(
                     id,
                     raw,
                     index,
+                    pinned,
                     selection,
+                    selectionMode,
+                    onMacControlMenu,
                   )}
-                  aria-current={open || undefined}
+                  aria-current={followed ? "true" : open || undefined}
                 >
                   <div class="flex min-w-0 flex-col gap-px">
                     <span
@@ -724,7 +899,12 @@ function StackedList(
                         open ? "text-accent-text" : "text-ink-2"
                       }`}
                     >
-                      <RowIdentity interactive={interactive} open={open}>
+                      <RowIdentity
+                        interactive={interactive}
+                        expanded={selected}
+                        lateral={lateral}
+                        followed={followed}
+                      >
                         {idKey ? shortenId(formatCell(row[idKey])) : ""}
                       </RowIdentity>
                     </span>

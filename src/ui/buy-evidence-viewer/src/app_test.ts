@@ -387,11 +387,9 @@ Deno.test({
 });
 
 function toggleEvidence(element: HTMLElement) {
-  for (const count of [1, 2]) {
-    const event = element.ownerDocument.createEvent("CustomEvent");
-    event.initCustomEvent("click", true, true, count);
-    element.dispatchEvent(event);
-  }
+  const event = element.ownerDocument.createEvent("CustomEvent");
+  event.initCustomEvent("click", true, true, 1);
+  element.dispatchEvent(event);
 }
 
 Deno.test({

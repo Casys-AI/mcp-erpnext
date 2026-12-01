@@ -324,6 +324,8 @@ function DocumentContent({
   const hostCapabilities = fixture ? undefined : app.getHostCapabilities();
   const context: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
     activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
@@ -814,6 +816,10 @@ function DocumentContent({
       evictedLabel={activeContext.evictedLabel}
       onRemove={activeContext.remove}
       onClear={activeContext.clear}
+      selectionMode={context.selectionMode}
+      onToggleSelectionMode={context.supported
+        ? activeContext.toggleSelectionMode
+        : undefined}
       compact={layout !== "wide"}
     />
   );
@@ -877,6 +883,8 @@ function DocumentContent({
               headerActions={headerActions}
               contextChip={activeContextChip}
               contextSupported={context.supported}
+              selectionMode={context.selectionMode}
+              onExitSelectionMode={context.exitSelectionMode}
               attachments={attachmentSurface}
               actions={mutationActions}
               footer={footer}

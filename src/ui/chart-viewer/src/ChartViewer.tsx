@@ -94,6 +94,8 @@ import { CHART_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
 import { fixtureFromSearch, isFixtureMode } from "./fixture.ts";
 import type { ChartData, Dataset, ScatterSeries, TreeNode } from "./types.ts";
 import { ActiveContextChip } from "~/shared/ActiveContextChip.tsx";
+import { ContextToggleButton } from "~/shared/ContextToggleButton.tsx";
+import { CONTEXT_PINNED_STATUS_ID } from "~/shared/document/visual-row-props.ts";
 import { useActiveContext } from "~/shared/useActiveContext.ts";
 import {
   canShareActiveContextResource,
@@ -179,6 +181,8 @@ const ChartSelectionContext = createContext<
 const ChartBasketContext = createContext<ChartSelectionPredicate | undefined>(
   undefined,
 );
+
+const ChartSelectionModeContext = createContext<boolean>(false);
 
 function useChartMarkState(
   label: string,
@@ -603,6 +607,7 @@ function ChartLegend(
     >
       {items.map((item) => {
         const lastVisible = item.visible && visibleCount <= 1;
+        const seriesPinned = canShareSeries && isSeriesSelected(item.name);
         const label = lastVisible
           ? t("chart.legend.last_visible", { series: item.name })
           : t(
@@ -614,17 +619,21 @@ function ChartLegend(
             <button
               type="button"
               aria-pressed={item.visible}
+              aria-describedby={seriesPinned
+                ? CONTEXT_PINNED_STATUS_ID
+                : undefined}
               aria-label={label}
               title={label}
               disabled={lastVisible && !canShareSeries}
               data-visual-item={JSON.stringify(["series", item.name])}
+              data-visual-pinned={seriesPinned ? "true" : undefined}
               aria-keyshortcuts={canShareSeries ? "Shift+Space" : undefined}
               class={cx(
                 "inline-flex items-center gap-[5px] rounded-[3px] px-1.5 py-1 font-mono text-[10px] transition-colors",
                 item.visible
                   ? "text-ink-muted hover:bg-row-hover hover:text-ink"
                   : "text-ink-faint line-through hover:bg-row-hover hover:text-ink-muted",
-                isSeriesSelected(item.name) &&
+                seriesPinned &&
                   "ring-1 ring-accent ring-offset-1",
                 lastVisible && !canShareSeries &&
                   "cursor-not-allowed opacity-60",
@@ -1423,30 +1432,37 @@ function PieLegend({
   const t = useT();
   const sharedAt = useContext(ChartBasketContext);
   const selectedAt = useContext(ChartSelectionContext) ?? isSelected;
+  const selectionMode = useContext(ChartSelectionModeContext);
   return (
     <div class="flex min-w-0 flex-col gap-[7px]">
       {entries.map((entry, i) => {
         const detailEnabled = canDrillDown?.(entry.name, series) === true;
         const hintKey = chartTooltipHintKey(detailEnabled);
+        const pinned = sharedAt?.(entry.name, series);
+        const canToggle = Boolean(sharedAt);
         return (
           <button
             key={i}
             type="button"
-            disabled={!onDataClick}
+            disabled={!onDataClick && !canToggle}
             aria-current={selectedAt?.(entry.name, series)}
-            aria-pressed={sharedAt?.(entry.name, series)}
+            aria-pressed={canToggle && (!onDataClick || selectionMode)
+              ? Boolean(pinned)
+              : undefined}
+            aria-describedby={pinned ? CONTEXT_PINNED_STATUS_ID : undefined}
             data-visual-item={chartMarkId(entry.name, series)}
+            data-visual-no-activate={!onDataClick ? "" : undefined}
+            data-visual-pinned={pinned ? "true" : undefined}
             data-chart-no-range
             aria-keyshortcuts={sharedAt ? "Shift+Space" : undefined}
             title={hintKey ? t(hintKey) : undefined}
             class={cx(
               "inline-flex items-center gap-1.5 rounded-[3px] font-mono text-chip text-ink-2",
-              onDataClick &&
+              (onDataClick || canToggle) &&
                 "cursor-pointer hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
-              (selectedAt?.(entry.name, series) ||
-                sharedAt?.(entry.name, series)) &&
+              (selectedAt?.(entry.name, series) || pinned) &&
                 "outline outline-2 outline-offset-1 outline-accent",
-              sharedAt?.(entry.name, series) && "ring-1 ring-accent",
+              pinned && "ring-1 ring-accent",
             )}
           >
             <span
@@ -2399,6 +2415,8 @@ function ChartContent(
   const hostCapabilities = fixture ? undefined : app.getHostCapabilities();
   const documentContext: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
     activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
@@ -2658,6 +2676,8 @@ function ChartContent(
     return marks;
   }, [visibleData]);
   const gestureRoot = useChartGestures<HTMLDivElement>({
+    selectionMode: activeContext.selectionMode,
+    onExitSelectionMode: activeContext.exitSelectionMode,
     onActivate(id) {
       const point = visibleMarks.get(id);
       if (point) {
@@ -2739,21 +2759,28 @@ function ChartContent(
               )}
             >
               {activeContext.supported
-                ? (
-                  <button
-                    type="button"
-                    class={cx(
-                      "block max-w-full truncate rounded-sm border-0 bg-transparent p-0 text-start",
-                      activeContext.isSelected(chartContext) &&
-                        "ring-1 ring-accent ring-offset-1",
-                    )}
-                    data-visual-item={chartContext.id}
-                    aria-pressed={activeContext.isSelected(chartContext)}
-                    aria-keyshortcuts="Shift+Space"
-                  >
-                    {data.title}
-                  </button>
-                )
+                ? (() => {
+                  const chartPinned = activeContext.isSelected(chartContext);
+                  return (
+                    <button
+                      type="button"
+                      class={cx(
+                        "block max-w-full truncate rounded-sm border-0 bg-transparent p-0 text-start",
+                        chartPinned && "ring-1 ring-accent ring-offset-1",
+                      )}
+                      data-visual-item={chartContext.id}
+                      data-visual-no-activate=""
+                      data-visual-pinned={chartPinned ? "true" : undefined}
+                      aria-describedby={chartPinned
+                        ? CONTEXT_PINNED_STATUS_ID
+                        : undefined}
+                      aria-pressed={chartPinned}
+                      aria-keyshortcuts="Shift+Space"
+                    >
+                      {data.title}
+                    </button>
+                  );
+                })()
                 : data.title}
             </h2>
             {visibleData.subtitle && (
@@ -2810,6 +2837,10 @@ function ChartContent(
             failed={activeContext.failed}
             pending={activeContext.pending}
             evictedLabel={activeContext.evictedLabel}
+            selectionMode={activeContext.selectionMode}
+            onToggleSelectionMode={activeContext.supported
+              ? activeContext.toggleSelectionMode
+              : undefined}
             onRemove={(selection) => activeContext.remove(selection)}
             onClear={() => activeContext.clear()}
           />
@@ -2852,20 +2883,24 @@ function ChartContent(
                 activeContext.supported && "touch-pan-y",
               )}
             >
-              <ChartBasketContext.Provider
-                value={activeContext.supported ? isPointInContext : undefined}
+              <ChartSelectionModeContext.Provider
+                value={activeContext.selectionMode}
               >
-                <ChartSelectionContext.Provider
-                  value={isPointSelected}
+                <ChartBasketContext.Provider
+                  value={activeContext.supported ? isPointInContext : undefined}
                 >
-                  <StableChartRouter
-                    data={visibleData}
-                    onDataClick={stableDataClick}
-                    isSelected={stableIsSelected}
-                    canDrillDown={stableCanDrillDown}
-                  />
-                </ChartSelectionContext.Provider>
-              </ChartBasketContext.Provider>
+                  <ChartSelectionContext.Provider
+                    value={isPointSelected}
+                  >
+                    <StableChartRouter
+                      data={visibleData}
+                      onDataClick={stableDataClick}
+                      isSelected={stableIsSelected}
+                      canDrillDown={stableCanDrillDown}
+                    />
+                  </ChartSelectionContext.Provider>
+                </ChartBasketContext.Provider>
+              </ChartSelectionModeContext.Provider>
             </div>
             <ChartKeyboardNavigator
               data={visibleData}
@@ -2908,6 +2943,14 @@ function ChartContent(
               {focusedItem.value && ` · ${focusedItem.value}`}
             </span>
             <div class="ml-auto flex shrink-0 items-center gap-1">
+              {activeContext.supported && (
+                <ContextToggleButton
+                  compact
+                  label={focusedItem.label}
+                  pinned={activeContext.isSelected(focusedItem)}
+                  onToggle={() => void activeContext.toggle(focusedItem)}
+                />
+              )}
               {detailAction && (
                 <ChartDetailBar
                   action={detailAction}

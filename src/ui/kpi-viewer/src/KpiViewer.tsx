@@ -70,7 +70,9 @@ import {
   kpiTrendContextResource,
 } from "./kpi-sparkline.ts";
 import { ActiveContextChip } from "~/shared/ActiveContextChip.tsx";
+import { ContextToggleButton } from "~/shared/ContextToggleButton.tsx";
 import { DetailToggleButton } from "~/shared/DetailToggleButton.tsx";
+import { CONTEXT_PINNED_STATUS_ID } from "~/shared/document/visual-row-props.ts";
 import { useActiveContext } from "~/shared/useActiveContext.ts";
 import { useChartGestures } from "~/shared/levels/use-chart-gestures.ts";
 import type { KpiPeriod } from "../../../code-mode/kpi-period.ts";
@@ -221,6 +223,7 @@ function SparklineBars({
   activeIndex,
   pointIds,
   isInContext,
+  selectionMode = false,
 }: {
   values: number[];
   labels?: string[];
@@ -230,6 +233,7 @@ function SparklineBars({
   activeIndex: number;
   pointIds: string[];
   isInContext?: (index: number) => boolean;
+  selectionMode?: boolean;
 }) {
   const pcts = sparklineHeights(values);
   const interactive = labels?.length === values.length;
@@ -246,6 +250,7 @@ function SparklineBars({
       >
         {pcts.map((barHeight, index) => {
           const selected = interactive && activeIndex === index;
+          const pinned = isInContext?.(index);
           const style = { height: `${Math.max(barHeight, 4)}%` };
           return interactive
             ? (
@@ -257,9 +262,13 @@ function SparklineBars({
                 title={ariaLabels?.[index] ?? labels![index]}
                 data-kpi-month={index}
                 aria-current={selected}
-                aria-pressed={isInContext?.(index)}
+                aria-pressed={selectionMode && canSelectRange
+                  ? Boolean(pinned)
+                  : undefined}
+                aria-describedby={pinned ? CONTEXT_PINNED_STATUS_ID : undefined}
                 aria-keyshortcuts={isInContext ? "Shift+Space" : undefined}
                 data-visual-item={pointIds[index]}
+                data-visual-pinned={pinned ? "true" : undefined}
                 data-visual-selection-start={canSelectRange ? "" : undefined}
               >
                 <span
@@ -639,6 +648,8 @@ function KpiCard({
     ),
   );
   const gestureRoot = useChartGestures<HTMLDivElement>({
+    selectionMode: activeContext.selectionMode,
+    onExitSelectionMode: activeContext.exitSelectionMode,
     onActivate(id) {
       if (id === numberContext.id) {
         if (numberAction?.kind === "jump") openDetail(numberAction);
@@ -709,21 +720,31 @@ function KpiCard({
 
   function renderSparkline() {
     if (!sparkline) return null;
+    const trendCanJump = trendAction?.kind === "jump";
+    const trendPinned = contextEnabled &&
+      activeContext.isSelected(trendContext);
     return (
       <div class="flex flex-col gap-1.5">
         <div class="flex min-w-0 items-center justify-between gap-1">
-          {contextEnabled || trendAction?.kind === "jump"
+          {contextEnabled || trendCanJump
             ? (
               <button
                 type="button"
                 class={cx(
                   "min-w-0 truncate rounded-sm border-0 bg-transparent p-0 font-mono text-micro text-ink-muted",
-                  activeContext.isSelected(trendContext) &&
+                  trendPinned &&
                     "ring-1 ring-accent ring-offset-1",
                 )}
                 data-visual-item={trendContext.id}
-                aria-pressed={contextEnabled
-                  ? activeContext.isSelected(trendContext)
+                data-visual-no-activate={trendCanJump ? undefined : ""}
+                data-visual-no-toggle={contextEnabled ? undefined : ""}
+                data-visual-pinned={trendPinned ? "true" : undefined}
+                aria-describedby={trendPinned
+                  ? CONTEXT_PINNED_STATUS_ID
+                  : undefined}
+                aria-pressed={contextEnabled &&
+                    (!trendCanJump || activeContext.selectionMode)
+                  ? trendPinned
                   : undefined}
                 aria-keyshortcuts={contextEnabled ? "Shift+Space" : undefined}
               >
@@ -745,15 +766,27 @@ function KpiCard({
           gap={compact ? 4 : 5}
           activeIndex={index}
           pointIds={trendPointContexts.map((item) => item.id)}
+          selectionMode={activeContext.selectionMode}
           isInContext={contextEnabled
             ? (index) => activeContext.isSelected(trendPointContexts[index])
             : undefined}
         />
         {inspected && (
-          <div class="flex items-center justify-between gap-1">
-            <span role="status" class="font-mono text-micro text-ink">
+          <div class="flex items-center justify-between gap-2">
+            <span
+              role="status"
+              class="min-w-0 truncate font-mono text-micro text-ink"
+            >
               {sparklinePoints[index].label} · {inspected.value}
             </span>
+            {contextEnabled && (
+              <ContextToggleButton
+                compact
+                label={inspected.label}
+                pinned={activeContext.isSelected(inspected)}
+                onToggle={() => void activeContext.toggle(inspected)}
+              />
+            )}
           </div>
         )}
       </div>
@@ -761,7 +794,9 @@ function KpiCard({
   }
 
   function renderNumber() {
-    const local = numberAction?.kind === "jump" && onOpenJump;
+    const local = Boolean(numberAction?.kind === "jump" && onOpenJump);
+    const numberPinned = contextEnabled &&
+      activeContext.isSelected(numberContext);
     const amountText = (
       <>
         {amount}{" "}
@@ -787,17 +822,24 @@ function KpiCard({
                 class={cx(
                   numberClass,
                   "cursor-pointer border-0 bg-transparent p-0 text-start focus-visible:outline-2 focus-visible:outline-accent",
-                  activeContext.isSelected(numberContext) &&
+                  numberPinned &&
                     "ring-1 ring-accent ring-offset-2",
                 )}
                 data-visual-item={numberContext.id}
+                data-visual-no-activate={local ? undefined : ""}
+                data-visual-no-toggle={contextEnabled ? undefined : ""}
+                data-visual-pinned={numberPinned ? "true" : undefined}
                 aria-label={local
                   ? t("interaction.detail.open", {
                     label: numberContext.label,
                   })
                   : numberContext.label}
-                aria-pressed={contextEnabled
-                  ? activeContext.isSelected(numberContext)
+                aria-describedby={numberPinned
+                  ? CONTEXT_PINNED_STATUS_ID
+                  : undefined}
+                aria-pressed={contextEnabled &&
+                    (!local || activeContext.selectionMode)
+                  ? numberPinned
                   : undefined}
                 aria-keyshortcuts={contextEnabled ? "Shift+Space" : undefined}
               >
@@ -847,6 +889,10 @@ function KpiCard({
               pending={activeContext.pending}
               evictedLabel={activeContext.evictedLabel}
               popoverAlign="start"
+              selectionMode={activeContext.selectionMode}
+              onToggleSelectionMode={activeContext.supported
+                ? activeContext.toggleSelectionMode
+                : undefined}
               onRemove={(selection) => activeContext.remove(selection)}
               onClear={() => activeContext.clear()}
             />
@@ -947,6 +993,10 @@ function KpiCard({
               pending={activeContext.pending}
               evictedLabel={activeContext.evictedLabel}
               popoverAlign="start"
+              selectionMode={activeContext.selectionMode}
+              onToggleSelectionMode={activeContext.supported
+                ? activeContext.toggleSelectionMode
+                : undefined}
               onRemove={(selection) => activeContext.remove(selection)}
               onClear={() => activeContext.clear()}
             />
@@ -1055,6 +1105,8 @@ function KpiViewerContent({
   const hostCapabilities = fixture ? undefined : app.getHostCapabilities();
   const documentContext: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
     activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
@@ -1121,6 +1173,10 @@ function KpiViewerContent({
               failed={activeContext.failed}
               pending={activeContext.pending}
               evictedLabel={activeContext.evictedLabel}
+              selectionMode={activeContext.selectionMode}
+              onToggleSelectionMode={documentContext.supported
+                ? activeContext.toggleSelectionMode
+                : undefined}
               onRemove={(selection) => activeContext.remove(selection)}
               onClear={() => activeContext.clear()}
             />

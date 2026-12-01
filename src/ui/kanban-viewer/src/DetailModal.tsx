@@ -30,6 +30,7 @@ import { ConfirmSheet, useConfirm } from "~/shared/confirm";
 import { usePollPause } from "~/shared/usePolledRead";
 import { getAvailableTargets } from "./KanbanViewer";
 import { LocalActionButton } from "./LocalActionButton";
+import { ContextToggleButton } from "~/shared/ContextToggleButton.tsx";
 import { useT } from "~/shared/i18n-hook";
 import type { TFunction } from "~/shared/i18n-hook";
 import { hintLabel, type NavHint } from "~/shared/jumps";
@@ -714,6 +715,9 @@ export function CardDetailModal({
   onViewList,
   timesheetAvailability = { status: "unavailable" },
   onRecheckTimesheets,
+  contextSupported = false,
+  isPinned = false,
+  onTogglePin,
 }: {
   detail: CardDetailState;
   board: KanbanBoardData;
@@ -749,6 +753,9 @@ export function CardDetailModal({
    * `hints` est fourni. La popin reste dans l'état du niveau ; le saut empile un niveau plein cadre.
    */
   onJump?: (hint: NavHint, cardId: string) => void;
+  contextSupported?: boolean;
+  isPinned?: boolean;
+  onTogglePin?: () => void;
 }) {
   const t = useT();
   const discardConfirm = useConfirm();
@@ -1306,153 +1313,174 @@ export function CardDetailModal({
             </h2>
           ))
         : undefined}
-      headerMeta={classified && (
-        <div class="mt-1 flex flex-wrap items-center gap-2">
-          <span
-            dir="auto"
-            class="max-w-[9rem] truncate font-mono text-chip text-ink-faint"
-            title={classified.idValue ?? selectedCardId}
-          >
-            {classified.idValue ?? selectedCardId}
-          </span>
-          {classified.statusValue && (
-            <span
-              class="rounded-badge border px-2 py-1 font-mono text-chip"
-              style={columnColor
-                ? { color: columnColor, borderColor: columnColor }
-                : undefined}
-            >
-              {kanbanStatusLabel(classified.statusValue, t)}
-            </span>
-          )}
-          {priority != null && (canEdit
-            ? (
-              <SelectShell>
-                <select
-                  aria-label={t("kanban.field.priority")}
-                  class={cx(
-                    editedControlClass(
-                      SELECT_CLASS,
-                      "priority" in editedFields,
-                    ),
-                    "!w-auto !py-1 font-mono text-chip",
-                    !("priority" in editedFields) && priorityTone,
-                  )}
-                  value={priority}
-                  onChange={(event) =>
-                    handleFieldChange("priority", event.currentTarget.value)}
+      headerMeta={(classified || (contextSupported && onTogglePin))
+        ? (
+          <div class="mt-1 flex flex-wrap items-center gap-2">
+            {classified && (
+              <>
+                <span
+                  dir="auto"
+                  class="max-w-[9rem] truncate font-mono text-chip text-ink-faint"
+                  title={classified.idValue ?? selectedCardId}
                 >
-                  {SELECT_OPTIONS.priority.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {t(`kanban.select.priority.${option.value}`)}
-                    </option>
-                  ))}
-                </select>
-              </SelectShell>
-            )
-            : (
-              <Badge
-                tone={priority === "Urgent" || priority === "High"
-                  ? "danger"
-                  : priority === "Medium"
-                  ? "warning"
-                  : priority === "Low"
-                  ? "success"
-                  : undefined}
-              >
-                {kanbanBadgeLabel(priority, t)}
-              </Badge>
-            ))}
-          {classified.milestoneValue !== null && (
-            <button
-              type="button"
-              aria-label={t("kanban.field.is_milestone")}
-              aria-pressed={milestoneOn}
-              title={t(
-                milestoneOn
-                  ? "kanban.modal.milestone.remove_title"
-                  : "kanban.modal.milestone.set_title",
-              )}
-              disabled={!canEdit}
-              class={cx(
-                "rounded-control border px-2 py-1 font-mono text-chip focus-visible:outline-2 focus-visible:outline-accent",
-                milestoneOn
-                  ? "border-accent-edge bg-brand/12 text-brand-text"
-                  : "border-line text-ink-faint",
-                "is_milestone" in editedFields && "!border-accent",
-              )}
-              onClick={() =>
-                handleFieldChange("is_milestone", milestoneOn ? "0" : "1")}
-            >
-              ◆ {t("kanban.field.is_milestone")}
-            </button>
-          )}
-          {project != null && (
-            <label
-              class="inline-flex min-w-0 max-w-full items-center gap-1.5"
-              for="kanban-detail-project"
-            >
-              <span class="shrink-0 font-mono text-chip text-ink-faint">
-                {t("kanban.field.project")}
-              </span>
-              {canEdit
-                ? (
-                  <input
-                    id="kanban-detail-project"
-                    dir="auto"
-                    type="text"
-                    title={project}
-                    size={Math.min(24, Math.max(6, project.length + 1))}
-                    class={editedControlClass(
-                      "min-w-0 max-w-[13rem] rounded-control border border-transparent bg-transparent px-1 py-1 font-mono text-chip text-ink-2 hover:border-line focus:border-accent focus:bg-surface focus:outline-none",
-                      "project" in editedFields,
-                    )}
-                    value={project}
-                    onInput={(event) =>
-                      handleFieldChange("project", event.currentTarget.value)}
-                  />
-                )
-                : (
+                  {classified.idValue ?? selectedCardId}
+                </span>
+                {classified.statusValue && (
                   <span
-                    id="kanban-detail-project"
-                    dir="auto"
-                    class="min-w-0 max-w-[13rem] truncate font-mono text-chip text-ink-2"
-                    title={project}
+                    class="rounded-badge border px-2 py-1 font-mono text-chip"
+                    style={columnColor
+                      ? { color: columnColor, borderColor: columnColor }
+                      : undefined}
                   >
-                    {project}
+                    {kanbanStatusLabel(classified.statusValue, t)}
                   </span>
                 )}
-              {canEdit && (
-                <svg
-                  aria-hidden="true"
-                  class="size-2.5 shrink-0 text-ink-faint"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                >
-                  <path
-                    d="m10.5 2.5 3 3-7.5 7.5-3.5.5.5-3.5 7.5-7.5Z"
-                    stroke="currentColor"
-                    stroke-width="1.2"
-                    stroke-linejoin="round"
-                  />
-                  <path
-                    d="m8.5 4.5 3 3"
-                    stroke="currentColor"
-                    stroke-width="1.2"
-                  />
-                </svg>
-              )}
-            </label>
-          )}
-          {saveMessage && !saveMessage.isError && !hasEdits && !saving && (
-            <span role="status" aria-live="polite">
-              <Badge tone="success">
-                {localizedMessageText(saveMessage.text, t)}
-              </Badge>
-            </span>
-          )}
-        </div>
-      )}
+                {priority != null && (canEdit
+                  ? (
+                    <SelectShell>
+                      <select
+                        aria-label={t("kanban.field.priority")}
+                        class={cx(
+                          editedControlClass(
+                            SELECT_CLASS,
+                            "priority" in editedFields,
+                          ),
+                          "!w-auto !py-1 font-mono text-chip",
+                          !("priority" in editedFields) && priorityTone,
+                        )}
+                        value={priority}
+                        onChange={(event) =>
+                          handleFieldChange(
+                            "priority",
+                            event.currentTarget.value,
+                          )}
+                      >
+                        {SELECT_OPTIONS.priority.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {t(`kanban.select.priority.${option.value}`)}
+                          </option>
+                        ))}
+                      </select>
+                    </SelectShell>
+                  )
+                  : (
+                    <Badge
+                      tone={priority === "Urgent" || priority === "High"
+                        ? "danger"
+                        : priority === "Medium"
+                        ? "warning"
+                        : priority === "Low"
+                        ? "success"
+                        : undefined}
+                    >
+                      {kanbanBadgeLabel(priority, t)}
+                    </Badge>
+                  ))}
+                {classified.milestoneValue !== null && (
+                  <button
+                    type="button"
+                    aria-label={t("kanban.field.is_milestone")}
+                    aria-pressed={milestoneOn}
+                    title={t(
+                      milestoneOn
+                        ? "kanban.modal.milestone.remove_title"
+                        : "kanban.modal.milestone.set_title",
+                    )}
+                    disabled={!canEdit}
+                    class={cx(
+                      "rounded-control border px-2 py-1 font-mono text-chip focus-visible:outline-2 focus-visible:outline-accent",
+                      milestoneOn
+                        ? "border-accent-edge bg-brand/12 text-brand-text"
+                        : "border-line text-ink-faint",
+                      "is_milestone" in editedFields && "!border-accent",
+                    )}
+                    onClick={() =>
+                      handleFieldChange(
+                        "is_milestone",
+                        milestoneOn ? "0" : "1",
+                      )}
+                  >
+                    ◆ {t("kanban.field.is_milestone")}
+                  </button>
+                )}
+              </>
+            )}
+            {contextSupported && onTogglePin && (
+              <ContextToggleButton
+                compact
+                label={sheetTitle}
+                pinned={Boolean(isPinned)}
+                onToggle={onTogglePin}
+              />
+            )}
+            {classified && project != null && (
+              <label
+                class="inline-flex min-w-0 max-w-full items-center gap-1.5"
+                for="kanban-detail-project"
+              >
+                <span class="shrink-0 font-mono text-chip text-ink-faint">
+                  {t("kanban.field.project")}
+                </span>
+                {canEdit
+                  ? (
+                    <input
+                      id="kanban-detail-project"
+                      dir="auto"
+                      type="text"
+                      title={project}
+                      size={Math.min(24, Math.max(6, project.length + 1))}
+                      class={editedControlClass(
+                        "min-w-0 max-w-[13rem] rounded-control border border-transparent bg-transparent px-1 py-1 font-mono text-chip text-ink-2 hover:border-line focus:border-accent focus:bg-surface focus:outline-none",
+                        "project" in editedFields,
+                      )}
+                      value={project}
+                      onInput={(event) =>
+                        handleFieldChange("project", event.currentTarget.value)}
+                    />
+                  )
+                  : (
+                    <span
+                      id="kanban-detail-project"
+                      dir="auto"
+                      class="min-w-0 max-w-[13rem] truncate font-mono text-chip text-ink-2"
+                      title={project}
+                    >
+                      {project}
+                    </span>
+                  )}
+                {canEdit && (
+                  <svg
+                    aria-hidden="true"
+                    class="size-2.5 shrink-0 text-ink-faint"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                  >
+                    <path
+                      d="m10.5 2.5 3 3-7.5 7.5-3.5.5.5-3.5 7.5-7.5Z"
+                      stroke="currentColor"
+                      stroke-width="1.2"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="m8.5 4.5 3 3"
+                      stroke="currentColor"
+                      stroke-width="1.2"
+                    />
+                  </svg>
+                )}
+              </label>
+            )}
+            {classified && saveMessage && !saveMessage.isError && !hasEdits &&
+              !saving && (
+              <span role="status" aria-live="polite">
+                <Badge tone="success">
+                  {localizedMessageText(saveMessage.text, t)}
+                </Badge>
+              </span>
+            )}
+          </div>
+        )
+        : undefined}
       accent={columnColor}
       dense
       onClose={requestClose}

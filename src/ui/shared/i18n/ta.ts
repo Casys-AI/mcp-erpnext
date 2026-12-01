@@ -354,6 +354,10 @@ export const ta: Record<string, string> = {
   "message.sending": "அனுப்புகிறது…",
   "message.send_error": "உரையாடலுக்கு அனுப்ப முடியவில்லை",
   "context.active.partly_shared": "பகுதியளவு பகிரப்பட்டது ({total} இல் {shared})",
+  "context.active.details_shared": "விவரங்கள் பகிரப்பட்டன",
+  "context.active.rows_selected": "{count} வரிசைகள் · {doctype}",
+  "context.active.truncated_selection":
+    "தேர்ந்தெடுக்கப்பட்டவற்றில் முதல் {included} (மொத்தம் {total})",
   "context.active.label": "சூழல்",
   "context.active.items": "செயல் சூழல் தேர்வுகள்",
   "context.active.attachment":
@@ -361,6 +365,11 @@ export const ta: Record<string, string> = {
   "context.active.select": "{label} ஐச் செயல் சூழலில் சேர்",
   "context.active.clear": "{label} ஐச் செயல் சூழலிலிருந்து நீக்கு",
   "context.active.clear_all": "அனைத்தையும் நீக்கு",
+  "context.active.pinned_status": "செயல் சூழலில் உள்ளது",
+  "context.active.select_mode": "தேர்ந்தெடு",
+  "context.active.select_done": "முடிந்தது",
+  "context.active.select_mode_hint":
+    "சூழலுக்கு உருப்படிகளைத் தேர்ந்தெடுக்கவும் (அல்லது Cmd/Ctrl+கிளிக்)",
   "context.active.error": "சூழல் புதுப்பிக்கப்படவில்லை",
   "context.active.pending": "சூழல் புதுப்பிக்கிறது…",
   "context.active.evicted": "அதிகம் 8 · {label} நீக்கப்பட்டது",

@@ -1,20 +1,31 @@
 # Consulter les données et les joindre au contexte
 
-Dans la bêta de travail, un clic ou un toucher bref ouvre le détail disponible.
-Dans un tableau Compose lié, il peut aussi afficher la facture dans le panneau
-voisin ou recalculer la marge sur le mois choisi. Si un point dispose uniquement
-d’une valeur à lire, le clic affiche cette valeur.
+Dans la bêta de travail, un clic ou un toucher bref ouvre immédiatement (0 ms)
+le détail disponible, sans attente de double-clic. Dans un tableau Compose lié,
+il affiche la facture dans le panneau voisin ou recalcule la marge sur le mois
+choisi. Si un point dispose uniquement d’une valeur à lire, le clic affiche
+cette valeur.
 
-Un double-clic ou un appui long sur un élément l’ajoute au contexte. Répéter le
-geste sur le même élément le retire. L’identité provient de la cible du geste,
-même si le détail d’une autre donnée est ouvert. Le panier reflète la dernière
-réponse confirmée par l’hôte.
+Pour ajouter ou retirer un élément du contexte sans surcharger les tableaux ni
+les graphiques d’épingles :
+
+- **Mode Sélection** : le bouton `Sélectionner` / `Terminer` dans la barre de
+  contexte bascule tous les clics, touchers, `Entrée` et `Espace` en ajout /
+  retrait immédiat (0 ms), sans ouvrir de détail. `Échap` quitte le mode.
+- **Accès direct** : `Cmd/Ctrl+clic`, `Maj+Espace` au clavier, ou appui long sur
+  écran tactile ajoutent ou retirent directement l’élément ciblé à 0 ms.
+- **Bouton contextuel unique** : les panneaux inspectés (`Chart`, `BarsLevel`),
+  les en-têtes de fiche (`DocViewer`, `InvoiceViewer`, inspecteur inline) et la
+  modale Kanban proposent un unique bouton `+ Contexte` / `✓ Contexte`.
+- **Éléments contexte seul** (en-tête de fiche, titre de graphique, KPI sans
+  navigation) : un clic simple suffit (0 ms).
 
 Pour joindre plusieurs éléments, tracer un rectangle sur la collection et
 relâcher. Les éléments couverts sont ajoutés ensemble. Repasser sur un élément
-déjà joint le conserve. Sur le Kanban, commencer dans l’espace libre pour
-laisser le déplacement d’une carte disponible. Sur écran tactile, amorcer le
-rectangle horizontalement pour conserver le défilement vertical.
+déjà joint le conserve. Sur le Kanban, le glisser-déposer horizontal et le
+déplacement des cartes restent actifs en navigation normale ; le rectangle de
+sélection s’active en mode Sélection. Sur écran tactile, amorcer le rectangle
+horizontalement pour conserver le défilement vertical.
 
 | Vue                 | Exemple                                                                                                                                                                           |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -29,11 +40,13 @@ rectangle horizontalement pour conserver le défilement vertical.
 
 ## Retrouver les éléments joints
 
-Le chevron devant l'identité d'un document indique que sa fiche peut s'ouvrir.
-Le contour d'une donnée et le panier indiquent son appartenance au contexte. Ils
-restent visibles lorsqu'on ouvre le détail d'une autre donnée. On peut retirer
-un élément depuis le panier, par double-clic, par appui long ou avec Maj +
-Espace lorsqu'il a le focus.
+Le chevron devant l'identité d'un document indique que sa fiche s'ouvre en ligne
+(en mode Compose synchronisé avec un panneau voisin, une flèche latérale indique
+la synchronisation). Le contour d'une donnée et le panier indiquent son
+appartenance au contexte. Ils restent visibles lorsqu'on ouvre le détail d'une
+autre donnée. On peut retirer un élément depuis le panier, via le mode
+Sélection, par `Cmd/Ctrl+clic`, par appui long, via le bouton contextuel
+`✓ Contexte` ou avec `Maj+Espace` lorsqu'il a le focus.
 
 Les colonnes du tableau occupent toute la largeur disponible. La sélection se
 dessine à l’intérieur des cellules. Des lignes jointes contiguës forment un

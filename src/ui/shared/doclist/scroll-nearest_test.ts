@@ -21,3 +21,10 @@ Deno.test("nearest scroll - plus haut que le cadre : aligne le haut", () => {
   assertEquals(nearestScrollDelta(FRAME, { top: 80, bottom: 400 }), 80);
   assertEquals(nearestScrollDelta(FRAME, { top: -30, bottom: 300 }), -30);
 });
+
+Deno.test("nearest scroll - respecte la marge inférieure quand le détail tient", () => {
+  assertEquals(nearestScrollDelta(FRAME, { top: 20, bottom: 188 }, 12), 0);
+  assertEquals(nearestScrollDelta(FRAME, { top: 20, bottom: 196 }, 12), 8);
+  assertEquals(nearestScrollDelta(FRAME, { top: 0, bottom: 195 }, 12), 0);
+  assertEquals(nearestScrollDelta(FRAME, { top: 10, bottom: 205 }, 12), 10);
+});

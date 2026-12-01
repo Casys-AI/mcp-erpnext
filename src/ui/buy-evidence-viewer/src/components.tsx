@@ -98,6 +98,8 @@ function PinnableEvidence({ data, app, lifetime, surface, locale }: {
     <DocumentSurface
       {...surface}
       contextSupported
+      selectionMode={active.selectionMode}
+      onExitSelectionMode={active.exitSelectionMode}
       contextTarget={{
         label: item.label,
         selected: active.isSelected(item),
@@ -113,6 +115,10 @@ function PinnableEvidence({ data, app, lifetime, surface, locale }: {
           evictedLabel={active.evictedLabel}
           onRemove={active.remove}
           onClear={active.clear}
+          selectionMode={active.selectionMode}
+          onToggleSelectionMode={active.supported
+            ? active.toggleSelectionMode
+            : undefined}
           compact={surface.layout !== "wide"}
         />
       }

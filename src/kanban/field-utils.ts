@@ -41,12 +41,59 @@ export function isDateOverdue(dateStr: unknown): boolean {
   return dateStr.slice(0, 10) < todayStr;
 }
 
-/** Format a date string for display (e.g. "Mar 20"). */
+/** Normalize a date or datetime string to `YYYY-MM-DD` when valid. */
+export function normalizeIsoDate(dateStr: unknown): string | undefined {
+  if (typeof dateStr !== "string") return undefined;
+  const trimmed = dateStr.trim();
+  if (trimmed.length === 0) return undefined;
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|[\sT])/.exec(trimmed);
+  if (match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const check = new Date(Date.UTC(year, month - 1, day));
+    if (
+      check.getUTCFullYear() === year &&
+      check.getUTCMonth() === month - 1 &&
+      check.getUTCDate() === day
+    ) {
+      return `${match[1]}-${match[2]}-${match[3]}`;
+    }
+    return undefined;
+  }
+  const date = new Date(trimmed);
+  if (isNaN(date.getTime())) return undefined;
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/** Format a date string for display (e.g. "Mar 20") without UTC day-shift. */
 export function formatShortDate(dateStr: unknown): string | undefined {
   if (typeof dateStr !== "string" || dateStr.length === 0) return undefined;
+  const iso = normalizeIsoDate(dateStr);
+  if (iso) {
+    const [year, month, day] = iso.split("-").map(Number);
+    return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString(
+      "en-US",
+      { month: "short", day: "numeric", timeZone: "UTC" },
+    );
+  }
   const date = new Date(dateStr);
   if (isNaN(date.getTime())) return undefined;
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/** Build a date metric keeping `value` for backwards compatibility and `isoDate` for UI localization. */
+export function buildDateMetric(
+  label: string,
+  dateStr: unknown,
+): { label: string; value: string; isoDate?: string } | undefined {
+  const value = formatShortDate(dateStr);
+  if (!value) return undefined;
+  const isoDate = normalizeIsoDate(dateStr);
+  return isoDate ? { label, value, isoDate } : { label, value };
 }
 
 /** Map an ERPNext priority string to a badge tone. */

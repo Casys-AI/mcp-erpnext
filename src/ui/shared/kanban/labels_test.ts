@@ -1,8 +1,10 @@
 import { assertEquals } from "@std/assert";
+import { setLocaleSource } from "../format.ts";
 import { translatorForLocale } from "../i18n.ts";
 import {
   kanbanBadgeLabel,
   kanbanMetricLabel,
+  kanbanMetricValue,
   kanbanStatusLabel,
   kanbanTransitionLabel,
 } from "./labels.ts";
@@ -47,4 +49,30 @@ Deno.test("kanban presentation preserves custom server labels and absent transla
   assertEquals(kanbanStatusLabel("Working", (key) => key), "Working");
   assertEquals(kanbanTransitionLabel("Start work", (key) => key), "Start work");
   assertEquals(kanbanTransitionLabel("Open", french), "Ouvert");
+});
+
+Deno.test("kanban date metric values follow the active locale via isoDate without UTC day-shift", () => {
+  try {
+    setLocaleSource(() => "fr-FR");
+    assertEquals(
+      kanbanMetricValue({ value: "Dec 4", isoDate: "2026-12-04" }),
+      "4 déc.",
+    );
+    assertEquals(
+      kanbanMetricValue({ value: "Nov 27", isoDate: "2026-11-27" }),
+      "27 nov.",
+    );
+    setLocaleSource(() => "en-US");
+    assertEquals(
+      kanbanMetricValue({ value: "Dec 4", isoDate: "2026-12-04" }),
+      "Dec 4",
+    );
+    assertEquals(kanbanMetricValue({ value: "80%" }), "80%");
+    assertEquals(
+      kanbanMetricValue({ value: "Dec 4", isoDate: "not-a-date" }),
+      "Dec 4",
+    );
+  } finally {
+    setLocaleSource(() => undefined);
+  }
 });

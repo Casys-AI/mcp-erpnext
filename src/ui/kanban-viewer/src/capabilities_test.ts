@@ -1,4 +1,9 @@
-import { assertEquals, assertFalse, assertStringIncludes } from "@std/assert";
+import {
+  assertEquals,
+  assertFalse,
+  assertMatch,
+  assertStringIncludes,
+} from "@std/assert";
 import type { KanbanBoardData } from "../../shared/kanban/types.ts";
 import { kanbanViewerCapabilities } from "./capabilities.ts";
 
@@ -110,4 +115,47 @@ Deno.test("kanban : le contexte suit les niveaux sans remplacer le bouton de dé
   assertFalse(source.includes("kanbanCardDetailAction"));
   assertStringIncludes(source, '"min-h-10"');
   assertStringIncludes(source, "style={{ width: 40, height: 40 }}");
+});
+
+Deno.test("kanban : mode sélection, drag-scroll horizontal et bouton contextuel modale", async () => {
+  const source = await Deno.readTextFile(
+    new URL("./KanbanViewer.tsx", import.meta.url),
+  );
+  const modal = await Deno.readTextFile(
+    new URL("./DetailModal.tsx", import.meta.url),
+  );
+
+  assertStringIncludes(source, "selectionMode={selectionMode}");
+  assertStringIncludes(source, "onToggleSelectionMode={context.supported");
+  assertStringIncludes(
+    source,
+    "onExitSelectionMode: activeContext.exitSelectionMode",
+  );
+  assertStringIncludes(source, "selectionActive={selectionMode}");
+  assertMatch(
+    source,
+    /data-visual-selection-surface=\{selectionEnabled\s*&&\s*selectionMode/,
+  );
+  assertMatch(
+    source,
+    /const isDraggable = enableDrag && !selectionMode && !card\.pending &&\s*!isMobile;/,
+  );
+  assertStringIncludes(
+    source,
+    'data-visual-pinned={pinned ? "true" : undefined}',
+  );
+  assertStringIncludes(
+    source,
+    'data-visual-no-activate={!onTitleClick ? "" : undefined}',
+  );
+  assertStringIncludes(
+    source,
+    "aria-describedby={pinned ? CONTEXT_PINNED_STATUS_ID : undefined}",
+  );
+  assertStringIncludes(
+    source,
+    "aria-pressed={selectionMode && selectionEnabled",
+  );
+  assertStringIncludes(source, "contextSupported={selectionEnabled}");
+  assertStringIncludes(modal, "<ContextToggleButton");
 });

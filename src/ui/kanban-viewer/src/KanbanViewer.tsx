@@ -3,10 +3,12 @@
  * Kanban Viewer — Direction B v2.
  *
  * Présentation : primitives de ~/shared/ui + markup Tailwind natif.
- * Logique métier : handshake ext-apps, file de déplacements, refresh.
+ * Logique métier : handshake ext-apps, file de déplacements.
  *
- * Aucun import de @mcpview/view.
+ * The data refresh is the shared `useViewerRefresh`. It is held while a card is
+ * dragged and until the move queue drains.
  */
+import { useViewerApp } from "~/shared/viewer-app";
 import type { ComponentChildren, JSX, Ref } from "preact";
 import {
   useCallback,
@@ -20,6 +22,7 @@ import { bindHostContext } from "~/shared/host-context-hook";
 import { ActiveContextChip } from "~/shared/ActiveContextChip";
 import { canShareActiveContextResource } from "~/shared/active-context";
 import type { DocumentContextController } from "~/shared/document/context-interaction";
+import { CONTEXT_PINNED_STATUS_ID } from "~/shared/document/visual-row-props.ts";
 import {
   Button,
   CasysCredit,
@@ -35,6 +38,7 @@ import { type TFunction, useT } from "~/shared/i18n-hook";
 import {
   kanbanBadgeLabel,
   kanbanMetricLabel,
+  kanbanMetricValue,
   kanbanStatusLabel,
   kanbanTransitionLabel,
 } from "~/shared/kanban/labels";
@@ -44,6 +48,11 @@ import {
   getErrorPresentation,
   normalizeMoveFailureMessage,
 } from "~/shared/kanban/presentation";
+import {
+  DisclosureChevron,
+  useVisualItemGestures,
+} from "@mcpview/components/preact/controls";
+import { useKanbanPins } from "~/shared/kanban/useKanbanPins.ts";
 import { useKanbanBoard } from "~/shared/kanban/useKanbanBoard";
 import { useTaskTimesheetAvailability } from "~/shared/kanban/useTaskTimesheetAvailability";
 import { taskTimesheetRevalidationKey } from "~/shared/kanban/task-timesheet-availability";
@@ -61,19 +70,15 @@ import {
   rollbackMoveFailure,
   takeNextQueuedMove,
 } from "~/shared/kanban/interactions";
-import {
-  canRequestBoardRefresh,
-  type KanbanRefreshRequestData,
-  resolveKanbanRefreshRequest,
-} from "~/shared/kanban/refresh";
 import { clampKanbanFocusIndex } from "~/shared/kanban/layout";
 import {
-  beginUiRefresh,
-  completeUiRefresh,
-  createUiRefreshSequence,
   extractToolResultText,
-  invalidateUiRefresh,
+  type UiRefreshRequestData,
 } from "~/shared/refresh";
+import { usePolledRead } from "~/shared/usePolledRead";
+import { useViewerRefresh } from "~/shared/useViewerRefresh";
+import { fingerprintOfResult } from "~/shared/viewer-poll";
+import { KANBAN_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
 import { jumpFromHint, type NavHint } from "~/shared/jumps";
 import { useViewerNav } from "~/shared/useViewerNav";
 import { useActiveContext } from "~/shared/useActiveContext";
@@ -82,7 +87,11 @@ import { PathBar } from "~/shared/PathBar";
 import { LevelBody } from "~/shared/levels/LevelBody";
 import type { CardDetailState } from "~/shared/kanban/state";
 import { sendTextMessage } from "~/shared/host-message";
-import { canCallViewerTool, hasAvailableTool } from "~/shared/viewer-tools";
+import {
+  canCallViewerTool,
+  hasAvailableTool,
+  readAvailableTools,
+} from "~/shared/viewer-tools";
 import { createSerialQueue } from "~/shared/single-flight";
 import { loadAssignableUsers } from "~/shared/kanban/assignable-users.ts";
 import { formatDate } from "~/shared/format";
@@ -102,8 +111,10 @@ import {
   KANBAN_FIXTURE_USERS,
 } from "./fixture.ts";
 
-const app = new App({ name: "Kanban Viewer", version: "1.0.0" });
-const AUTO_REFRESH_INTERVAL_MS = 15_000;
+const standaloneApp = /* @__PURE__ */ new App({
+  name: "Kanban Viewer",
+  version: "1.0.0",
+});
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 
 type KanbanDragEvent = JSX.TargetedDragEvent<HTMLElement>;
@@ -173,9 +184,14 @@ export function badgeTone(tone?: string): string {
 function DragScrollContainer({
   children,
   style,
+  selectionActive,
   ...rest
 }:
-  & { children: ComponentChildren; style?: JSX.CSSProperties }
+  & {
+    children: ComponentChildren;
+    style?: JSX.CSSProperties;
+    selectionActive: boolean;
+  }
   & JSX.HTMLAttributes<HTMLDivElement>) {
   const ref = useRef<HTMLDivElement>(null);
   const dragState = useRef({ active: false, startX: 0, scrollLeft: 0 });
@@ -213,8 +229,25 @@ function DragScrollContainer({
 
   useEffect(updateFades, [updateFades, lang]);
 
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !selectionActive) return;
+    dragState.current.active = false;
+    el.style.cursor = "";
+    el.style.userSelect = "";
+  }, [selectionActive]);
+
   const onMouseDown = useCallback(
     (e: JSX.TargetedMouseEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      const target = e.target as Element | null;
+      if (
+        target?.closest(
+          "[draggable=true], button, a[href], input, select, textarea",
+        )
+      ) {
+        return;
+      }
       const el = ref.current;
       if (!el) return;
       dragState.current = {
@@ -241,13 +274,14 @@ function DragScrollContainer({
   );
 
   const onMouseUp = useCallback(() => {
+    if (!dragState.current.active) return;
     dragState.current.active = false;
     const el = ref.current;
     if (el) {
-      el.style.cursor = "grab";
+      el.style.cursor = selectionActive ? "" : "grab";
       el.style.userSelect = "";
     }
-  }, []);
+  }, [selectionActive]);
 
   // Mask gradients are physical (`to right`), like canScrollLeft/Right: a fade
   // sits on the physical edge that still hides columns, in LTR and RTL alike.
@@ -273,12 +307,12 @@ function DragScrollContainer({
         WebkitMaskImage: maskImage,
         maskImage,
       }) as JSX.CSSProperties}
-      onMouseDown={onMouseDown}
-      onMouseMove={onMouseMove}
-      onMouseUp={onMouseUp}
-      onMouseLeave={onMouseUp}
+      onMouseDown={selectionActive ? undefined : onMouseDown}
+      onMouseMove={selectionActive ? undefined : onMouseMove}
+      onMouseUp={selectionActive ? undefined : onMouseUp}
+      onMouseLeave={selectionActive ? undefined : onMouseUp}
       onScroll={updateFades}
-      class="drag-scroll"
+      class={selectionActive ? "scroll-slim" : "drag-scroll"}
       {...rest}
     >
       {children}
@@ -321,6 +355,8 @@ function KanbanCard({
   onDragStart,
   onDragEnd,
   onTitleClick,
+  pins,
+  selectionMode = false,
   enableDrag = true,
 }: {
   card: KanbanCardData;
@@ -330,10 +366,15 @@ function KanbanCard({
   onDragStart: (card: KanbanCardData, event: KanbanDragEvent) => void;
   onDragEnd: () => void;
   onTitleClick?: (card: KanbanCardData) => void;
+  pins?: ReturnType<typeof useKanbanPins>;
+  selectionMode?: boolean;
   enableDrag?: boolean;
 }) {
   const t = useT();
-  const isDraggable = enableDrag && !card.pending && !isMobile;
+  const selectionEnabled = Boolean(pins);
+  const isDraggable = enableDrag && !selectionMode && !card.pending &&
+    !isMobile;
+  const pinned = pins?.isSelected(card);
   const accentColor = card.accent ?? "var(--color-accent)";
   const isMilestone = isMilestoneBadge(card.badges);
   const { isOverdue, overdueDays, needsDueDateFallback } =
@@ -389,12 +430,26 @@ function KanbanCard({
       style={{ cursor: isDraggable ? "grab" : undefined }}
     >
       <article
+        data-visual-item={card.id}
+        data-visual-pinned={pinned ? "true" : undefined}
+        data-visual-no-toggle={card.pending || !selectionEnabled
+          ? ""
+          : undefined}
+        data-visual-no-activate={!onTitleClick ? "" : undefined}
+        data-visual-selection-start={selectionMode && selectionEnabled
+          ? ""
+          : undefined}
+        aria-describedby={pinned ? CONTEXT_PINNED_STATUS_ID : undefined}
+        aria-pressed={selectionMode && selectionEnabled
+          ? Boolean(pinned)
+          : undefined}
         aria-busy={card.pending}
         class={cx(
           "overflow-hidden rounded-chip border bg-row-hover",
           isMobile ? "p-[11px]" : "p-[10px]",
           isMobile ? "rounded-[5px]" : "rounded-chip",
           borderClass,
+          pinned && "ring-1 ring-accent",
           card.pending ? "opacity-60" : undefined,
         )}
       >
@@ -428,53 +483,25 @@ function KanbanCard({
                     label: card.title,
                   })}
                   aria-haspopup="dialog"
+                  aria-pressed={selectionMode && selectionEnabled
+                    ? Boolean(pinned)
+                    : undefined}
                   class={cx(
-                    "group text-start text-cell text-ink transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                    "inline-flex w-full items-baseline gap-1 text-start text-cell text-ink transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
                     "min-h-10",
                   )}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onTitleClick(card);
-                  }}
+                  data-visual-activate
+                  aria-keyshortcuts={pins && !card.pending
+                    ? "Shift+Space"
+                    : undefined}
                 >
+                  <DisclosureChevron expanded={false} />
                   {card.title}
-                  {
-                    /*
-                    Le chevron est la seule chose qui dise que ce titre s'ouvre.
-                    La carte entière se saisit pour être déplacée, donc le clic
-                    n'est pas un geste disponible sur elle : sans marque, rien
-                    ne distingue ce titre du texte qui l'entoure.
-
-                    Il vit dans le bouton et non dans le coin de la carte, déjà
-                    occupé par le badge jalon ou le menu — et parce qu'une
-                    affordance doit toucher ce qu'elle désigne.
-                  */
-                  }
-                  <svg
-                    aria-hidden="true"
-                    width="5"
-                    height="8"
-                    viewBox="0 0 5 8"
-                    fill="none"
-                    class={cx(
-                      "ml-1.5 inline-block shrink-0 align-[-1px] text-ink-faint transition-all group-hover:text-accent",
-                      "group-hover:translate-x-0.5",
-                    )}
-                  >
-                    <path
-                      d="M1 1L4 4L1 7"
-                      stroke="currentColor"
-                      stroke-width="1.3"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    />
-                  </svg>
                 </button>
               )
               : card.title}
           </span>
 
-          {/* Top-right: milestone badge OR mobile kebab */}
           {isMilestone
             ? (
               <span
@@ -486,26 +513,6 @@ function KanbanCard({
               >
                 {t("kanban.card.milestone")}
               </span>
-            )
-            : isMobile
-            ? (
-              <button
-                type="button"
-                aria-label={t("interaction.detail.open", { label: card.title })}
-                aria-haspopup="dialog"
-                title={t("interaction.detail.open", { label: card.title })}
-                class="shrink-0 flex items-center justify-center text-ink-faint hover:text-ink rounded-chip transition-colors"
-                style={{
-                  width: 40,
-                  height: 40,
-                  margin: "-11px -11px 0 0",
-                  background: "transparent",
-                  border: 0,
-                }}
-                onClick={() => onTitleClick?.(card)}
-              >
-                ⋯
-              </button>
             )
             : null}
         </div>
@@ -591,7 +598,7 @@ function KanbanCard({
                   {kanbanMetricLabel(metric.label, t)}
                 </span>
                 <strong class="font-mono text-meta tabular-nums text-ink">
-                  {metric.value}
+                  {kanbanMetricValue(metric)}
                 </strong>
               </div>
             ))}
@@ -705,6 +712,8 @@ function KanbanColumn({
   onDragEnd,
   onDragOverColumn,
   onTitleClick,
+  pins,
+  selectionMode = false,
 }: {
   column: KanbanColumnData;
   cards: KanbanCardData[];
@@ -716,6 +725,8 @@ function KanbanColumn({
   onDragEnd: () => void;
   onDragOverColumn: (columnId: string, event: KanbanDragEvent) => void;
   onTitleClick?: (card: KanbanCardData) => void;
+  pins?: ReturnType<typeof useKanbanPins>;
+  selectionMode?: boolean;
 }) {
   const t = useT();
   const dropping = activeDropColumn === column.id;
@@ -746,8 +757,11 @@ function KanbanColumn({
         <span class="font-mono text-chip text-ink-faint">{column.count}</span>
       </div>
 
-      {/* Cards */}
-      <div class="flex flex-col gap-2 p-[10px]">
+      {/* The header still pans the board horizontally on touch screens. */}
+      <div
+        class="flex flex-1 flex-col gap-2 p-[10px]"
+        style={{ touchAction: pins && selectionMode ? "pan-y" : undefined }}
+      >
         {cards.map((card) => (
           <KanbanCard
             key={card.id}
@@ -758,7 +772,9 @@ function KanbanColumn({
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
             onTitleClick={onTitleClick}
-            enableDrag={board.capabilities.canMoveCards}
+            pins={pins}
+            selectionMode={selectionMode}
+            enableDrag={board.capabilities.canMoveCards && !selectionMode}
           />
         ))}
         {cards.length === 0 && (
@@ -786,6 +802,8 @@ function MobileColumnNavWrapper({
   onDragStart,
   onDragEnd,
   onTitleClick,
+  pins,
+  selectionMode = false,
 }: {
   board: KanbanBoardData;
   layout: ViewerLayout;
@@ -793,6 +811,8 @@ function MobileColumnNavWrapper({
   onDragStart: (card: KanbanCardData, event: KanbanDragEvent) => void;
   onDragEnd: () => void;
   onTitleClick?: (card: KanbanCardData) => void;
+  pins?: ReturnType<typeof useKanbanPins>;
+  selectionMode?: boolean;
 }) {
   const t = useT();
   const [focusIndex, setFocusIndex] = useState(0);
@@ -890,6 +910,8 @@ function MobileColumnNavWrapper({
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
             onTitleClick={onTitleClick}
+            pins={pins}
+            selectionMode={selectionMode}
             enableDrag={false}
           />
         ))}
@@ -910,15 +932,21 @@ function MobileColumnNavWrapper({
 /** Extension runtime de KanbanBoardData : le serveur injecte ce champ via withUiRefreshRequest. */
 type BoardWithHints = KanbanBoardData & {
   _sendMessageHints?: NavHint[];
-  refreshRequest?: KanbanRefreshRequestData;
+  refreshRequest?: UiRefreshRequestData;
 };
 
-function resolvedBoardRefreshRequest(
-  board: KanbanBoardData | null,
-  fallback: KanbanRefreshRequestData | null,
-): KanbanRefreshRequestData | null {
-  return (board as BoardWithHints | null)?.refreshRequest ??
-    resolveKanbanRefreshRequest(board, fallback);
+/**
+ * What names the next reread of a board: the request the server attached, else
+ * the board's own `refreshArguments`. The shared hook checks it against the
+ * tools this viewer accepts.
+ */
+function boardRefreshPayload(board: BoardWithHints) {
+  return {
+    refreshRequest: board.refreshRequest ?? {
+      toolName: "erpnext_kanban_get_board",
+      arguments: board.refreshArguments,
+    },
+  };
 }
 
 /* ────────────────────────────── KanbanBoardWithNav ─────────────────────── */
@@ -974,7 +1002,7 @@ function KanbanBoardWithNav({
   inlineError: string | null;
   activeDropColumn: string | null;
   refreshing: boolean;
-  rootRefreshRequest: KanbanRefreshRequestData | null;
+  rootRefreshRequest: UiRefreshRequestData | null;
   rootFreshEvent: number;
   rootMutationEvent: number;
   canRefreshRoot: boolean;
@@ -1007,6 +1035,7 @@ function KanbanBoardWithNav({
   onLoadUsers: () => Promise<Array<{ name: string; full_name?: string }>>;
   onError: (msg: string) => void;
 }) {
+  const app = useViewerApp(standaloneApp);
   const t = useT();
   // La pile : racine = le tableau, niveaux empilés = résultats d'outils (listes, fiches, graphiques).
   const rootKey = viewerRootKey(
@@ -1025,13 +1054,17 @@ function KanbanBoardWithNav({
   const hostCapabilities = fixture ? undefined : app.getHostCapabilities();
   const context: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
+    activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
     toggle: activeContext.toggle,
     toggleReversible: activeContext.toggleReversible,
     reconcileView: activeContext.reconcileView,
     pending: activeContext.pending,
     selection: activeContext.selection,
+    recordPins: activeContext.recordPins,
     toggleGroupMember: activeContext.toggleGroupMember,
     setGroupMembers: activeContext.setGroupMembers,
     addGroupMembers: activeContext.addGroupMembers,
@@ -1043,6 +1076,27 @@ function KanbanBoardWithNav({
     canShareResource: (resource) =>
       canShareActiveContextResource(hostCapabilities, resource),
   };
+  const pins = useKanbanPins(board, context, rootKey);
+  const selectionEnabled = pins !== undefined;
+  const selectionMode = Boolean(context.selectionMode);
+  const findCard = (id: string) => board.cards.find((card) => card.id === id);
+  const gesturesRoot = useVisualItemGestures<HTMLDivElement>({
+    selectionMode,
+    onExitSelectionMode: activeContext.exitSelectionMode,
+    onActivate: (id) => {
+      const card = findCard(id);
+      if (card) onTitleClick(card);
+    },
+    onToggle: pins
+      ? (id) => {
+        const card = findCard(id);
+        if (card) pins.toggleCard(card);
+      }
+      : undefined,
+    onAdd: pins
+      ? (ids) => pins.addCards(board.cards.filter(({ id }) => ids.includes(id)))
+      : undefined,
+  });
   useLayoutEffect(() => {
     const root = nav.stack.levels[0];
     if (rootFreshEvent > rootMutationEvent && root?.stale) {
@@ -1239,6 +1293,10 @@ function KanbanBoardWithNav({
               evictedLabel={activeContext.evictedLabel}
               onRemove={activeContext.remove}
               onClear={activeContext.clear}
+              selectionMode={selectionMode}
+              onToggleSelectionMode={context.supported
+                ? activeContext.toggleSelectionMode
+                : undefined}
               compact={narrow}
             />
           </ContextChipRow>
@@ -1275,50 +1333,76 @@ function KanbanBoardWithNav({
         >
           {/* Contenu racine : le tableau kanban lui-même */}
           {inlineError && <StateMessage tone="bad">{inlineError}</StateMessage>}
-          {useFocusMode
-            ? (
-              <MobileColumnNavWrapper
-                board={actionableBoard}
-                layout={layout}
-                onMove={onMove}
-                onDragStart={onDragStart}
-                onDragEnd={onDragEnd}
-                onTitleClick={onTitleClick}
-              />
-            )
-            : (
-              <DragScrollContainer
-                style={{ overflowX: "auto", cursor: "grab" }}
-              >
-                <div
+          <div
+            key={rootKey}
+            ref={gesturesRoot}
+            style={{
+              touchAction: useFocusMode && selectionEnabled && selectionMode
+                ? "pan-y"
+                : undefined,
+            }}
+            data-visual-selection-surface={useFocusMode && selectionEnabled &&
+                selectionMode
+              ? ""
+              : undefined}
+          >
+            {useFocusMode
+              ? (
+                <MobileColumnNavWrapper
+                  board={actionableBoard}
+                  layout={layout}
+                  onMove={onMove}
+                  onDragStart={onDragStart}
+                  onDragEnd={onDragEnd}
+                  onTitleClick={onTitleClick}
+                  pins={pins}
+                  selectionMode={selectionMode}
+                />
+              )
+              : (
+                <DragScrollContainer
+                  data-visual-selection-surface={selectionEnabled &&
+                      selectionMode
+                    ? ""
+                    : undefined}
+                  selectionActive={selectionMode}
                   style={{
-                    display: "grid",
-                    gridTemplateColumns:
-                      `repeat(${board.columns.length}, minmax(220px, 1fr))`,
-                    gap: 1,
-                    background: "var(--color-line)",
+                    overflowX: "auto",
+                    cursor: selectionMode ? undefined : "grab",
                   }}
                 >
-                  {board.columns.map((column) => (
-                    <KanbanColumn
-                      key={column.id}
-                      column={column}
-                      board={actionableBoard}
-                      cards={board.cards.filter((card) =>
-                        card.columnId === column.id
-                      )}
-                      activeDropColumn={activeDropColumn}
-                      onMove={onMove}
-                      onDropCard={onDropCard}
-                      onDragStart={onDragStart}
-                      onDragEnd={onDragEnd}
-                      onDragOverColumn={onDragOverColumn}
-                      onTitleClick={onTitleClick}
-                    />
-                  ))}
-                </div>
-              </DragScrollContainer>
-            )}
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns:
+                        `repeat(${board.columns.length}, minmax(220px, 1fr))`,
+                      gap: 1,
+                      background: "var(--color-line)",
+                    }}
+                  >
+                    {board.columns.map((column) => (
+                      <KanbanColumn
+                        key={column.id}
+                        column={column}
+                        board={actionableBoard}
+                        cards={board.cards.filter((card) =>
+                          card.columnId === column.id
+                        )}
+                        activeDropColumn={activeDropColumn}
+                        onMove={onMove}
+                        onDropCard={onDropCard}
+                        onDragStart={onDragStart}
+                        onDragEnd={onDragEnd}
+                        onDragOverColumn={onDragOverColumn}
+                        onTitleClick={onTitleClick}
+                        pins={pins}
+                        selectionMode={selectionMode}
+                      />
+                    ))}
+                  </div>
+                </DragScrollContainer>
+              )}
+          </div>
         </LevelBody>
 
         {/* Pied de page — depuis un niveau, le chemin court vers la carte ouverte */}
@@ -1337,24 +1421,32 @@ function KanbanBoardWithNav({
       </ViewerShell>
 
       {/* Panneau de détail de la carte sélectionnée */}
-      {detail.selectedCardId && nav.isRoot && (
-        <CardDetailModal
-          detail={detail}
-          board={actionableBoard}
-          onClose={onClose}
-          onMove={onMove}
-          onSave={actionCapabilities.canEdit ? onSave : undefined}
-          onAssign={actionCapabilities.canAssign ? onAssign : undefined}
-          onUnassign={actionCapabilities.canUnassign ? onUnassign : undefined}
-          onLoadUsers={actionCapabilities.canAssign ? onLoadUsers : undefined}
-          hints={hasHints ? typedBoardHints : undefined}
-          onJump={hasHints ? handleModalJump : undefined}
-          onNavigate={messagesEnabled ? onNavigate : undefined}
-          onViewList={canViewCardList ? handleViewCardList : undefined}
-          timesheetAvailability={timesheetAvailability}
-          onRecheckTimesheets={recheckTimesheets}
-        />
-      )}
+      {detail.selectedCardId && nav.isRoot && (() => {
+        const detailCard = findCard(detail.selectedCardId);
+        return (
+          <CardDetailModal
+            detail={detail}
+            board={actionableBoard}
+            onClose={onClose}
+            onMove={onMove}
+            onSave={actionCapabilities.canEdit ? onSave : undefined}
+            onAssign={actionCapabilities.canAssign ? onAssign : undefined}
+            onUnassign={actionCapabilities.canUnassign ? onUnassign : undefined}
+            onLoadUsers={actionCapabilities.canAssign ? onLoadUsers : undefined}
+            hints={hasHints ? typedBoardHints : undefined}
+            onJump={hasHints ? handleModalJump : undefined}
+            onNavigate={messagesEnabled ? onNavigate : undefined}
+            onViewList={canViewCardList ? handleViewCardList : undefined}
+            timesheetAvailability={timesheetAvailability}
+            onRecheckTimesheets={recheckTimesheets}
+            contextSupported={selectionEnabled}
+            isPinned={detailCard && pins ? pins.isSelected(detailCard) : false}
+            onTogglePin={detailCard && pins
+              ? () => pins.toggleCard(detailCard)
+              : undefined}
+          />
+        );
+      })()}
     </>
   );
 }
@@ -1373,6 +1465,7 @@ type ToolResultPayload = {
 /* ────────────────────────────── KanbanViewer ────────────────────────────── */
 
 export function KanbanViewer() {
+  const app = useViewerApp(standaloneApp);
   const t = useT();
   const fixture = isFixtureMode();
   const { ref: containerRef, layout } = useViewerLayout<HTMLDivElement>();
@@ -1388,7 +1481,6 @@ export function KanbanViewer() {
   } = useKanbanBoard(fixture ? KANBAN_FIXTURE : undefined);
   const [liveMessage, setLiveMessage] = useState<KanbanLiveMessage>("");
   const [activeDropColumn, setActiveDropColumn] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
   const [rootFreshEvent, setRootFreshEvent] = useState(0);
   const [rootMutationEvent, setRootMutationEvent] = useState(0);
   const queueRef = useRef<QueuedKanbanMove[]>([]);
@@ -1398,12 +1490,11 @@ export function KanbanViewer() {
     fixture ? KANBAN_FIXTURE : null,
   );
   const draggedCardIdRef = useRef<string | null>(null);
-  const draggingRef = useRef(false);
-  const refreshRequestRef = useRef<KanbanRefreshRequestData | null>(null);
-  const refreshSequenceRef = useRef(createUiRefreshSequence());
+  // Refresh holds: one for a card in the air, one until the move queue drains.
+  const dragHoldRef = useRef<(() => void) | null>(null);
+  const moveHoldRef = useRef<(() => void) | null>(null);
   const rootEventRef = useRef(0);
   const refreshAfterMutationRef = useRef(false);
-  const lastRefreshStartedAtRef = useRef(0);
   const detailFetchCardIdRef = useRef<string | null>(null);
   const detailSaveQueueRef = useRef(createSerialQueue());
   const fixtureDetailsRef = useRef<Record<string, Record<string, unknown>>>({
@@ -1423,12 +1514,9 @@ export function KanbanViewer() {
   }
 
   function acceptCanonicalBoard(board: KanbanBoardData) {
-    refreshRequestRef.current = resolvedBoardRefreshRequest(
-      board,
-      refreshRequestRef.current,
-    );
     updateBoard(board);
     setRootFreshEvent(++rootEventRef.current);
+    return boardRefreshPayload(board);
   }
 
   function parseToolCallResult(
@@ -1452,100 +1540,93 @@ export function KanbanViewer() {
     }
   }
 
-  async function requestBoardRefresh(
-    options: { ignoreInterval?: boolean; force?: boolean } = {},
-  ) {
-    if (fixture) return false;
-    const board = boardRef.current;
-    const request = resolvedBoardRefreshRequest(
-      board,
-      refreshRequestRef.current,
-    );
-
-    if (
-      !request ||
-      !canCallViewerTool(
-        app.getHostCapabilities()?.serverTools,
-        board?._availableTools,
-        request.toolName,
-      )
-    ) {
-      return false;
+  /** A board pushed by the host. `null` when the result holds none. */
+  function consumeToolResult(result: ToolResultPayload): object | null {
+    if (result.isError) {
+      setError(extractToolError(result));
+      return null;
+    }
+    const text = extractTextContent(result);
+    if (!text) {
+      setError(t("kanban.error.no_payload"));
+      return null;
     }
 
-    const sequence = refreshSequenceRef.current;
-    if (sequence.inFlight !== null) {
-      if (options.force) {
-        refreshSequenceRef.current = beginUiRefresh(sequence, {
-          force: true,
-        }).state;
-      }
-      return false;
-    }
-    const forced = Boolean(options.force || sequence.pendingForced);
-
-    if (
-      !canRequestBoardRefresh({
-        board,
-        request,
-        visibilityState: typeof document === "undefined"
-          ? "visible"
-          : document.visibilityState,
-        dragging: draggingRef.current,
-        processingMove: processingRef.current,
-        queuedMoves: queueRef.current.length,
-        refreshInFlight: false,
-        now: Date.now(),
-        lastRefreshStartedAt: lastRefreshStartedAtRef.current,
-        minIntervalMs: AUTO_REFRESH_INTERVAL_MS,
-      }, { ignoreInterval: options.ignoreInterval || forced })
-    ) {
-      return false;
-    }
-
-    const started = beginUiRefresh(sequence, { force: forced });
-    refreshSequenceRef.current = started.state;
-    if (started.generation === null) return false;
-
-    lastRefreshStartedAtRef.current = Date.now();
-    setRefreshing(true);
-
-    let result: ToolResultPayload | null = null;
     try {
-      result = await app.callServerTool({
-        name: request.toolName,
-        arguments: request.arguments,
-      }, { timeout: TOOL_CALL_TIMEOUT_MS });
+      return acceptCanonicalBoard(parseBoard(text));
+    } catch (error) {
+      setError(
+        error instanceof Error ? error.message : t("kanban.error.parse_failed"),
+      );
+      return null;
+    }
+  }
+
+  /** A reread answer. An unusable one is silent and keeps the board. */
+  function consumeRefreshResult(result: ToolResultPayload): object | null {
+    const text = extractTextContent(result);
+    if (!text) return null;
+    try {
+      return acceptCanonicalBoard(parseBoard(text));
     } catch {
-      // Refresh failures are passive; settle the generation before deciding
-      // whether this call is still allowed to affect the visible board.
+      return null;
     }
+  }
 
-    const completed = completeUiRefresh(
-      refreshSequenceRef.current,
-      started.generation,
-    );
-    refreshSequenceRef.current = completed.state;
-    setRefreshing(false);
+  const refresher = useViewerRefresh({
+    app,
+    acceptedTools: KANBAN_REFRESH_TOOLS,
+    availableTools: () => readAvailableTools(boardRef.current),
+    onResult: consumeRefreshResult,
+    // A failed reread stays silent: the board on screen is still usable.
+    onError: () => {},
+    timeoutMs: TOOL_CALL_TIMEOUT_MS,
+    enabled: !fixture,
+  });
 
-    let refreshed = false;
-    if (completed.accept && result && !result.isError) {
+  // The open card reads itself again without a word: no skeleton, no change of
+  // what the user typed (edits live in the modal), and nothing when the card is
+  // unchanged.
+  const polledCardId = state.detail.selectedCardId;
+  usePolledRead<ToolResultPayload>({
+    key: polledCardId ?? "",
+    enabled: !fixture,
+    read: polledCardId && state.detail.cardDetail &&
+        !state.detail.detailLoading && state.board &&
+        kanbanViewerCapabilities(
+          state.board,
+          app.getHostCapabilities()?.serverTools,
+          false,
+        ).canLoadDetail
+      ? (signal) =>
+        app.callServerTool({
+          name: "erpnext_doc_get",
+          arguments: { doctype: state.board!.doctype, name: polledCardId },
+        }, { timeout: TOOL_CALL_TIMEOUT_MS, signal })
+      : undefined,
+    fingerprint: fingerprintOfResult,
+    onResult: (result) => {
+      if (detailFetchCardIdRef.current !== polledCardId) return;
       const text = extractTextContent(result);
-      if (text) {
-        try {
-          acceptCanonicalBoard(parseBoard(text));
-          refreshed = true;
-        } catch {
-          // Keep the current board when a passive refresh payload is invalid.
-        }
-      }
-    }
+      if (!text) throw new Error("card answer holds no body");
+      hydrateDetail(unwrapDoc(JSON.parse(text) as Record<string, unknown>));
+    },
+  });
 
-    if (completed.runPending) {
-      void requestBoardRefresh({ ignoreInterval: true, force: true });
-    }
+  function releaseDragHold() {
+    dragHoldRef.current?.();
+    dragHoldRef.current = null;
+  }
 
-    return refreshed;
+  /** The queue is empty: reread once if a move landed, then let reads run. */
+  function settleMoveQueue() {
+    if (refreshAfterMutationRef.current) {
+      refreshAfterMutationRef.current = false;
+      // Asked while held: it runs once the last hold, a drag included, is gone.
+      void refresher.afterWrite();
+    }
+    moveHoldRef.current?.();
+    moveHoldRef.current = null;
   }
 
   async function processQueue() {
@@ -1555,6 +1636,7 @@ export function KanbanViewer() {
 
     if (!boardRef.current) {
       queueRef.current = restQueue;
+      if (restQueue.length === 0) settleMoveQueue();
       return;
     }
 
@@ -1646,9 +1728,8 @@ export function KanbanViewer() {
       processingRef.current = false;
       if (queueRef.current.length > 0) {
         void processQueue();
-      } else if (refreshAfterMutationRef.current) {
-        refreshAfterMutationRef.current = false;
-        void requestBoardRefresh({ ignoreInterval: true, force: true });
+      } else {
+        settleMoveQueue();
       }
     }
   }
@@ -1708,11 +1789,9 @@ export function KanbanViewer() {
       return;
     }
 
-    // A refresh started before this mutation must not overwrite the optimistic
-    // board while the move queue is being processed.
-    refreshSequenceRef.current = invalidateUiRefresh(
-      refreshSequenceRef.current,
-    );
+    // No read may overwrite the optimistic board until the queue drains. The
+    // hold also drops a read that is already on its way.
+    moveHoldRef.current ??= refresher.hold();
 
     const shouldStartImmediately = !processingRef.current &&
       queueRef.current.length === 0;
@@ -1740,43 +1819,14 @@ export function KanbanViewer() {
 
   useEffect(() => {
     if (fixture) return;
-    app.ontoolinput = (params: { arguments?: Record<string, unknown> }) => {
-      const toolName = app.getHostContext()?.toolInfo?.tool.name;
-      if (toolName && params.arguments) {
-        refreshRequestRef.current = {
-          toolName,
-          arguments: params.arguments,
-        };
-      }
-
+    app.ontoolinput = () => {
       if (!boardRef.current) {
         startLoading();
       }
     };
 
     app.ontoolresult = (result: ToolResultPayload) => {
-      refreshSequenceRef.current = invalidateUiRefresh(
-        refreshSequenceRef.current,
-      );
-      if (result.isError) {
-        setError(extractToolError(result));
-        return;
-      }
-      const text = extractTextContent(result);
-      if (!text) {
-        setError(t("kanban.error.no_payload"));
-        return;
-      }
-
-      try {
-        acceptCanonicalBoard(parseBoard(text));
-      } catch (error) {
-        setError(
-          error instanceof Error
-            ? error.message
-            : t("kanban.error.parse_failed"),
-        );
-      }
+      refresher.hostResult(consumeToolResult(result), result);
     };
 
     app.ontoolinputpartial = () => {
@@ -1788,32 +1838,6 @@ export function KanbanViewer() {
     app.connect().then(() => bindHostContext(app)).catch(() => {
       setError(t("common.error.connect_failed"));
     });
-  }, [fixture]);
-
-  useEffect(() => {
-    if (fixture) return;
-    const intervalId = window.setInterval(() => {
-      void requestBoardRefresh();
-    }, AUTO_REFRESH_INTERVAL_MS);
-
-    function handleWindowFocus() {
-      void requestBoardRefresh({ ignoreInterval: true });
-    }
-
-    function handleVisibilityChange() {
-      if (document.visibilityState === "visible") {
-        void requestBoardRefresh({ ignoreInterval: true });
-      }
-    }
-
-    window.addEventListener("focus", handleWindowFocus);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-
-    return () => {
-      window.clearInterval(intervalId);
-      window.removeEventListener("focus", handleWindowFocus);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
   }, [fixture]);
 
   useEffect(() => {
@@ -1837,7 +1861,10 @@ export function KanbanViewer() {
     event: KanbanDragEvent,
   ) {
     draggedCardIdRef.current = card.id;
-    draggingRef.current = true;
+    // No read while a card is in the air: it would move the board under the
+    // pointer. A hold left by a drag that never ended goes first.
+    releaseDragHold();
+    dragHoldRef.current = refresher.hold();
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData(
@@ -1853,7 +1880,7 @@ export function KanbanViewer() {
 
   function handleDragEnd() {
     draggedCardIdRef.current = null;
-    draggingRef.current = false;
+    releaseDragHold();
     setActiveDropColumn(null);
   }
 
@@ -1894,6 +1921,10 @@ export function KanbanViewer() {
       }
     } catch {
       setError(t("kanban.error.drag_drop"));
+    } finally {
+      // After `requestMove` took its own hold. The dragged node changes column,
+      // so its `dragend` may never arrive.
+      releaseDragHold();
     }
   }
 
@@ -2056,7 +2087,7 @@ export function KanbanViewer() {
       if (detailFetchCardIdRef.current === name) {
         hydrateDetail(canonicalDetail);
       }
-      void requestBoardRefresh({ ignoreInterval: true, force: true });
+      void refresher.afterWrite();
     });
   }
 
@@ -2159,7 +2190,7 @@ export function KanbanViewer() {
         );
       }
     }
-    void requestBoardRefresh({ ignoreInterval: true, force: true });
+    void refresher.afterWrite();
   }
 
   async function handleUnassignDetail(
@@ -2231,7 +2262,7 @@ export function KanbanViewer() {
         );
       }
     }
-    void requestBoardRefresh({ ignoreInterval: true, force: true });
+    void refresher.afterWrite();
   }
 
   // ── Render ──
@@ -2266,16 +2297,8 @@ export function KanbanViewer() {
     );
   }
 
-  const rootRefreshRequest = resolvedBoardRefreshRequest(
-    state.board,
-    refreshRequestRef.current,
-  );
-  const canRefreshRoot = Boolean(
-    !fixture &&
-      rootRefreshRequest &&
-      app.getHostCapabilities()?.serverTools &&
-      state.board._availableTools?.includes(rootRefreshRequest.toolName),
-  );
+  const rootRefreshRequest = refresher.target;
+  const canRefreshRoot = refresher.canRefresh;
 
   return (
     <KanbanBoardWithNav
@@ -2287,21 +2310,18 @@ export function KanbanViewer() {
       liveMessage={kanbanLiveMessageText(liveMessage, t)}
       inlineError={errorPresentation.inlineError}
       activeDropColumn={activeDropColumn}
-      refreshing={refreshing}
+      refreshing={refresher.refreshing}
       rootRefreshRequest={rootRefreshRequest}
       rootFreshEvent={rootFreshEvent}
       rootMutationEvent={rootMutationEvent}
       canRefreshRoot={canRefreshRoot}
-      onRefreshRoot={() =>
-        void requestBoardRefresh({ ignoreInterval: true, force: true })}
+      onRefreshRoot={() => void refresher.manual()}
       onMutationInvalidate={() => {
         setRootMutationEvent(++rootEventRef.current);
-        refreshSequenceRef.current = invalidateUiRefresh(
-          refreshSequenceRef.current,
-        );
+        refresher.invalidate();
       }}
       onMutationRefresh={canRefreshRoot
-        ? () => void requestBoardRefresh({ ignoreInterval: true, force: true })
+        ? () => void refresher.afterWrite()
         : undefined}
       onMove={requestMove}
       onDropCard={handleDropCard}

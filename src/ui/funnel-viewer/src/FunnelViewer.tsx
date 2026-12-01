@@ -2,13 +2,13 @@
 /**
  * Funnel viewer — Direction B v2.
  * Horizontal bar chart replacing the old trapezoid layout.
- * Handshake stays on ext-apps (refresh / callServerTool / sendMessage).
+ * Handshake stays on ext-apps (callServerTool / sendMessage).
+ * The data refresh is the shared `useViewerRefresh`.
  *
- * Navigation : quand l'hôte relaie les outils serveur (`canJump` → true),
- * un clic sur une étape qui a un `_stageJumps[label]` empile un niveau dans
- * la vue (DoclistBody) plutôt que d'envoyer un message au chat.
- * Sans serverTools, le comportement reste strictement identique à avant.
+ * A stage previews its figures locally. Its detail action can open ERPNext
+ * records or ask the host, and its pin independently shares the stage.
  */
+import { useViewerApp } from "~/shared/viewer-app";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { bindHostContext } from "~/shared/host-context-hook";
@@ -21,17 +21,12 @@ import {
 } from "~/shared/ui";
 import { useViewerLayout } from "~/shared/useViewerLayout";
 import {
-  beginUiRefresh,
-  canRequestUiRefresh,
-  completeUiRefresh,
-  createUiRefreshSequence,
   extractToolResultText,
-  invalidateUiRefresh,
-  normalizeUiRefreshFailureMessage,
-  resolveUiRefreshRequest,
   type ToolResultPayload,
   type UiRefreshRequestData,
 } from "~/shared/refresh";
+import { useViewerRefresh } from "~/shared/useViewerRefresh";
+import { FUNNEL_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
 import { FUNNEL_FIXTURE, isFixtureMode } from "./fixture.ts";
 import type { FunnelData, FunnelStage } from "./types.ts";
 import { type TFunction, useT } from "~/shared/i18n-hook";
@@ -40,26 +35,32 @@ import { useViewerNav } from "~/shared/useViewerNav";
 import { viewerRootKey } from "~/shared/nav-stack.ts";
 import { PathBar } from "~/shared/PathBar";
 import { jumpFromHint } from "~/shared/jumps";
-import { canCallViewerTool, readAvailableTools } from "~/shared/viewer-tools";
+import { readAvailableTools } from "~/shared/viewer-tools";
 import { LevelBody } from "~/shared/levels/LevelBody";
 import {
-  funnelStageInteractionPlan,
   funnelStageValueText,
   stageIsJumpable,
+  stageNavHint,
 } from "./funnel-nav.ts";
 import { ActiveContextChip } from "~/shared/ActiveContextChip.tsx";
+import { ContextToggleButton } from "~/shared/ContextToggleButton.tsx";
 import { DetailToggleButton } from "~/shared/DetailToggleButton.tsx";
+import { CONTEXT_PINNED_STATUS_ID } from "~/shared/document/visual-row-props.ts";
 import { useActiveContext } from "~/shared/useActiveContext.ts";
-import { useClickIntent } from "~/shared/useClickIntent.ts";
+import {
+  DisclosureChevron,
+  useVisualItemGestures,
+} from "@mcpview/components/preact/controls";
 import {
   canShareActiveContextResource,
   type ContextSelectionItem,
 } from "~/shared/active-context.ts";
-import type { ClickIntentSingleResult } from "~/shared/click-intent.ts";
 import type { DocumentContextController } from "~/shared/document/context-interaction.ts";
 
-const app = new App({ name: "Funnel Viewer", version: "1.0.0" });
-const FUNNEL_REFRESH_INTERVAL_MS = 15_000;
+const standaloneApp = /* @__PURE__ */ new App({
+  name: "Funnel Viewer",
+  version: "1.0.0",
+});
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 
 /** Maps ERPNext stage labels (data) to i18n keys for the drill-down message. */
@@ -92,18 +93,67 @@ function funnelStageContext(
   };
 }
 
-function funnelStageAriaLabel(
-  stage: FunnelStage,
-  hasJump: boolean,
-  contextEnabled: boolean,
-  tf: TFunction,
-): string {
-  const key = contextEnabled
-    ? "funnel.stage.aria_context"
-    : hasJump
-    ? "funnel.stage.aria_open"
-    : "funnel.stage.aria_ask";
-  return tf(key, { label: stage.label, count: stage.count });
+interface FunnelChartProps {
+  stages: FunnelStage[];
+  currency?: string;
+  activeStage: string | null;
+  onInspect: (label: string) => void;
+  contextEnabled: boolean;
+  selectionMode: boolean;
+  onExitSelectionMode: () => void;
+  isPinned: (stage: FunnelStage) => boolean;
+  onTogglePin: (stage: FunnelStage) => void;
+  onAddPins: (stages: readonly FunnelStage[]) => void;
+  hasNavJump: (label: string) => boolean;
+  hasDetail: (stage: FunnelStage) => boolean;
+  onOpenDetail: (stage: FunnelStage) => Promise<DrillDownChannel>;
+}
+
+function useFunnelGestures(
+  chart: FunnelChartProps,
+  activate: (stage: FunnelStage) => void,
+) {
+  const findStage = (id: string) =>
+    chart.stages.find(({ label }) => label === id);
+  return useVisualItemGestures<HTMLDivElement>({
+    selectionMode: chart.selectionMode,
+    onExitSelectionMode: chart.onExitSelectionMode,
+    onActivate: (id) => {
+      const stage = findStage(id);
+      if (stage) activate(stage);
+    },
+    onToggle: chart.contextEnabled
+      ? (id) => {
+        const stage = findStage(id);
+        if (stage) chart.onTogglePin(stage);
+      }
+      : undefined,
+    onAdd: chart.contextEnabled
+      ? (ids) =>
+        chart.onAddPins(chart.stages.filter(({ label }) => ids.includes(label)))
+      : undefined,
+  });
+}
+
+function StageDetailAction({ stage, chart, onDetail, touch = false }: {
+  stage: FunnelStage;
+  chart: FunnelChartProps;
+  onDetail?: () => void;
+  touch?: boolean;
+}) {
+  const t = useT();
+  if (!onDetail || !chart.hasDetail(stage)) return null;
+  return (
+    <div class="flex shrink-0 items-center justify-end">
+      <DetailToggleButton
+        label={stage.label}
+        actionLabel={t("interaction.detail.ask", { label: stage.label })}
+        hint={t("nav.ask")}
+        onToggle={onDetail}
+        touch={touch}
+      />
+    </div>
+  );
 }
 
 /* ── Palette positionnelle ────────────────────────────────────────────
@@ -203,34 +253,13 @@ function WideConnector({ rate }: { rate: number }) {
 
 /* ── Wide layout ─────────────────────────────────────────────────────── */
 
-function WideFunnelChart(
-  {
-    stages,
-    currency,
-    contextEnabled,
-    hasNavJump,
-    hasDetail,
-    onToggleContext,
-    runConversation,
-    onOpenDetail,
-    isContextActive,
-  }: {
-    stages: FunnelStage[];
-    /** Devise du payload : symbole des valeurs d'étape. */
-    currency?: string;
-    contextEnabled: boolean;
-    /** Indique si cette étape a un saut serveur disponible. */
-    hasNavJump: (label: string) => boolean;
-    hasDetail: (stage: FunnelStage) => boolean;
-    onToggleContext: (stage: FunnelStage) => ClickIntentSingleResult;
-    runConversation: ReturnType<typeof useActiveContext>["runConversation"];
-    onOpenDetail: (stage: FunnelStage) => Promise<DrillDownChannel>;
-    /** Le contour ne reflète que le panier confirmé par l'hôte. */
-    isContextActive: (stage: FunnelStage) => boolean;
-  },
-) {
+function WideFunnelChart(chart: FunnelChartProps) {
+  const { stages, currency, activeStage, onInspect, onOpenDetail } = chart;
   const t = useT();
-  const clickIntent = useClickIntent();
+  const gesturesRef = useFunnelGestures(chart, (stage) => {
+    if (chart.hasNavJump(stage.label)) void onOpenDetail(stage);
+    else onInspect(stage.label);
+  });
   const maxCount = Math.max(1, ...stages.map((s) => s.count));
   const MAX_BAR_H = 64;
   const MIN_BAR_H = 4;
@@ -247,11 +276,14 @@ function WideFunnelChart(
     <>
       {/* Chart area */}
       <div
+        ref={gesturesRef}
+        data-visual-selection-surface={chart.contextEnabled ? "" : undefined}
         style={{
           display: "flex",
           alignItems: "flex-end",
+          touchAction: chart.contextEnabled ? "pan-y" : undefined,
           padding: "22px 16px 0",
-          height: 120,
+          minHeight: 142,
         }}
       >
         {stages.map((stage, idx) => {
@@ -263,26 +295,10 @@ function WideFunnelChart(
           const radius = getBarRadius(idx, stages.length);
           const nextStage = stages[idx + 1];
           const hasConnector = nextStage?.conversionRate != null;
-          const jumpable = hasNavJump(stage.label);
-          const detailAvailable = hasDetail(stage);
-          const interactive = contextEnabled || detailAvailable;
-          const isSelected = isContextActive(stage);
-          const keyShortcuts = detailAvailable
-            ? contextEnabled ? "Space Enter" : "Enter"
-            : contextEnabled
-            ? "Space"
-            : undefined;
-          const intent = {
-            key: `funnel-stage:${idx}:${stage.label}`,
-            doublePolicy: hasNavJump(stage.label)
-              ? "local" as const
-              : "after-context" as const,
-            onSingle: () => onToggleContext(stage),
-            runConversation,
-            onDouble: () => {
-              void onOpenDetail(stage);
-            },
-          };
+          const isSelected = activeStage === stage.label;
+          const pinned = chart.contextEnabled && chart.isPinned(stage);
+          const opensDetail = chart.hasNavJump(stage.label);
+          const summary = `${stage.label} · ${stage.count}`;
 
           return (
             <>
@@ -290,38 +306,39 @@ function WideFunnelChart(
                 key={`stage-${idx}`}
                 class={cx(
                   "relative flex flex-1 flex-col justify-end rounded-[3px]",
-                  isSelected &&
+                  pinned &&
                     "bg-sunken outline outline-1 outline-accent-edge outline-offset-0",
+                  isSelected && !pinned && "bg-sunken",
                 )}
               >
-                <div
-                  role={interactive ? "button" : undefined}
-                  tabIndex={interactive ? 0 : undefined}
-                  class={cx(
-                    "flex flex-col justify-end gap-2 rounded-[3px]",
-                    interactive &&
-                      "cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-                  )}
-                  onClick={interactive
-                    ? (event) => clickIntent.click(intent, event.detail)
+                <StageDetailAction
+                  stage={stage}
+                  chart={chart}
+                  onDetail={opensDetail
+                    ? undefined
+                    : () => void onOpenDetail(stage)}
+                />
+                <button
+                  type="button"
+                  class="flex w-full cursor-pointer flex-col justify-end gap-2 rounded-[3px] text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  data-visual-item={stage.label}
+                  data-visual-pinned={pinned ? "true" : undefined}
+                  data-visual-selection-start={chart.contextEnabled
+                    ? ""
                     : undefined}
-                  onDblClick={detailAvailable
-                    ? () => clickIntent.doubleClick(intent)
+                  aria-keyshortcuts={chart.contextEnabled
+                    ? "Shift+Space"
                     : undefined}
-                  onKeyDown={interactive
-                    ? (event) => {
-                      if (
-                        detailAvailable || (contextEnabled && event.key === " ")
-                      ) {
-                        clickIntent.keyDown(intent, event);
-                      }
-                    }
+                  aria-label={opensDetail
+                    ? t("interaction.detail.open", { label: summary })
+                    : summary}
+                  aria-current={isSelected || undefined}
+                  aria-describedby={pinned
+                    ? CONTEXT_PINNED_STATUS_ID
                     : undefined}
-                  aria-label={interactive
-                    ? funnelStageAriaLabel(stage, jumpable, contextEnabled, t)
+                  aria-pressed={chart.contextEnabled && chart.selectionMode
+                    ? pinned
                     : undefined}
-                  aria-pressed={contextEnabled ? isSelected : undefined}
-                  aria-keyshortcuts={keyShortcuts}
                 >
                   <span
                     style={{
@@ -331,7 +348,6 @@ function WideFunnelChart(
                       color: "var(--color-ink)",
                       fontVariantNumeric: "tabular-nums",
                       lineHeight: 1,
-                      paddingRight: detailAvailable ? 30 : undefined,
                     }}
                   >
                     {stage.count}
@@ -344,19 +360,7 @@ function WideFunnelChart(
                       opacity: isSelected ? 1 : 0.9,
                     }}
                   />
-                </div>
-                {detailAvailable && (
-                  <DetailToggleButton
-                    label={stage.label}
-                    onToggle={() => {
-                      if (jumpable) void onOpenDetail(stage);
-                      else {void runConversation(() => {
-                          void onOpenDetail(stage);
-                        }, Promise.resolve(true));}
-                    }}
-                    class="absolute right-0 top-0"
-                  />
-                )}
+                </button>
               </div>
               {hasConnector && (
                 <WideConnector
@@ -384,16 +388,16 @@ function WideFunnelChart(
             <>
               <div
                 key={`label-${idx}`}
-                style={{ display: "flex", flexDirection: "column", gap: 2 }}
+                style={{
+                  minWidth: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                }}
               >
                 <span
-                  style={{
-                    fontFamily: "var(--font-mono)",
-                    fontSize: 10.5,
-                    letterSpacing: "var(--tracking-chip)",
-                    textTransform: "uppercase",
-                    color: "var(--color-ink-muted)",
-                  }}
+                  class="min-w-0 truncate font-mono text-chip uppercase text-ink-muted"
+                  title={stage.label}
                 >
                   {stage.label}
                 </span>
@@ -452,34 +456,9 @@ function SentArc() {
   );
 }
 
-function MobileFunnelChart(
-  {
-    stages,
-    contextEnabled,
-    hasNavJump,
-    hasDetail,
-    onToggleContext,
-    runConversation,
-    onOpenDetail,
-    isContextActive,
-    touch,
-  }: {
-    stages: FunnelStage[];
-    contextEnabled: boolean;
-    /** Indique si cette étape a un saut serveur disponible. */
-    hasNavJump: (label: string) => boolean;
-    hasDetail: (stage: FunnelStage) => boolean;
-    onToggleContext: (stage: FunnelStage) => ClickIntentSingleResult;
-    runConversation: ReturnType<typeof useActiveContext>["runConversation"];
-    onOpenDetail: (stage: FunnelStage) => Promise<DrillDownChannel>;
-    /** Les surbrillances reflètent uniquement le panier confirmé par l'hôte. */
-    isContextActive: (stage: FunnelStage) => boolean;
-    /** true = pointeur grossier → cibles tactiles min-height:40px */
-    touch: boolean;
-  },
-) {
+function MobileFunnelChart(chart: FunnelChartProps & { touch: boolean }) {
+  const { stages, activeStage, onInspect, onOpenDetail, touch } = chart;
   const t = useT();
-  const clickIntent = useClickIntent();
   const maxCount = Math.max(1, ...stages.map((s) => s.count));
   const firstCount = stages[0]?.count ?? 1;
 
@@ -499,8 +478,23 @@ function MobileFunnelChart(
     setTimeout(() => setSentStage(null), 1500);
   }
 
+  const gesturesRef = useFunnelGestures(chart, (stage) => {
+    if (chart.hasNavJump(stage.label)) {
+      void handleRowDetail(stage, stages.indexOf(stage));
+    } else onInspect(stage.label);
+  });
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", padding: 12 }}>
+    <div
+      ref={gesturesRef}
+      data-visual-selection-surface={chart.contextEnabled ? "" : undefined}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        padding: 12,
+        touchAction: chart.contextEnabled ? "pan-y" : undefined,
+      }}
+    >
       {stages.map((stage, idx) => {
         const color = getBarColor(idx, stages.length);
         const barWidthPct = Math.max(
@@ -509,36 +503,15 @@ function MobileFunnelChart(
         );
         const nextStage = stages[idx + 1];
         const hasConnector = nextStage?.conversionRate != null;
-        const isSelected = isContextActive(stage);
-        // Truncate long labels to fit 132px column (~13 chars)
-        const label = stage.label.length > 12
-          ? stage.label.slice(0, 11) + "."
-          : stage.label;
+        const isSelected = activeStage === stage.label;
+        const pinned = chart.contextEnabled && chart.isPinned(stage);
+        const opensDetail = chart.hasNavJump(stage.label);
+        const summary = `${stage.label} · ${stage.count}`;
 
         // Pourcentage du total (1ère étape = 100 %)
         const totalPct = firstCount > 0
           ? Math.round((stage.count / firstCount) * 100)
           : 0;
-
-        const jumpable = hasNavJump(stage.label);
-        const detailAvailable = hasDetail(stage);
-        const interactive = contextEnabled || detailAvailable;
-        const keyShortcuts = detailAvailable
-          ? contextEnabled ? "Space Enter" : "Enter"
-          : contextEnabled
-          ? "Space"
-          : undefined;
-        const intent = {
-          key: `funnel-stage:${idx}:${stage.label}`,
-          doublePolicy: hasNavJump(stage.label)
-            ? "local" as const
-            : "after-context" as const,
-          onSingle: () => onToggleContext(stage),
-          runConversation,
-          onDouble: () => {
-            void handleRowDetail(stage, idx);
-          },
-        };
 
         return (
           <>
@@ -546,63 +519,44 @@ function MobileFunnelChart(
               key={`row-${idx}`}
               class={cx(
                 "grid items-center rounded-[5px]",
-                isSelected &&
+                pinned &&
                   "bg-sunken outline outline-1 outline-accent-edge outline-offset-0",
+                isSelected && !pinned && "bg-sunken",
               )}
               style={{
-                gridTemplateColumns: "minmax(0, 1fr) 40px",
+                gridTemplateColumns: "minmax(0, 1fr) auto",
                 gap: 4,
               }}
             >
-              <div
-                role={interactive ? "button" : undefined}
-                tabIndex={interactive ? 0 : undefined}
-                class={cx(
-                  "grid items-center rounded-[5px]",
-                  interactive && "cursor-pointer hover:bg-row-hover",
-                  interactive &&
-                    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-                )}
+              <button
+                type="button"
+                class="grid min-w-0 cursor-pointer items-center rounded-[5px] text-left hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 style={{
-                  gridTemplateColumns: touch
-                    ? "96px minmax(32px, 1fr) 44px 42px"
-                    : "112px minmax(32px, 1fr) 48px 48px",
+                  gridTemplateColumns:
+                    "minmax(0, 1.6fr) minmax(18px, 1fr) auto auto",
                   gap: touch ? 6 : 7,
-                  minHeight: touch ? 40 : undefined,
+                  minHeight: touch ? 44 : 36,
                 }}
-                onClick={interactive
-                  ? (event) => clickIntent.click(intent, event.detail)
+                data-visual-item={stage.label}
+                data-visual-pinned={pinned ? "true" : undefined}
+                data-visual-selection-start={chart.contextEnabled
+                  ? ""
                   : undefined}
-                onDblClick={detailAvailable
-                  ? () => clickIntent.doubleClick(intent)
+                aria-keyshortcuts={chart.contextEnabled
+                  ? "Shift+Space"
                   : undefined}
-                onKeyDown={interactive
-                  ? (event) => {
-                    if (
-                      detailAvailable || (contextEnabled && event.key === " ")
-                    ) {
-                      clickIntent.keyDown(intent, event);
-                    }
-                  }
+                aria-label={opensDetail
+                  ? t("interaction.detail.open", { label: summary })
+                  : summary}
+                aria-current={isSelected || undefined}
+                aria-describedby={pinned ? CONTEXT_PINNED_STATUS_ID : undefined}
+                aria-pressed={chart.contextEnabled && chart.selectionMode
+                  ? pinned
                   : undefined}
-                aria-label={interactive
-                  ? funnelStageAriaLabel(stage, jumpable, contextEnabled, t)
-                  : undefined}
-                aria-pressed={contextEnabled ? isSelected : undefined}
-                aria-keyshortcuts={keyShortcuts}
               >
-                <span
-                  style={{
-                    fontFamily: "var(--font-mono)",
-                    fontSize: 10.5,
-                    textTransform: "uppercase",
-                    color: "var(--color-ink-muted)",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {label}
+                <span class="flex min-w-0 items-center gap-1 font-mono text-[10.5px] uppercase text-ink-muted">
+                  {opensDetail && <DisclosureChevron expanded={false} />}
+                  <span class="truncate">{stage.label}</span>
                 </span>
                 {/* Barre avec track de fond — hauteur 26px, overflow hidden */}
                 <div class="h-[26px] w-full rounded-[3px] bg-sunken overflow-hidden">
@@ -629,20 +583,15 @@ function MobileFunnelChart(
                 <span class="font-mono text-[10.5px] text-ink-faint text-right tabular-nums">
                   {totalPct} %
                 </span>
-              </div>
-              {detailAvailable && (
-                <DetailToggleButton
-                  label={stage.label}
-                  onToggle={() => {
-                    if (jumpable) void handleRowDetail(stage, idx);
-                    else {void runConversation(() => {
-                        void handleRowDetail(stage, idx);
-                      }, Promise.resolve(true));}
-                  }}
-                  touch={touch}
-                />
-              )}
-              {!detailAvailable && <span aria-hidden="true" />}
+              </button>
+              <StageDetailAction
+                stage={stage}
+                chart={chart}
+                onDetail={opensDetail
+                  ? undefined
+                  : () => void handleRowDetail(stage, idx)}
+                touch={touch}
+              />
             </div>
 
             {/* Ligne de confirmation du partage */}
@@ -723,6 +672,7 @@ function FunnelContent(
     onError: (msg: string | null) => void;
   },
 ) {
+  const app = useViewerApp(standaloneApp);
   const t = useT();
   const { ref: containerRef, layout } = useViewerLayout<HTMLDivElement>();
 
@@ -756,13 +706,17 @@ function FunnelContent(
   const hostCapabilities = fixture ? undefined : app.getHostCapabilities();
   const documentContext: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
+    activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
     toggle: activeContext.toggle,
     toggleReversible: activeContext.toggleReversible,
     reconcileView: activeContext.reconcileView,
     pending: activeContext.pending,
     selection: activeContext.selection,
+    recordPins: activeContext.recordPins,
     toggleGroupMember: activeContext.toggleGroupMember,
     setGroupMembers: activeContext.setGroupMembers,
     addGroupMembers: activeContext.addGroupMembers,
@@ -781,57 +735,56 @@ function FunnelContent(
     );
   }, [data, activeContext.reconcileView]);
   /** Indique si une étape a un saut serveur disponible. */
-  const hasNavJump = (label: string): boolean =>
-    stageIsJumpable(data._stageJumps, label, jumpsEnabled);
+  const availableTools = readAvailableTools(data);
+  const hasNavJump = (label: string): boolean => stageJump(label) !== null;
 
   function stageMessage(stage: FunnelStage): string | undefined {
     return stage._drillDown ?? getStageDrillDown(stage.label, t);
   }
 
-  function stageJump(stage: FunnelStage) {
-    const navJumpHint = data._stageJumps?.[stage.label];
-    return jumpsEnabled && navJumpHint
+  function stageJump(label: string) {
+    const navJumpHint = stageNavHint(data._stageJumps, label);
+    return navJumpHint &&
+        stageIsJumpable(data._stageJumps, label, jumpsEnabled, availableTools)
       ? jumpFromHint(
         navJumpHint,
         {},
-        t("nav.linked_to", { id: stage.label }),
+        t("nav.linked_to", { id: label }),
       )
       : null;
   }
 
   function hasStageDetail(stage: FunnelStage): boolean {
-    return stageJump(stage) !== null ||
+    return stageJump(stage.label) !== null ||
       (messagesEnabled && stageMessage(stage) !== undefined);
   }
 
-  function activateStageContext(stage: FunnelStage): ClickIntentSingleResult {
-    const plan = funnelStageInteractionPlan(
-      "context",
-      false,
-      activeContext.supported,
-      false,
-    );
-    if (!plan.updateContext) return;
-    return activeContext.toggleReversible(funnelStageContext(data, stage));
-  }
+  const [inspection, setInspection] = useState<
+    { root: string; label: string } | null
+  >(null);
+  const inspected = inspection?.root === rootKey
+    ? stages.find((stage) => stage.label === inspection.label)
+    : undefined;
+
+  useEffect(() => {
+    if (inspection && !inspected) setInspection(null);
+  }, [inspection, inspected]);
 
   async function openStageDetail(
     stage: FunnelStage,
   ): Promise<DrillDownChannel> {
-    const jump = stageJump(stage);
+    const jump = stageJump(stage.label);
     const message = stageMessage(stage);
-    const plan = funnelStageInteractionPlan(
-      "detail",
-      jump !== null,
-      activeContext.supported,
-      messagesEnabled && message !== undefined,
-    );
-    if (plan.toggleLevel && jump) {
+    if (jump) {
       await nav.jump(jump);
       return "none";
     }
-    if (plan.sendMessage && message && ask) {
-      return await ask(message) ? "message" : "none";
+    if (message && ask) {
+      let reply: Promise<boolean> | undefined;
+      await activeContext.runConversation(() => {
+        reply = ask(message);
+      }, Promise.resolve(true));
+      if (await reply) return "message";
     }
     return "none";
   }
@@ -849,6 +802,27 @@ function FunnelContent(
   const totalConversion = firstCount > 0
     ? Math.round((lastCount / firstCount) * 100)
     : 0;
+
+  const chart: FunnelChartProps = {
+    stages,
+    currency: data.currency,
+    activeStage: inspected?.label ?? null,
+    onInspect: (label) => setInspection({ root: rootKey, label }),
+    contextEnabled: documentContext.supported,
+    selectionMode: Boolean(documentContext.selectionMode),
+    onExitSelectionMode: activeContext.exitSelectionMode,
+    isPinned: (stage) =>
+      activeContext.isSelected(funnelStageContext(data, stage)),
+    onTogglePin: (stage) =>
+      void activeContext.toggle(funnelStageContext(data, stage)),
+    onAddPins: (stages) =>
+      void activeContext.activateMany(
+        stages.map((stage) => funnelStageContext(data, stage)),
+      ),
+    hasNavJump,
+    hasDetail: hasStageDetail,
+    onOpenDetail: openStageDetail,
+  };
 
   const isWide = layout === "wide";
   const isMobile = layout === "mobile";
@@ -998,6 +972,10 @@ function FunnelContent(
             failed={activeContext.failed}
             pending={activeContext.pending}
             evictedLabel={activeContext.evictedLabel}
+            selectionMode={activeContext.selectionMode}
+            onToggleSelectionMode={activeContext.supported
+              ? activeContext.toggleSelectionMode
+              : undefined}
             onRemove={(selection) => activeContext.remove(selection)}
             onClear={() => activeContext.clear()}
           />
@@ -1036,34 +1014,34 @@ function FunnelContent(
       >
         {/* Contenu racine — funnel chart */}
         {isWide
-          ? (
-            <WideFunnelChart
-              stages={stages}
-              currency={data.currency}
-              contextEnabled={activeContext.supported}
-              hasNavJump={hasNavJump}
-              hasDetail={hasStageDetail}
-              onToggleContext={activateStageContext}
-              runConversation={activeContext.runConversation}
-              onOpenDetail={openStageDetail}
-              isContextActive={(stage) =>
-                activeContext.isSelected(funnelStageContext(data, stage))}
-            />
-          )
-          : (
-            <MobileFunnelChart
-              stages={stages}
-              contextEnabled={activeContext.supported}
-              hasNavJump={hasNavJump}
-              hasDetail={hasStageDetail}
-              onToggleContext={activateStageContext}
-              runConversation={activeContext.runConversation}
-              onOpenDetail={openStageDetail}
-              isContextActive={(stage) =>
-                activeContext.isSelected(funnelStageContext(data, stage))}
-              touch={isMobile}
-            />
-          )}
+          ? <WideFunnelChart key={rootKey} {...chart} />
+          : <MobileFunnelChart key={rootKey} {...chart} touch={isMobile} />}
+        {inspected && (
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2 text-cell">
+            <span role="status" class="flex flex-wrap items-baseline gap-3">
+              <strong>{inspected.label}</strong>
+              <span class="font-mono tabular-nums">{inspected.count}</span>
+              {inspected.value != null && inspected.value > 0 && (
+                <span class="font-mono tabular-nums text-ink-muted">
+                  {funnelStageValueText(inspected.value, data.currency)}
+                </span>
+              )}
+            </span>
+            {documentContext.supported && (
+              <ContextToggleButton
+                compact
+                label={inspected.label}
+                pinned={activeContext.isSelected(
+                  funnelStageContext(data, inspected),
+                )}
+                onToggle={() =>
+                  void activeContext.toggle(
+                    funnelStageContext(data, inspected),
+                  )}
+              />
+            )}
+          </div>
+        )}
       </LevelBody>
 
       {/* Footer */}
@@ -1085,6 +1063,7 @@ function FunnelContent(
 /* ── FunnelViewer ─────────────────────────────────────────────────────── */
 
 export function FunnelViewer() {
+  const app = useViewerApp(standaloneApp);
   const t = useT();
   const fixture = isFixtureMode();
   const [data, setData] = useState<FunnelData | null>(
@@ -1092,135 +1071,51 @@ export function FunnelViewer() {
   );
   const [loading, setLoading] = useState(!fixture);
   const [connectFailed, setConnectFailed] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [rootFreshEvent, setRootFreshEvent] = useState(0);
   const [rootMutationEvent, setRootMutationEvent] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const dataRef = useRef<FunnelData | null>(fixture ? FUNNEL_FIXTURE : null);
-  const refreshRequestRef = useRef<UiRefreshRequestData | null>(null);
-  const refreshSequenceRef = useRef(createUiRefreshSequence());
   const rootEventRef = useRef(0);
-  const lastRefreshStartedAtRef = useRef(0);
 
   function hydrateData(nextData: FunnelData) {
     dataRef.current = nextData;
-    refreshRequestRef.current = resolveUiRefreshRequest(
-      nextData,
-      refreshRequestRef.current,
-    );
     setData(nextData);
     setRootFreshEvent(++rootEventRef.current);
   }
 
-  function consumeToolResult(result: ToolResultPayload): boolean {
+  /** The applied payload, or `null` when the result holds none. */
+  function consumeToolResult(result: ToolResultPayload): FunnelData | null {
     const text = extractToolResultText(result);
-    if (!text) return false;
+    if (!text) return null;
 
     try {
-      hydrateData(JSON.parse(text) as FunnelData);
+      const nextData = JSON.parse(text) as FunnelData;
+      hydrateData(nextData);
       setError(null);
       setLoading(false);
-      return true;
+      return nextData;
     } catch (cause) {
       console.error("Parse error:", cause);
       setError(t("funnel.error.parse_failed"));
       setLoading(false);
-      return false;
+      return null;
     }
   }
 
-  async function requestRefresh(
-    options: { ignoreInterval?: boolean; force?: boolean } = {},
-  ) {
-    if (fixture) return false;
-    const request = resolveUiRefreshRequest(
-      dataRef.current,
-      refreshRequestRef.current,
-    );
-    if (
-      !request ||
-      !canCallViewerTool(
-        app.getHostCapabilities()?.serverTools,
-        readAvailableTools(dataRef.current),
-        request.toolName,
-      )
-    ) {
-      return false;
-    }
-
-    const sequence = refreshSequenceRef.current;
-    if (sequence.inFlight !== null) {
-      if (options.force) {
-        refreshSequenceRef.current = beginUiRefresh(sequence, {
-          force: true,
-        }).state;
-      }
-      return false;
-    }
-    const forced = Boolean(options.force || sequence.pendingForced);
-    if (
-      !canRequestUiRefresh({
-        request,
-        visibilityState: typeof document === "undefined"
-          ? "visible"
-          : document.visibilityState,
-        refreshInFlight: false,
-        now: Date.now(),
-        lastRefreshStartedAt: lastRefreshStartedAtRef.current,
-        minIntervalMs: FUNNEL_REFRESH_INTERVAL_MS,
-      }, { ignoreInterval: options.ignoreInterval || forced })
-    ) {
-      return false;
-    }
-
-    const started = beginUiRefresh(sequence, { force: forced });
-    if (started.generation === null) return false;
-    refreshSequenceRef.current = started.state;
-    lastRefreshStartedAtRef.current = Date.now();
-    setRefreshing(true);
-
-    let result: ToolResultPayload | null = null;
-    let failure: { cause: unknown } | null = null;
-    try {
-      result = await app.callServerTool({
-        name: request.toolName,
-        arguments: request.arguments,
-      }, { timeout: TOOL_CALL_TIMEOUT_MS });
-    } catch (cause) {
-      failure = { cause };
-    }
-
-    const completed = completeUiRefresh(
-      refreshSequenceRef.current,
-      started.generation,
-    );
-    refreshSequenceRef.current = completed.state;
-    let succeeded = false;
-    if (completed.accept) {
-      if (failure) {
-        setError(normalizeUiRefreshFailureMessage(failure.cause));
-      } else if (result?.isError) {
-        setError(t("common.error.refresh_failed"));
-      } else if (result && consumeToolResult(result)) {
-        succeeded = true;
-      } else {
-        setError(t("common.error.refresh_no_data"));
-      }
-    }
-    setRefreshing(false);
-    if (completed.runPending) {
-      void requestRefresh({ ignoreInterval: true, force: true });
-    }
-    return succeeded;
-  }
+  const refresher = useViewerRefresh({
+    app,
+    acceptedTools: FUNNEL_REFRESH_TOOLS,
+    availableTools: () => readAvailableTools(dataRef.current),
+    onResult: consumeToolResult,
+    onError: setError,
+    timeoutMs: TOOL_CALL_TIMEOUT_MS,
+    enabled: !fixture,
+  });
 
   useEffect(() => {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
-      refreshSequenceRef.current = invalidateUiRefresh(
-        refreshSequenceRef.current,
-      );
-      consumeToolResult(result);
+      refresher.hostResult(consumeToolResult(result), result);
     };
 
     app.ontoolinputpartial = () => {
@@ -1232,27 +1127,6 @@ export function FunnelViewer() {
     app.connect().then(() => bindHostContext(app)).catch(() =>
       setConnectFailed(true)
     );
-  }, [fixture]);
-
-  useEffect(() => {
-    if (fixture) return;
-    function handleWindowFocus() {
-      void requestRefresh({ ignoreInterval: true });
-    }
-
-    function handleVisibilityChange() {
-      if (document.visibilityState === "visible") {
-        void requestRefresh({ ignoreInterval: true });
-      }
-    }
-
-    window.addEventListener("focus", handleWindowFocus);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-
-    return () => {
-      window.removeEventListener("focus", handleWindowFocus);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
   }, [fixture]);
 
   if (connectFailed && !data) {
@@ -1281,37 +1155,26 @@ export function FunnelViewer() {
     );
   }
 
-  const rootRefreshRequest = resolveUiRefreshRequest(
-    data,
-    refreshRequestRef.current,
-  );
-  const canRefreshRoot = Boolean(
-    !fixture &&
-      rootRefreshRequest &&
-      app.getHostCapabilities()?.serverTools &&
-      readAvailableTools(data)?.includes(rootRefreshRequest.toolName),
-  );
+  const rootRefreshRequest = refresher.target;
+  const canRefreshRoot = refresher.canRefresh;
 
   return (
     <FunnelContent
       data={data}
       error={error}
-      refreshing={refreshing}
+      refreshing={refresher.refreshing}
       fixture={fixture}
       rootRefreshRequest={rootRefreshRequest}
       rootFreshEvent={rootFreshEvent}
       rootMutationEvent={rootMutationEvent}
       canRefreshRoot={canRefreshRoot}
-      onRefresh={() =>
-        void requestRefresh({ ignoreInterval: true, force: true })}
+      onRefresh={() => void refresher.manual()}
       onMutationInvalidate={() => {
         setRootMutationEvent(++rootEventRef.current);
-        refreshSequenceRef.current = invalidateUiRefresh(
-          refreshSequenceRef.current,
-        );
+        refresher.invalidate();
       }}
       onMutationRefresh={canRefreshRoot
-        ? () => void requestRefresh({ ignoreInterval: true, force: true })
+        ? () => void refresher.afterWrite()
         : undefined}
       onError={setError}
     />

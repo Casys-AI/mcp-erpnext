@@ -20,6 +20,13 @@ import {
   roundedTotalFallbackWarning,
   withRoundedTotalFallback,
 } from "./submit-helpers.ts";
+import {
+  assertModifiedMatches,
+  EXPECTED_MODIFIED_NOTE,
+  EXPECTED_MODIFIED_PROPERTY,
+  parseExpectedModified,
+  verifyBeforeCancel,
+} from "./expected-modified.ts";
 
 interface LineItemInput {
   item_code: string;
@@ -546,7 +553,8 @@ export const salesTools: ErpNextTool[] = [
     _meta: INVOICE_META,
     description:
       "Submit a Draft Sales Order (changes status to 'To Deliver and Bill'). " +
-      "Triggers stock reservation and fulfillment workflow.",
+      "Triggers stock reservation and fulfillment workflow." +
+      EXPECTED_MODIFIED_NOTE,
     category: "sales",
     inputSchema: {
       type: "object",
@@ -555,6 +563,7 @@ export const salesTools: ErpNextTool[] = [
           type: "string",
           description: "Sales Order name (e.g. SO-00001)",
         },
+        expected_modified: EXPECTED_MODIFIED_PROPERTY,
       },
       required: ["name"],
     },
@@ -562,11 +571,26 @@ export const salesTools: ErpNextTool[] = [
       if (!input.name) {
         throw new Error("[erpnext_sales_order_submit] 'name' is required");
       }
+      const expected = parseExpectedModified(
+        "erpnext_sales_order_submit",
+        input.expected_modified,
+      );
 
       // Fetch fresh doc — frappe.client.submit requires `modified` for optimistic locking
       const doc = await ctx.client.get("Sales Order", input.name as string, {
         skipCache: true,
       });
+      // The document compared is the document submitted: one read, so
+      // ERPNext's own `modified` lock covers what follows.
+      if (expected !== undefined) {
+        assertModifiedMatches(
+          "erpnext_sales_order_submit",
+          "Sales Order",
+          input.name as string,
+          expected,
+          doc,
+        );
+      }
       const docWithDoctype = { ...doc, doctype: "Sales Order" };
       const patchedDoc = withRoundedTotalFallback(docWithDoctype);
       const result = await ctx.client.callMethod("frappe.client.submit", {
@@ -597,7 +621,8 @@ export const salesTools: ErpNextTool[] = [
     annotations: { destructiveHint: true },
     description:
       "Cancel a submitted Sales Order. Reverses stock reservation. " +
-      "Only works on submitted (non-completed) Sales Orders.",
+      "Only works on submitted (non-completed) Sales Orders." +
+      EXPECTED_MODIFIED_NOTE,
     category: "sales",
     inputSchema: {
       type: "object",
@@ -606,6 +631,7 @@ export const salesTools: ErpNextTool[] = [
           type: "string",
           description: "Sales Order name (e.g. SO-00001)",
         },
+        expected_modified: EXPECTED_MODIFIED_PROPERTY,
       },
       required: ["name"],
     },
@@ -613,7 +639,18 @@ export const salesTools: ErpNextTool[] = [
       if (!input.name) {
         throw new Error("[erpnext_sales_order_cancel] 'name' is required");
       }
+      const expected = parseExpectedModified(
+        "erpnext_sales_order_cancel",
+        input.expected_modified,
+      );
 
+      await verifyBeforeCancel(
+        "erpnext_sales_order_cancel",
+        ctx.client,
+        "Sales Order",
+        input.name as string,
+        expected,
+      );
       const result = await ctx.client.callMethod("frappe.client.cancel", {
         doctype: "Sales Order",
         name: input.name as string,
@@ -855,7 +892,8 @@ export const salesTools: ErpNextTool[] = [
     annotations: { destructiveHint: true },
     description:
       "Submit a Draft Sales Invoice (posts it to the ledger, changes status to 'Unpaid'). " +
-      "Once submitted, the invoice is visible to the customer and affects GL.",
+      "Once submitted, the invoice is visible to the customer and affects GL." +
+      EXPECTED_MODIFIED_NOTE,
     category: "sales",
     inputSchema: {
       type: "object",
@@ -864,6 +902,7 @@ export const salesTools: ErpNextTool[] = [
           type: "string",
           description: "Sales Invoice name (e.g. SINV-00001)",
         },
+        expected_modified: EXPECTED_MODIFIED_PROPERTY,
       },
       required: ["name"],
     },
@@ -871,11 +910,26 @@ export const salesTools: ErpNextTool[] = [
       if (!input.name) {
         throw new Error("[erpnext_sales_invoice_submit] 'name' is required");
       }
+      const expected = parseExpectedModified(
+        "erpnext_sales_invoice_submit",
+        input.expected_modified,
+      );
 
       // Fetch fresh doc — frappe.client.submit requires `modified` for optimistic locking
       const doc = await ctx.client.get("Sales Invoice", input.name as string, {
         skipCache: true,
       });
+      // The document compared is the document submitted: one read, so
+      // ERPNext's own `modified` lock covers what follows.
+      if (expected !== undefined) {
+        assertModifiedMatches(
+          "erpnext_sales_invoice_submit",
+          "Sales Invoice",
+          input.name as string,
+          expected,
+          doc,
+        );
+      }
       const docWithDoctype = { ...doc, doctype: "Sales Invoice" };
       const patchedDoc = withRoundedTotalFallback(docWithDoctype);
       const result = await ctx.client.callMethod("frappe.client.submit", {

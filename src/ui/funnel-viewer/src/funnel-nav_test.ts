@@ -9,7 +9,6 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { setLocaleSource } from "../../shared/format.ts";
 import {
-  funnelStageInteractionPlan,
   funnelStageValueText,
   stageIsJumpable,
   stageNavHint,
@@ -114,30 +113,14 @@ Deno.test("stageIsJumpable : true quand jumpsEnabled, étape connue, tool prése
   assertEquals(stageIsJumpable(jumps, "Opportunities", true), true);
 });
 
-Deno.test("funnel interactions : clic simple ou Espace n'active que le contexte", () => {
-  assertEquals(funnelStageInteractionPlan("context", true, true, true), {
-    updateContext: true,
-    toggleLevel: false,
-    sendMessage: false,
-  });
-  assertEquals(funnelStageInteractionPlan("context", true, false, true), {
-    updateContext: false,
-    toggleLevel: false,
-    sendMessage: false,
-  });
-});
-
-Deno.test("funnel interactions : double-clic, Entree ou chevron n'active que le detail", () => {
-  assertEquals(funnelStageInteractionPlan("detail", true, true, true), {
-    updateContext: false,
-    toggleLevel: true,
-    sendMessage: false,
-  });
-  assertEquals(funnelStageInteractionPlan("detail", false, true, true), {
-    updateContext: false,
-    toggleLevel: false,
-    sendMessage: true,
-  });
+Deno.test("stage click opens only a tool exposed to this viewer", () => {
+  const jumps = { Leads: { label: "Leads", tool: "erpnext_lead_list" } };
+  assertEquals(stageIsJumpable(jumps, "Leads", true, []), false);
+  assertEquals(
+    stageIsJumpable(jumps, "Leads", true, ["erpnext_lead_list"]),
+    true,
+  );
+  assertEquals(stageIsJumpable(jumps, "constructor", true), false);
 });
 
 Deno.test("funnel detail navigation is an action, not a mounted disclosure", async () => {
@@ -151,16 +134,53 @@ Deno.test("funnel detail navigation is an action, not a mounted disclosure", asy
   assertStringIncludes(source, "await nav.jump(jump)");
 });
 
-Deno.test("funnel context-only stages forward a fast second click", async () => {
+Deno.test("funnel charts expose context state and a keyboard shortcut on stages", async () => {
   const source = await Deno.readTextFile(
     new URL("./FunnelViewer.tsx", import.meta.url),
   );
-
-  assertEquals(source.includes("detailAvailable || event.detail < 2"), false);
+  assertEquals(source.match(/data-visual-item=\{stage.label\}/g)?.length, 2);
+  assertEquals(source.includes("onDblClick"), false);
+  assertStringIncludes(source, "else onInspect(stage.label)");
+  assertStringIncludes(source, "activeContext.activateMany");
+  assertEquals(source.includes("<ContextPinButton"), false);
   assertEquals(
-    source.match(/clickIntent\.click\(intent, event\.detail\)/g)?.length,
+    source.match(
+      /aria-pressed=\{chart\.contextEnabled && chart\.selectionMode/g,
+    )
+      ?.length,
     2,
   );
+  assertStringIncludes(source, "aria-current={isSelected || undefined}");
+  assertStringIncludes(source, "Shift+Space");
+  assertStringIncludes(source, "selectionMode: chart.selectionMode");
+  assertStringIncludes(
+    source,
+    "onExitSelectionMode: chart.onExitSelectionMode",
+  );
+  assertStringIncludes(
+    source,
+    "onToggleSelectionMode={activeContext.supported",
+  );
+  assertStringIncludes(
+    source,
+    'data-visual-pinned={pinned ? "true" : undefined}',
+  );
+  assertStringIncludes(source, "CONTEXT_PINNED_STATUS_ID");
+  assertStringIncludes(source, "<ContextToggleButton");
+  assertEquals(
+    source.match(/data-visual-selection-surface=\{chart.contextEnabled/g)
+      ?.length,
+    2,
+  );
+  assertEquals(source.match(/touchAction: chart.contextEnabled/g)?.length, 2);
+  assertEquals(
+    source.match(
+      /bg-sunken outline outline-1 outline-accent-edge outline-offset-0/g,
+    )
+      ?.length,
+    2,
+  );
+  assertStringIncludes(source, '"interaction.detail.ask"');
 });
 
 Deno.test("funnel stage value - carries the payload currency symbol, never a bare number", () => {
@@ -192,5 +212,5 @@ Deno.test("funnel wide layout - stage values are formatted with the payload curr
   );
 
   assertStringIncludes(source, "funnelStageValueText(stage.value, currency)");
-  assertStringIncludes(source, "currency={data.currency}");
+  assertStringIncludes(source, "currency: data.currency");
 });

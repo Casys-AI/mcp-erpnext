@@ -6,6 +6,7 @@ import {
   activeContextRemovalFocus,
 } from "./active-context-chip.ts";
 import type { ContextSelectionItem } from "./active-context.ts";
+import { setLangSource } from "./i18n.ts";
 import {
   addSelectionSingle,
   DEFAULT_SELECTION_POLICY,
@@ -13,6 +14,7 @@ import {
   projectedSelectionEntries,
   removeSelectionGroup,
   removeSelectionItem,
+  type SelectionState,
   setSelectionGroupMembers,
 } from "./selection-projection.ts";
 
@@ -49,21 +51,64 @@ Deno.test("puce : une référence conserve son libellé", () => {
   );
 });
 
-Deno.test("puce : un seul membre affiche row et conserve le résumé du groupe", () => {
-  const selection = setSelectionGroupMembers(
+Deno.test("puce : un seul membre utilise son libellé sans répéter la quantité ni le DocType", () => {
+  const withoutMeta = setSelectionGroupMembers(
+    emptySelectionState(),
+    {
+      scopeKey: "root",
+      reconcileKey: "tasks",
+      doctype: "Task",
+      view: "Task Board",
+      fields: ["name"],
+    },
+    [{ name: "TASK-1", label: "Draft protocol", fieldsSource: "row" }],
+  );
+  const [taskEntry] = activeContextChipEntries(
+    projectedSelectionEntries(withoutMeta),
+    withoutMeta,
+  );
+  assertEquals(taskEntry.label, "Draft protocol");
+  assertEquals(taskEntry.summary, undefined);
+
+  const invoiceWithMeta = setSelectionGroupMembers(
     emptySelectionState(),
     invoiceSelection(1).groups[0],
-    [{ name: "INV-1", label: "INV-1", fieldsSource: "row" }],
+    [{
+      name: "ACC-SINV-2026-00006",
+      label: "ACC-SINV-2026-00006 · Cedar Make-Believe SARL",
+      date: "2026-12-01",
+      amount: 1200,
+      currency: "EUR",
+      fieldsSource: "row",
+    }],
   );
-  const [entry] = activeContextChipEntries(
-    projectedSelectionEntries(selection),
-    selection,
+  const [invoiceEntry] = activeContextChipEntries(
+    projectedSelectionEntries(invoiceWithMeta),
+    invoiceWithMeta,
   );
-  assertEquals(entry.label, "1 row · Sales Invoice");
-  assertEquals(entry.summary, "1 Sales Invoice");
+  assertEquals(
+    invoiceEntry.label,
+    "ACC-SINV-2026-00006 · Cedar Make-Believe SARL",
+  );
+  assertEquals(invoiceEntry.summary, "2026-12-01 · 1200 EUR");
+
+  const emptyLabelState: SelectionState = {
+    ...withoutMeta,
+    groups: [{
+      ...withoutMeta.groups[0],
+      members: [{
+        ...withoutMeta.groups[0].members[0],
+        name: "TASK-FALLBACK",
+        label: "",
+      }],
+    }],
+  };
+  const [fallbackEntry] = activeContextChipEntries([], emptyLabelState);
+  assertEquals(fallbackEntry.label, "TASK-FALLBACK");
+  assertEquals(fallbackEntry.summary, undefined);
 });
 
-Deno.test("puce : une requête d'une ligne affiche row sans modifier son résumé", () => {
+Deno.test("puce : une requête d'une ligne conserve son libellé sans préfixe row", () => {
   assertEquals(
     activeContextChipItem({
       id: "query:Sales Invoice:one",
@@ -82,7 +127,7 @@ Deno.test("puce : une requête d'une ligne affiche row sans modifier son résum�
         truncated: false,
       },
     }),
-    { label: "1 row · Sales Invoice", summary: "1 Sales Invoice" },
+    { label: "1 Sales Invoice" },
   );
 });
 
@@ -104,7 +149,7 @@ Deno.test("puce : deux membres dépliés et un single donnent une puce par séle
       {
         kind: "group",
         label: "2 rows · Sales Invoice",
-        summary: "2 Sales Invoice · 100–101 EUR",
+        summary: "100–101 EUR",
       },
       { kind: "single", label: "Customer 1", summary: undefined },
     ],
@@ -121,7 +166,7 @@ Deno.test("puce : le groupe reste unique en requête ou en références partiell
     assertEquals(entries.length, 1);
     assertEquals(entries[0].kind, "group");
     assertEquals(entries[0].label, "30 rows · Sales Invoice");
-    assertEquals(entries[0].summary, "30 Sales Invoice · 100–129 EUR");
+    assertEquals(entries[0].summary, "100–129 EUR");
   }
 });
 
@@ -193,14 +238,14 @@ Deno.test("puce : le résumé du groupe couvre les membres au-delà de la requê
     projectedSelectionEntries(selection),
     selection,
   );
-  assertEquals(entries[0].summary, "130 Sales Invoice · 100–229 EUR");
+  assertEquals(entries[0].summary, "100–229 EUR");
 });
 
 Deno.test("puce : une requête distingue le nombre de lignes et son résumé", () => {
   const [entry] = projectedSelectionEntries(invoiceSelection(30));
   assertEquals(activeContextChipItem(entry.item), {
     label: "30 rows · Sales Invoice",
-    summary: "30 Sales Invoice · 100–129 EUR",
+    summary: "100–129 EUR",
   });
 });
 
@@ -208,8 +253,52 @@ Deno.test("puce : une requête tronquée affiche toutes les lignes sélectionné
   const [entry] = projectedSelectionEntries(invoiceSelection(130));
   assertEquals(activeContextChipItem(entry.item), {
     label: "130 rows · Sales Invoice",
-    summary: "first 100 of 130 selected Sales Invoice · 100–229 EUR",
+    summary: "first 100 of 130 selected · 100–229 EUR",
   });
+});
+
+Deno.test("puce : localisation fr-FR pour ligne unique, multi-lignes, détails partagés et troncature", () => {
+  setLangSource(() => "fr-FR");
+  try {
+    const single = setSelectionGroupMembers(
+      emptySelectionState(),
+      invoiceSelection(1).groups[0],
+      [{
+        name: "ACC-SINV-2026-00006",
+        label: "ACC-SINV-2026-00006 · Cedar Make-Believe SARL",
+        date: "2026-12-01",
+        fields: [{ label: "Total", value: "100 EUR" }],
+        fieldsSource: "row",
+      }],
+    );
+    const singleProjected = projectedSelectionEntries(single);
+    const [singleChip] = activeContextChipEntries(singleProjected, single);
+    assertEquals(
+      singleChip.label,
+      "ACC-SINV-2026-00006 · Cedar Make-Believe SARL",
+    );
+    assertEquals(singleChip.summary, "2026-12-01");
+    assertEquals(
+      activeContextChipNotices(singleProjected, single),
+      ["détails partagés"],
+    );
+
+    const multi = invoiceSelection(2);
+    const [multiChip] = activeContextChipEntries(
+      projectedSelectionEntries(multi),
+      multi,
+    );
+    assertEquals(multiChip.label, "2 lignes · Sales Invoice");
+    assertEquals(multiChip.summary, "100–101 EUR");
+
+    const [truncatedEntry] = projectedSelectionEntries(invoiceSelection(130));
+    assertEquals(activeContextChipItem(truncatedEntry.item), {
+      label: "130 lignes · Sales Invoice",
+      summary: "100 premiers sur 130 sélectionnés · 100–229 EUR",
+    });
+  } finally {
+    setLangSource(() => undefined);
+  }
 });
 
 Deno.test("puce : details shared exige des champs effectivement projetés", () => {
@@ -239,6 +328,30 @@ Deno.test("puce : le repli sans outil de liste annonce la part projetée", () =>
     ["partly shared (8 of 30)"],
   );
   assertEquals(selection.groups[0].members.length, 30);
+});
+
+Deno.test("puce : annonce dans la langue de l’hôte les références jointes et le total épinglé", () => {
+  setLangSource(() => "fr-FR");
+  try {
+    const local = invoiceSelection(30, false);
+    const boundedQuery = invoiceSelection(130);
+    for (
+      const [selection, expected] of [
+        [local, "partagé en partie (8 sur 30)"],
+        [boundedQuery, "partagé en partie (100 sur 130)"],
+      ] as const
+    ) {
+      assertEquals(
+        activeContextChipNotices(
+          projectedSelectionEntries(selection),
+          selection,
+        ),
+        [expected],
+      );
+    }
+  } finally {
+    setLangSource(() => undefined);
+  }
 });
 
 Deno.test("puce : les autres entrées réduisent la part partagée du groupe", () => {

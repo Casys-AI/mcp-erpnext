@@ -8,6 +8,7 @@ import { formatInteger, setLocaleSource } from "../../shared/format.ts";
 import { translatorForLocale } from "../../shared/i18n.ts";
 import {
   STOCK_CONTEXT_RECONCILE_KEY,
+  stockBinMember,
   stockRowContextId,
   stockRowContextItem,
   stockRowDetailId,
@@ -191,4 +192,10 @@ Deno.test("stock locale reconciliation refreshes every selected warehouse while 
   } finally {
     setLocaleSource(() => undefined);
   }
+});
+
+Deno.test("a rectangle groups only stock lines with an actual Bin name", () => {
+  const item = stockRowContextItem(ROW, "Stock", "Actual", "12");
+  assertEquals(stockBinMember(ROW, item), undefined);
+  assertEquals(stockBinMember({ ...ROW, name: "BIN-1" }, item)?.name, "BIN-1");
 });

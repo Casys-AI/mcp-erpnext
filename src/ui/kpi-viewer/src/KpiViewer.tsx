@@ -4,8 +4,15 @@
  * Pile de navigation câblée : sauts « › » quand l'hôte relaie les outils,
  * comportement drillDown inchangé sinon.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { JSX } from "preact";
+import "./number-detail.css";
+import { useViewerApp, ViewerInteractionsContext } from "~/shared/viewer-app";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "preact/hooks";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { bindHostContext } from "~/shared/host-context-hook";
 import {
@@ -21,20 +28,15 @@ import { useViewerNav } from "~/shared/useViewerNav";
 import { viewerRootKey } from "~/shared/nav-stack";
 import { PathBar } from "~/shared/PathBar";
 import { type Jump } from "~/shared/jumps";
-import { canCallViewerTool, readAvailableTools } from "~/shared/viewer-tools";
+import { readAvailableTools } from "~/shared/viewer-tools";
 import { LevelBody } from "~/shared/levels/LevelBody";
 import {
-  beginUiRefresh,
-  canRequestUiRefresh,
-  completeUiRefresh,
-  createUiRefreshSequence,
   extractToolResultText,
-  invalidateUiRefresh,
-  normalizeUiRefreshFailureMessage,
-  resolveUiRefreshRequest,
   type ToolResultPayload,
   type UiRefreshRequestData,
 } from "~/shared/refresh";
+import { useViewerRefresh } from "~/shared/useViewerRefresh";
+import { KPI_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
 import { isFixtureMode, kpiFixtureFromSearch } from "./fixture.ts";
 import type { KpiData } from "./types.ts";
 import { hasValuationCoverage, valuationCoverage } from "./kpi-coverage.ts";
@@ -55,35 +57,35 @@ import {
   type KpiSecondaryLine,
 } from "./kpi-format.ts";
 import {
-  kpiClickAction,
-  kpiClickIntent,
   kpiContextEnabled,
-  type KpiDetailButtonSpec,
-  kpiDetailButtonSpec,
-  kpiHintKey,
-  kpiInteractionPlan,
-  kpiKeyShortcuts,
   kpiNumberAction,
   kpiTrendAction,
 } from "./kpi-jumps.ts";
 import {
+  kpiBarPeriods,
+  kpiInspectedIndex,
   kpiSparklinePeriod,
   type KpiSparklinePoint,
   kpiSparklinePoints,
   kpiTrendContextResource,
 } from "./kpi-sparkline.ts";
 import { ActiveContextChip } from "~/shared/ActiveContextChip.tsx";
+import { ContextToggleButton } from "~/shared/ContextToggleButton.tsx";
 import { DetailToggleButton } from "~/shared/DetailToggleButton.tsx";
+import { CONTEXT_PINNED_STATUS_ID } from "~/shared/document/visual-row-props.ts";
 import { useActiveContext } from "~/shared/useActiveContext.ts";
-import { useClickIntent } from "~/shared/useClickIntent.ts";
+import { useChartGestures } from "~/shared/levels/use-chart-gestures.ts";
+import type { KpiPeriod } from "../../../code-mode/kpi-period.ts";
 import {
   canShareActiveContextResource,
   type ContextSelectionItem,
 } from "~/shared/active-context.ts";
 import type { DocumentContextController } from "~/shared/document/context-interaction.ts";
 
-const app = new App({ name: "KPI Viewer", version: "1.0.0" });
-const KPI_REFRESH_INTERVAL_MS = 15_000;
+const standaloneApp = /* @__PURE__ */ new App({
+  name: "KPI Viewer",
+  version: "1.0.0",
+});
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 
 /* ── Contexte modèle ──────────────────────────────────────────────── */
@@ -139,12 +141,16 @@ function kpiContextCandidates(
   data: KpiData,
   tf: TFunction,
 ): ContextSelectionItem[] {
-  if (!data.sparkline || data.sparkline.length < 2) return [];
+  if (!kpiContextEnabled(true, data.value, hasValuationCoverage(data))) {
+    return [];
+  }
+  const number = kpiNumberContext(data, tf);
+  if (!data.sparkline || data.sparkline.length < 2) return [number];
   const pointContexts = kpiSparklinePoints(data).map((point) =>
     kpiTrendPointContext(data, point)
   );
   return [
-    kpiNumberContext(data, tf),
+    number,
     kpiTrendContext(data, tf),
     ...pointContexts,
   ];
@@ -214,47 +220,37 @@ function SparklineBars({
   ariaLabels,
   height,
   gap,
-  contextEnabled,
-  isSelected,
-  ariaKeyShortcuts,
-  onClick,
-  onDoubleClick,
-  onKeyDown,
+  activeIndex,
+  pointIds,
+  isInContext,
+  selectionMode = false,
 }: {
   values: number[];
   labels?: string[];
-  /** Month and exact value announced for each graphical bar. */
   ariaLabels?: string[];
-  /** Hauteur totale du conteneur en px. */
   height: number;
   gap: number;
-  contextEnabled?: boolean;
-  isSelected?: (index: number) => boolean;
-  ariaKeyShortcuts?: string;
-  onClick?: (
-    index: number,
-    event: JSX.TargetedMouseEvent<HTMLButtonElement>,
-  ) => void;
-  onDoubleClick?: (
-    index: number,
-    event: JSX.TargetedMouseEvent<HTMLButtonElement>,
-  ) => void;
-  onKeyDown?: (
-    index: number,
-    event: JSX.TargetedKeyboardEvent<HTMLButtonElement>,
-  ) => void;
+  activeIndex: number;
+  pointIds: string[];
+  isInContext?: (index: number) => boolean;
+  selectionMode?: boolean;
 }) {
   const pcts = sparklineHeights(values);
-  const interactive = labels?.length === values.length &&
-    Boolean(onClick || onDoubleClick || onKeyDown);
+  const interactive = labels?.length === values.length;
+  const canSelectRange = interactive && isInContext !== undefined;
   return (
     <div class="min-w-0">
       <div
-        class="flex items-end rounded-bar"
+        class={cx(
+          "flex select-none items-end rounded-bar",
+          canSelectRange && "touch-pan-y",
+        )}
+        data-visual-selection-surface={canSelectRange ? "" : undefined}
         style={{ height: `${height}px`, gap: `${gap}px` }}
       >
         {pcts.map((barHeight, index) => {
-          const selected = interactive && Boolean(isSelected?.(index));
+          const selected = interactive && activeIndex === index;
+          const pinned = isInContext?.(index);
           const style = { height: `${Math.max(barHeight, 4)}%` };
           return interactive
             ? (
@@ -264,30 +260,24 @@ function SparklineBars({
                 class="group pointer-events-auto flex h-full min-w-0 flex-1 items-end border-0 bg-transparent p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
                 aria-label={ariaLabels?.[index] ?? labels![index]}
                 title={ariaLabels?.[index] ?? labels![index]}
-                aria-pressed={contextEnabled ? selected : undefined}
-                aria-keyshortcuts={ariaKeyShortcuts}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onClick?.(index, event);
-                }}
-                onDblClick={(event) => {
-                  event.stopPropagation();
-                  onDoubleClick?.(index, event);
-                }}
-                onKeyDown={(event) => {
-                  event.stopPropagation();
-                  onKeyDown?.(index, event);
-                }}
-                onKeyUp={(event) => {
-                  if (event.key === " ") event.preventDefault();
-                }}
+                data-kpi-month={index}
+                aria-current={selected}
+                aria-pressed={selectionMode && canSelectRange
+                  ? Boolean(pinned)
+                  : undefined}
+                aria-describedby={pinned ? CONTEXT_PINNED_STATUS_ID : undefined}
+                aria-keyshortcuts={isInContext ? "Shift+Space" : undefined}
+                data-visual-item={pointIds[index]}
+                data-visual-pinned={pinned ? "true" : undefined}
+                data-visual-selection-start={canSelectRange ? "" : undefined}
               >
                 <span
                   aria-hidden="true"
+                  data-chart-geometry
                   class={cx(
                     "block w-full rounded-bar transition-[opacity,box-shadow] group-hover:opacity-100",
                     sparklineBarClass(index, values.length),
-                    selected &&
+                    isInContext?.(index) &&
                       "ring-1 ring-accent ring-offset-1 ring-offset-sunken",
                   )}
                   style={style}
@@ -319,7 +309,7 @@ function SparklineBars({
               title={label}
               class={cx(
                 "min-w-0 flex-1 whitespace-nowrap text-center font-mono text-[8.5px]",
-                isSelected?.(index) ? "text-accent" : "text-ink-faint",
+                activeIndex === index ? "text-accent" : "text-ink-faint",
               )}
             >
               {label.replace(/\s+\d{2,4}$/, "")}
@@ -558,7 +548,19 @@ function KpiCard({
   onRefresh?: () => void;
 }) {
   const t = useT();
-  const clickIntent = useClickIntent();
+  const periodSelection = useContext(ViewerInteractionsContext)
+    ?.kpiPeriodSelection;
+  const [linkedPeriod, setLinkedPeriod] = useState<
+    KpiPeriod | null | undefined
+  >(
+    () => periodSelection?.selected(),
+  );
+  useLayoutEffect(() => {
+    const update = () => setLinkedPeriod(periodSelection?.selected());
+    update();
+    return periodSelection?.subscribe(update);
+  }, [periodSelection]);
+  const [inspectedLabel, setInspectedLabel] = useState<string | null>(null);
   const partial = hasValuationCoverage(data);
   const coverage = valuationCoverage(data);
   const displayLabel = kpiLabel(data, t);
@@ -567,7 +569,8 @@ function KpiCard({
     : undefined;
   const contextEnabled = kpiContextEnabled(
     activeContext.supported,
-    sparkline !== undefined,
+    data.value,
+    partial,
   );
   const sparklinePoints = kpiSparklinePoints(data);
   const sparklineLabels = sparklinePoints.length > 0
@@ -605,202 +608,255 @@ function KpiCard({
     kpiTrendPointContext(data, point)
   );
 
-  function activateContext(
-    selection: ContextSelectionItem,
-  ) {
-    const plan = kpiInteractionPlan(
-      "context",
-      false,
-      contextEnabled,
-      false,
-    );
-    if (!plan.updateContext) return;
-    return activeContext.toggleReversible(selection);
-  }
-
-  function canOpenDetail(action: ReturnType<typeof kpiNumberAction>): boolean {
-    return action?.kind === "jump"
-      ? onOpenJump !== undefined
-      : action?.kind === "drill" && onAsk !== undefined;
-  }
-
-  function toggleDetail(
-    action: ReturnType<typeof kpiNumberAction>,
-  ) {
-    const hasJump = action?.kind === "jump" && onOpenJump !== undefined;
-    const hasMessage = action?.kind === "drill" && onAsk !== undefined;
-    const plan = kpiInteractionPlan(
-      "detail",
-      hasJump,
-      contextEnabled,
-      hasMessage,
-    );
-    if (plan.toggleLevel && action?.kind === "jump") {
-      onOpenJump?.(action.jump);
-    } else if (plan.sendMessage && action?.kind === "drill") {
-      void legacyDrillDown(action.message);
-    }
-  }
-
-  function detailAvailability(action: ReturnType<typeof kpiNumberAction>) {
-    return {
-      hasJump: action?.kind === "jump" && onOpenJump !== undefined,
-      hasMessage: action?.kind === "drill" && onAsk !== undefined,
-    };
-  }
-
-  function interactionIntent(
-    selection: ContextSelectionItem,
-    action: ReturnType<typeof kpiNumberAction>,
-  ) {
-    const { hasJump, hasMessage } = detailAvailability(action);
-    return kpiClickIntent({
-      key: selection.id,
-      click: kpiClickAction(contextEnabled, hasJump, hasMessage),
-      hasJump: action?.kind === "jump",
-      onSingle: () => activateContext(selection),
-      onDouble: () => toggleDetail(action),
-      runConversation: activeContext.runConversation,
-    });
-  }
-
-  function pointerClick(
-    selection: ContextSelectionItem,
-    action: ReturnType<typeof kpiNumberAction>,
-    clickCount: number,
-  ) {
-    if (!canOpenDetail(action) && !contextEnabled) return;
-    clickIntent.click(interactionIntent(selection, action), clickCount);
-  }
-
-  function pointerDoubleClick(
-    selection: ContextSelectionItem,
-    action: ReturnType<typeof kpiNumberAction>,
-  ) {
-    if (canOpenDetail(action)) {
-      clickIntent.doubleClick(interactionIntent(selection, action));
-    }
-  }
-
-  function keyDown(
-    selection: ContextSelectionItem,
-    action: ReturnType<typeof kpiNumberAction>,
-    event: JSX.TargetedKeyboardEvent<HTMLElement>,
-  ) {
-    if (canOpenDetail(action)) {
-      clickIntent.keyDown(interactionIntent(selection, action), event);
-      return;
-    }
-    if (
-      !contextEnabled || event.repeat ||
-      (event.key !== " " && event.key !== "Enter")
-    ) return;
-    event.preventDefault();
-    void activeContext.toggle(selection);
-  }
-
-  // Firefox émet un clic natif à Espace relâché malgré le preventDefault du
-  // keydown : sur un <button>, on l'absorbe pour ne pas activer deux fois.
-  function swallowSpaceKeyUp(event: JSX.TargetedKeyboardEvent<HTMLElement>) {
-    if (event.key === " ") event.preventDefault();
-  }
-
-  const numberDetail = detailAvailability(numberAction);
-  const trendDetail = detailAvailability(trendAction);
-  const numberHasDetail = canOpenDetail(numberAction);
-  const trendHasDetail = canOpenDetail(trendAction);
-  const numberInteractive = contextEnabled || numberHasDetail;
-  const trendInteractive = contextEnabled || trendHasDetail;
-  // En mode détail au clic, le double-clic natif n'est pas câblé : le clic a
-  // déjà ouvert le détail, un second geste le refermerait.
-  const numberClick = kpiClickAction(
-    contextEnabled,
-    numberDetail.hasJump,
-    numberDetail.hasMessage,
-  );
-  const trendClick = kpiClickAction(
-    contextEnabled,
-    trendDetail.hasJump,
-    trendDetail.hasMessage,
-  );
-  const numberDblClickEnabled = numberHasDetail && numberClick !== "detail";
-  const trendDblClickEnabled = trendHasDetail && trendClick !== "detail";
-  const numberSelected = contextEnabled &&
-    activeContext.isSelected(numberContext);
-  const trendSelected = activeContext.isSelected(trendContext);
-  const trendPointAriaLabels = trendPointContexts.map((selection) =>
-    [selection.label, selection.value].filter(Boolean).join(" · ")
-  );
-  const numberAriaLabel = numberInteractive
-    ? contextEnabled
-      ? t("context.active.toggle", { label: numberContext.label })
-      : t("kpi.drilldown.aria_detail", { label: data.label })
-    : undefined;
-  const trendAriaLabel = trendInteractive
-    ? contextEnabled
-      ? t("context.active.toggle", { label: trendContext.label })
-      : t("kpi.drilldown.aria_trend", { label: data.label })
-    : undefined;
-  const numberHintKey = kpiHintKey(
-    "number",
-    contextEnabled,
-    numberDetail.hasJump,
-    numberDetail.hasMessage,
-  );
-  const trendHintKey = kpiHintKey(
-    "trend",
-    contextEnabled,
-    trendDetail.hasJump,
-    trendDetail.hasMessage,
-  );
-  const numberTitle = numberHintKey ? t(numberHintKey) : undefined;
-  const trendTitle = trendHintKey ? t(trendHintKey) : undefined;
-  const numberKeyShortcuts = kpiKeyShortcuts(
-    contextEnabled,
-    numberDetail.hasJump,
-    numberDetail.hasMessage,
-  );
-  const trendKeyShortcuts = kpiKeyShortcuts(
-    contextEnabled,
-    trendDetail.hasJump,
-    trendDetail.hasMessage,
-  );
   const compact = layout !== "wide";
-  // Voie tactile du double-clic ou d'Entrée : un bouton visible, présent
-  // exactement quand ce double-clic est câblé. Il passe par l'arbitre comme
-  // Entrée, donc ne bascule jamais le contexte.
-  const numberDetailButton = kpiDetailButtonSpec(
-    "number",
-    numberClick,
-    numberDetail.hasJump,
-    numberDetail.hasMessage,
+  const alignedPeriods = kpiBarPeriods(
+    data.sparklinePeriods,
+    sparklinePoints.length,
   );
-  const trendDetailButton = kpiDetailButtonSpec(
-    "trend",
-    trendClick,
-    trendDetail.hasJump,
-    trendDetail.hasMessage,
+  const index = kpiInspectedIndex(
+    sparklineLabels ?? [],
+    alignedPeriods,
+    linkedPeriod,
+    inspectedLabel,
+  );
+  const inspected = trendPointContexts[index];
+  const pointLabels = trendPointContexts.map((point) =>
+    [point.label, point.value].filter(Boolean).join(" · ")
   );
 
-  function renderDetailButton(
-    spec: KpiDetailButtonSpec | null,
-    selection: ContextSelectionItem,
-    action: ReturnType<typeof kpiNumberAction>,
-    hintSide: "left" | "right",
-    klass?: string,
-  ) {
-    if (!spec) return null;
+  function inspectPoint(index: number) {
+    const point = trendPointContexts[index];
+    if (!point) return;
+    setInspectedLabel(sparklinePoints[index].label);
+    const period = alignedPeriods?.[index];
+    if (period) periodSelection?.inspect(period);
+  }
+
+  function openDetail(action: ReturnType<typeof kpiNumberAction>) {
+    if (action?.kind === "jump") onOpenJump?.(action.jump);
+    else if (action?.kind === "drill" && onAsk) {
+      void activeContext.runConversation(
+        () => void legacyDrillDown(action.message),
+        Promise.resolve(true),
+      );
+    }
+  }
+
+  const pointById = new Map(
+    trendPointContexts.map((item, index) =>
+      [item.id, { item, index }] as const
+    ),
+  );
+  const gestureRoot = useChartGestures<HTMLDivElement>({
+    selectionMode: activeContext.selectionMode,
+    onExitSelectionMode: activeContext.exitSelectionMode,
+    onActivate(id) {
+      if (id === numberContext.id) {
+        if (numberAction?.kind === "jump") openDetail(numberAction);
+      } else if (id === trendContext.id) {
+        if (trendAction?.kind === "jump") openDetail(trendAction);
+      } else {
+        const point = pointById.get(id);
+        if (!point) return;
+        inspectPoint(point.index);
+        if (
+          !(periodSelection && alignedPeriods?.[point.index]) &&
+          trendAction?.kind === "jump"
+        ) openDetail(trendAction);
+      }
+    },
+    onToggle: contextEnabled
+      ? (id) => {
+        if (id === numberContext.id || id === trendContext.id) {
+          void activeContext.toggle(
+            id === numberContext.id ? numberContext : trendContext,
+          );
+        } else {
+          const point = pointById.get(id);
+          if (point) void activeContext.toggle(point.item);
+        }
+      }
+      : undefined,
+    onAdd: contextEnabled
+      ? (ids) => {
+        const members = ids.flatMap((id) => {
+          const point = pointById.get(id);
+          return point ? [point.item] : [];
+        });
+        void activeContext.activateMany(members);
+      }
+      : undefined,
+  });
+  const numberDetailHint = t(
+    numberAction?.kind === "jump" ? "kpi.drilldown.title_detail" : "nav.ask",
+  );
+
+  function renderDetailButton(forTrend: boolean) {
+    const action = forTrend ? trendAction : numberAction;
+    if (!action || (action.kind === "jump" ? !onOpenJump : !onAsk)) return null;
+    const label = t(
+      action.kind === "jump"
+        ? (forTrend ? "kpi.drilldown.aria_trend" : "interaction.detail.open")
+        : (forTrend
+          ? "kpi.drilldown.aria_trend_ask"
+          : "interaction.detail.ask"),
+      { label: data.label },
+    );
     return (
       <DetailToggleButton
         label={data.label}
-        actionLabel={t(spec.actionLabelKey, { label: data.label })}
-        hint={t(spec.hintKey)}
-        onToggle={() =>
-          clickIntent.activateDetail(interactionIntent(selection, action))}
+        actionLabel={label}
+        hint={forTrend
+          ? t(
+            action.kind === "jump" ? "interaction.detail.open_hint" : "nav.ask",
+          )
+          : numberDetailHint}
+        onToggle={() => openDetail(action)}
         touch={compact}
-        hintSide={hintSide}
-        class={klass}
+        hintSide={compact ? "left" : "right"}
       />
+    );
+  }
+
+  function renderSparkline() {
+    if (!sparkline) return null;
+    const trendCanJump = trendAction?.kind === "jump";
+    const trendPinned = contextEnabled &&
+      activeContext.isSelected(trendContext);
+    return (
+      <div class="flex flex-col gap-1.5">
+        <div class="flex min-w-0 items-center justify-between gap-1">
+          {contextEnabled || trendCanJump
+            ? (
+              <button
+                type="button"
+                class={cx(
+                  "min-w-0 truncate rounded-sm border-0 bg-transparent p-0 font-mono text-micro text-ink-muted",
+                  trendPinned &&
+                    "ring-1 ring-accent ring-offset-1",
+                )}
+                data-visual-item={trendContext.id}
+                data-visual-no-activate={trendCanJump ? undefined : ""}
+                data-visual-no-toggle={contextEnabled ? undefined : ""}
+                data-visual-pinned={trendPinned ? "true" : undefined}
+                aria-describedby={trendPinned
+                  ? CONTEXT_PINNED_STATUS_ID
+                  : undefined}
+                aria-pressed={contextEnabled &&
+                    (!trendCanJump || activeContext.selectionMode)
+                  ? trendPinned
+                  : undefined}
+                aria-keyshortcuts={contextEnabled ? "Shift+Space" : undefined}
+              >
+                {periodLabel ?? t("kpi.sparkline.trend_label")}
+              </button>
+            )
+            : (
+              <span class="min-w-0 truncate font-mono text-micro text-ink-muted">
+                {periodLabel ?? t("kpi.sparkline.trend_label")}
+              </span>
+            )}
+          {renderDetailButton(true)}
+        </div>
+        <SparklineBars
+          values={sparkline}
+          labels={sparklineLabels}
+          ariaLabels={pointLabels}
+          height={compact ? 44 : 56}
+          gap={compact ? 4 : 5}
+          activeIndex={index}
+          pointIds={trendPointContexts.map((item) => item.id)}
+          selectionMode={activeContext.selectionMode}
+          isInContext={contextEnabled
+            ? (index) => activeContext.isSelected(trendPointContexts[index])
+            : undefined}
+        />
+        {inspected && (
+          <div class="flex items-center justify-between gap-2">
+            <span
+              role="status"
+              class="min-w-0 truncate font-mono text-micro text-ink"
+            >
+              {sparklinePoints[index].label} · {inspected.value}
+            </span>
+            {contextEnabled && (
+              <ContextToggleButton
+                compact
+                label={inspected.label}
+                pinned={activeContext.isSelected(inspected)}
+                onToggle={() => void activeContext.toggle(inspected)}
+              />
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderNumber() {
+    const local = Boolean(numberAction?.kind === "jump" && onOpenJump);
+    const numberPinned = contextEnabled &&
+      activeContext.isSelected(numberContext);
+    const amountText = (
+      <>
+        {amount}{" "}
+        <span class="text-[length:var(--text-metric-unit)] text-ink-faint">
+          {unit}
+        </span>
+      </>
+    );
+    const numberClass = cx(
+      "min-w-0 max-w-full rounded-[4px] font-display font-semibold leading-none tracking-metric text-ink tabular-nums wrap-anywhere",
+      compact
+        ? "text-[length:var(--text-metric-compact)]"
+        : "text-[length:var(--text-metric)]",
+    );
+    const detail = renderDetailButton(false);
+    return (
+      <div class="kpi-number">
+        <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          {local || contextEnabled
+            ? (
+              <button
+                type="button"
+                class={cx(
+                  numberClass,
+                  "cursor-pointer border-0 bg-transparent p-0 text-start focus-visible:outline-2 focus-visible:outline-accent",
+                  numberPinned &&
+                    "ring-1 ring-accent ring-offset-2",
+                )}
+                data-visual-item={numberContext.id}
+                data-visual-no-activate={local ? undefined : ""}
+                data-visual-no-toggle={contextEnabled ? undefined : ""}
+                data-visual-pinned={numberPinned ? "true" : undefined}
+                aria-label={local
+                  ? t("interaction.detail.open", {
+                    label: numberContext.label,
+                  })
+                  : numberContext.label}
+                aria-describedby={numberPinned
+                  ? CONTEXT_PINNED_STATUS_ID
+                  : undefined}
+                aria-pressed={contextEnabled &&
+                    (!local || activeContext.selectionMode)
+                  ? numberPinned
+                  : undefined}
+                aria-keyshortcuts={contextEnabled ? "Shift+Space" : undefined}
+              >
+                {amountText}
+              </button>
+            )
+            : <span class={numberClass}>{amountText}</span>}
+          <span class="inline-flex shrink-0 items-center">
+            {detail}
+          </span>
+        </div>
+        {detail && (
+          <span aria-hidden="true" class="kpi-number-hint">
+            {numberDetailHint}
+          </span>
+        )}
+      </div>
     );
   }
 
@@ -808,7 +864,7 @@ function KpiCard({
   if (compact) {
     return (
       <>
-        <div class="flex flex-col gap-[10px] p-[14px_12px]">
+        <div ref={gestureRoot} class="flex flex-col gap-[10px] p-[14px_12px]">
           {/* Label + dot */}
           <div class="flex min-w-0 items-center gap-2">
             <span class="font-mono text-nano uppercase tracking-eyebrow text-ink-faint">
@@ -833,51 +889,16 @@ function KpiCard({
               pending={activeContext.pending}
               evictedLabel={activeContext.evictedLabel}
               popoverAlign="start"
+              selectionMode={activeContext.selectionMode}
+              onToggleSelectionMode={activeContext.supported
+                ? activeContext.toggleSelectionMode
+                : undefined}
               onRemove={(selection) => activeContext.remove(selection)}
               onClear={() => activeContext.clear()}
             />
           </ContextChipRow>
 
-          {/* Valeur principale — geste et title dictés par kpiClickAction. */}
-          <div class="flex min-w-0 items-center justify-between gap-2">
-            <span
-              class={cx(
-                "rounded-[4px] font-display font-semibold text-ink tabular-nums leading-none tracking-metric",
-                "text-[length:var(--text-metric-compact)]",
-                numberInteractive &&
-                  "-mx-1 cursor-pointer px-1 transition-colors hover:bg-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-edge",
-                numberSelected &&
-                  "bg-sunken outline outline-1 outline-accent-edge",
-              )}
-              role={numberInteractive ? "button" : undefined}
-              tabIndex={numberInteractive ? 0 : undefined}
-              aria-label={numberAriaLabel}
-              title={numberTitle}
-              aria-pressed={contextEnabled ? numberSelected : undefined}
-              aria-keyshortcuts={numberKeyShortcuts}
-              onClick={numberInteractive
-                ? (event) =>
-                  pointerClick(numberContext, numberAction, event.detail)
-                : undefined}
-              onDblClick={numberDblClickEnabled
-                ? () => pointerDoubleClick(numberContext, numberAction)
-                : undefined}
-              onKeyDown={numberInteractive
-                ? (event) => keyDown(numberContext, numberAction, event)
-                : undefined}
-            >
-              {amount}{" "}
-              <span class="text-[length:var(--text-metric-unit)] text-ink-faint">
-                {unit}
-              </span>
-            </span>
-            {renderDetailButton(
-              numberDetailButton,
-              numberContext,
-              numberAction,
-              "left",
-            )}
-          </div>
+          {renderNumber()}
 
           {/* Ligne secondaire : compte de factures ou montant en retard. */}
           {secondaryLine && (
@@ -918,80 +939,9 @@ function KpiCard({
           {/* Confirmation drill-down */}
           {shared && <DrillDownConfirm channel={shared} />}
 
-          {/* Sparkline inline : surface de contexte et chevron independants. */}
           {sparkline && (
-            <div
-              class={cx(
-                "relative border-t border-line-soft pt-1.5",
-                trendSelected &&
-                  "bg-sunken outline outline-1 outline-accent-edge",
-              )}
-            >
-              {trendInteractive && (
-                <button
-                  type="button"
-                  class="absolute inset-x-0 bottom-0 top-1.5 z-0 rounded-[4px] border-0 bg-transparent p-0 hover:bg-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-edge"
-                  aria-label={trendAriaLabel}
-                  title={trendTitle}
-                  aria-pressed={contextEnabled ? trendSelected : undefined}
-                  aria-keyshortcuts={trendKeyShortcuts}
-                  onKeyUp={swallowSpaceKeyUp}
-                  onClick={(event) =>
-                    pointerClick(trendContext, trendAction, event.detail)}
-                  onDblClick={trendDblClickEnabled
-                    ? () => pointerDoubleClick(trendContext, trendAction)
-                    : undefined}
-                  onKeyDown={(event) =>
-                    keyDown(trendContext, trendAction, event)}
-                />
-              )}
-              <div class="pointer-events-none relative z-10">
-                {trendDetailButton && (
-                  <div class="flex justify-end">
-                    {renderDetailButton(
-                      trendDetailButton,
-                      trendContext,
-                      trendAction,
-                      "left",
-                      "pointer-events-auto",
-                    )}
-                  </div>
-                )}
-                <SparklineBars
-                  values={sparkline}
-                  labels={sparklineLabels}
-                  ariaLabels={trendPointAriaLabels}
-                  height={44}
-                  gap={4}
-                  contextEnabled={contextEnabled}
-                  isSelected={(index) =>
-                    activeContext.isSelected(trendPointContexts[index])}
-                  ariaKeyShortcuts={trendKeyShortcuts}
-                  onClick={trendInteractive
-                    ? (index, event) =>
-                      pointerClick(
-                        trendPointContexts[index] ?? trendContext,
-                        trendAction,
-                        event.detail,
-                      )
-                    : undefined}
-                  onDoubleClick={trendDblClickEnabled
-                    ? (index) =>
-                      pointerDoubleClick(
-                        trendPointContexts[index] ?? trendContext,
-                        trendAction,
-                      )
-                    : undefined}
-                  onKeyDown={trendInteractive
-                    ? (index, event) =>
-                      keyDown(
-                        trendPointContexts[index] ?? trendContext,
-                        trendAction,
-                        event,
-                      )
-                    : undefined}
-                />
-              </div>
+            <div class="border-t border-line-soft pt-1.5">
+              {renderSparkline()}
             </div>
           )}
 
@@ -1010,10 +960,13 @@ function KpiCard({
   /* ── Layout wide ──────────────────────────────────────────────── */
   return (
     <>
-      {/* Grille 2 colonnes */}
       <div
-        class="grid min-h-0"
-        style={{ gridTemplateColumns: "1fr 300px" }}
+        ref={gestureRoot}
+        class={cx(
+          "grid min-h-0 grid-cols-1",
+          sparkline &&
+            "@min-[40rem]/kpi:grid-cols-[minmax(0,1fr)_min(40%,300px)]",
+        )}
       >
         {/* Colonne gauche */}
         <div class="flex min-w-0 flex-col gap-[10px] p-[18px_16px]">
@@ -1040,48 +993,16 @@ function KpiCard({
               pending={activeContext.pending}
               evictedLabel={activeContext.evictedLabel}
               popoverAlign="start"
+              selectionMode={activeContext.selectionMode}
+              onToggleSelectionMode={activeContext.supported
+                ? activeContext.toggleSelectionMode
+                : undefined}
               onRemove={(selection) => activeContext.remove(selection)}
               onClear={() => activeContext.clear()}
             />
           </ContextChipRow>
 
-          {/* Valeur principale — geste et title dictés par kpiClickAction. */}
-          <div class="flex min-w-0 items-center gap-2">
-            <span
-              class={cx(
-                "rounded-[4px] font-display font-semibold text-ink tabular-nums leading-none tracking-metric",
-                "text-[length:var(--text-metric)]",
-                numberInteractive &&
-                  "-mx-1 cursor-pointer px-1 transition-colors hover:bg-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-edge",
-                numberSelected &&
-                  "bg-sunken outline outline-1 outline-accent-edge",
-              )}
-              role={numberInteractive ? "button" : undefined}
-              tabIndex={numberInteractive ? 0 : undefined}
-              aria-label={numberAriaLabel}
-              title={numberTitle}
-              aria-pressed={contextEnabled ? numberSelected : undefined}
-              aria-keyshortcuts={numberKeyShortcuts}
-              onClick={numberInteractive
-                ? (event) =>
-                  pointerClick(numberContext, numberAction, event.detail)
-                : undefined}
-              onDblClick={numberDblClickEnabled
-                ? () => pointerDoubleClick(numberContext, numberAction)
-                : undefined}
-              onKeyDown={numberInteractive
-                ? (event) => keyDown(numberContext, numberAction, event)
-                : undefined}
-            >
-              {amount} <span class="text-[26px] text-ink-faint">{unit}</span>
-            </span>
-            {renderDetailButton(
-              numberDetailButton,
-              numberContext,
-              numberAction,
-              "right",
-            )}
-          </div>
+          {renderNumber()}
 
           {/* Ligne secondaire : compte de factures ou montant en retard. */}
           {secondaryLine && (
@@ -1123,91 +1044,9 @@ function KpiCard({
           {error && <InlineError message={error} onRetry={onRefresh} />}
         </div>
 
-        {/* Colonne droite — panneau sunken avec sparkline — H2 */}
         {sparkline && (
-          <div
-            class={cx(
-              "relative border-l border-line bg-sunken p-[18px_16px]",
-              trendSelected && "outline outline-1 outline-accent-edge",
-            )}
-            style={{ outlineOffset: "-1px" }}
-          >
-            <div class="relative h-full rounded-[4px]">
-              {trendInteractive && (
-                <button
-                  type="button"
-                  class="absolute inset-0 z-0 rounded-[4px] border-0 bg-transparent p-0 hover:outline hover:outline-1 hover:outline-accent-edge focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-edge"
-                  aria-label={trendAriaLabel}
-                  title={trendTitle}
-                  aria-pressed={contextEnabled ? trendSelected : undefined}
-                  aria-keyshortcuts={trendKeyShortcuts}
-                  onKeyUp={swallowSpaceKeyUp}
-                  onClick={(event) =>
-                    pointerClick(trendContext, trendAction, event.detail)}
-                  onDblClick={trendDblClickEnabled
-                    ? () => pointerDoubleClick(trendContext, trendAction)
-                    : undefined}
-                  onKeyDown={(event) =>
-                    keyDown(trendContext, trendAction, event)}
-                />
-              )}
-              <div class="pointer-events-none relative z-10 flex h-full flex-col justify-between gap-[10px]">
-                {/* Label periode + tendance → — H2 */}
-                <div class="flex items-center justify-between">
-                  {periodLabel && (
-                    <span class="font-mono text-micro uppercase tracking-label text-ink-faint">
-                      {periodLabel}
-                    </span>
-                  )}
-                  <span class="flex items-center gap-1">
-                    <span class="font-mono text-micro text-accent">
-                      {t("kpi.sparkline.trend_label")}
-                    </span>
-                    {renderDetailButton(
-                      trendDetailButton,
-                      trendContext,
-                      trendAction,
-                      "left",
-                      "pointer-events-auto -my-2",
-                    )}
-                  </span>
-                </div>
-                <SparklineBars
-                  values={sparkline}
-                  labels={sparklineLabels}
-                  ariaLabels={trendPointAriaLabels}
-                  height={56}
-                  gap={5}
-                  contextEnabled={contextEnabled}
-                  isSelected={(index) =>
-                    activeContext.isSelected(trendPointContexts[index])}
-                  ariaKeyShortcuts={trendKeyShortcuts}
-                  onClick={trendInteractive
-                    ? (index, event) =>
-                      pointerClick(
-                        trendPointContexts[index] ?? trendContext,
-                        trendAction,
-                        event.detail,
-                      )
-                    : undefined}
-                  onDoubleClick={trendDblClickEnabled
-                    ? (index) =>
-                      pointerDoubleClick(
-                        trendPointContexts[index] ?? trendContext,
-                        trendAction,
-                      )
-                    : undefined}
-                  onKeyDown={trendInteractive
-                    ? (index, event) =>
-                      keyDown(
-                        trendPointContexts[index] ?? trendContext,
-                        trendAction,
-                        event,
-                      )
-                    : undefined}
-                />
-              </div>
-            </div>
+          <div class="border-t border-line bg-sunken p-[18px_16px] @min-[40rem]/kpi:border-t-0 @min-[40rem]/kpi:border-l">
+            {renderSparkline()}
           </div>
         )}
       </div>
@@ -1253,6 +1092,7 @@ function KpiViewerContent({
   onMutationInvalidate: () => void;
   onMutationRefresh?: () => void;
 }) {
+  const app = useViewerApp(standaloneApp);
   const { ref: shellRef, layout, boundsStyle } = useViewerLayout<
     HTMLDivElement
   >();
@@ -1265,13 +1105,17 @@ function KpiViewerContent({
   const hostCapabilities = fixture ? undefined : app.getHostCapabilities();
   const documentContext: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
+    activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
     toggle: activeContext.toggle,
     toggleReversible: activeContext.toggleReversible,
     reconcileView: activeContext.reconcileView,
     pending: activeContext.pending,
     selection: activeContext.selection,
+    recordPins: activeContext.recordPins,
     toggleGroupMember: activeContext.toggleGroupMember,
     setGroupMembers: activeContext.setGroupMembers,
     addGroupMembers: activeContext.addGroupMembers,
@@ -1309,7 +1153,11 @@ function KpiViewerContent({
   const { ask } = viewerNav;
 
   return (
-    <ViewerShell containerRef={shellRef} style={boundsStyle}>
+    <ViewerShell
+      class="@container/kpi"
+      containerRef={shellRef}
+      style={boundsStyle}
+    >
       {/* Aux niveaux empilés, un en-tête nomme le niveau ; le fil vient dessous. */}
       {!isRoot && (
         <ViewerHeader
@@ -1325,6 +1173,10 @@ function KpiViewerContent({
               failed={activeContext.failed}
               pending={activeContext.pending}
               evictedLabel={activeContext.evictedLabel}
+              selectionMode={activeContext.selectionMode}
+              onToggleSelectionMode={documentContext.supported
+                ? activeContext.toggleSelectionMode
+                : undefined}
               onRemove={(selection) => activeContext.remove(selection)}
               onClear={() => activeContext.clear()}
             />
@@ -1392,6 +1244,7 @@ function KpiViewerContent({
               </div>
             )}
             <KpiCard
+              key={rootKey}
               data={data}
               error={error}
               layout={layout}
@@ -1415,6 +1268,8 @@ function KpiViewerContent({
 /* ── Outer viewer — connexion et états vide/chargement ────────────── */
 
 export function KpiViewer() {
+  const app = useViewerApp(standaloneApp);
+  const periodInteractions = useContext(ViewerInteractionsContext);
   const fixture = isFixtureMode();
 
   const [data, setData] = useState<KpiData | null>(
@@ -1422,136 +1277,53 @@ export function KpiViewer() {
   );
   const [loading, setLoading] = useState(!fixture);
   const [connectFailed, setConnectFailed] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [rootFreshEvent, setRootFreshEvent] = useState(0);
   const [rootMutationEvent, setRootMutationEvent] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const dataRef = useRef<KpiData | null>(
     fixture ? kpiFixtureFromSearch() : null,
   );
-  const refreshRequestRef = useRef<UiRefreshRequestData | null>(null);
-  const refreshSequenceRef = useRef(createUiRefreshSequence());
   const rootEventRef = useRef(0);
-  const lastRefreshStartedAtRef = useRef(0);
 
   function hydrateData(nextData: KpiData) {
     dataRef.current = nextData;
-    refreshRequestRef.current = resolveUiRefreshRequest(
-      nextData,
-      refreshRequestRef.current,
-    );
+    periodInteractions?.updateKpiPeriods?.(nextData.sparklinePeriods);
     setData(nextData);
     setRootFreshEvent(++rootEventRef.current);
   }
 
-  function consumeToolResult(result: ToolResultPayload): boolean {
+  /** The applied payload, or `null` when the result holds none. */
+  function consumeToolResult(result: ToolResultPayload): KpiData | null {
     const text = extractToolResultText(result);
-    if (!text) return false;
+    if (!text) return null;
     try {
-      hydrateData(JSON.parse(text) as KpiData);
+      const nextData = JSON.parse(text) as KpiData;
+      hydrateData(nextData);
       setError(null);
       setLoading(false);
-      return true;
+      return nextData;
     } catch (cause) {
       console.error("Parse error:", cause);
       setError(t("common.error.parse_failed"));
       setLoading(false);
-      return false;
+      return null;
     }
   }
 
-  async function requestRefresh(
-    options: { ignoreInterval?: boolean; force?: boolean } = {},
-  ) {
-    if (fixture) return false;
-    const request = resolveUiRefreshRequest(
-      dataRef.current,
-      refreshRequestRef.current,
-    );
-    if (
-      !request ||
-      !canCallViewerTool(
-        app.getHostCapabilities()?.serverTools,
-        readAvailableTools(dataRef.current),
-        request.toolName,
-      )
-    ) {
-      return false;
-    }
-
-    const sequence = refreshSequenceRef.current;
-    if (sequence.inFlight !== null) {
-      if (options.force) {
-        refreshSequenceRef.current = beginUiRefresh(sequence, {
-          force: true,
-        }).state;
-      }
-      return false;
-    }
-    const forced = Boolean(options.force || sequence.pendingForced);
-    if (
-      !canRequestUiRefresh({
-        request,
-        visibilityState: typeof document === "undefined"
-          ? "visible"
-          : document.visibilityState,
-        refreshInFlight: false,
-        now: Date.now(),
-        lastRefreshStartedAt: lastRefreshStartedAtRef.current,
-        minIntervalMs: KPI_REFRESH_INTERVAL_MS,
-      }, { ignoreInterval: options.ignoreInterval || forced })
-    ) {
-      return false;
-    }
-
-    const started = beginUiRefresh(sequence, { force: forced });
-    if (started.generation === null) return false;
-    refreshSequenceRef.current = started.state;
-    lastRefreshStartedAtRef.current = Date.now();
-    setRefreshing(true);
-
-    let result: ToolResultPayload | null = null;
-    let failure: { cause: unknown } | null = null;
-    try {
-      result = await app.callServerTool({
-        name: request.toolName,
-        arguments: request.arguments,
-      }, { timeout: TOOL_CALL_TIMEOUT_MS });
-    } catch (cause) {
-      failure = { cause };
-    }
-
-    const completed = completeUiRefresh(
-      refreshSequenceRef.current,
-      started.generation,
-    );
-    refreshSequenceRef.current = completed.state;
-    let succeeded = false;
-    if (completed.accept) {
-      if (failure) {
-        setError(normalizeUiRefreshFailureMessage(failure.cause));
-      } else if (result?.isError) {
-        setError(t("common.error.refresh_failed"));
-      } else if (result && consumeToolResult(result)) {
-        succeeded = true;
-      } else {
-        setError(t("common.error.refresh_no_data"));
-      }
-    }
-    setRefreshing(false);
-    if (completed.runPending) {
-      void requestRefresh({ ignoreInterval: true, force: true });
-    }
-    return succeeded;
-  }
+  const refresher = useViewerRefresh({
+    app,
+    acceptedTools: KPI_REFRESH_TOOLS,
+    availableTools: () => readAvailableTools(dataRef.current),
+    onResult: consumeToolResult,
+    onError: setError,
+    timeoutMs: TOOL_CALL_TIMEOUT_MS,
+    enabled: !fixture,
+  });
 
   useEffect(() => {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
-      refreshSequenceRef.current = invalidateUiRefresh(
-        refreshSequenceRef.current,
-      );
-      consumeToolResult(result);
+      refresher.hostResult(consumeToolResult(result), result);
     };
     app.ontoolinputpartial = () => {
       if (!dataRef.current) setLoading(true);
@@ -1559,24 +1331,6 @@ export function KpiViewer() {
     app.connect().then(() => bindHostContext(app)).catch(() =>
       setConnectFailed(true)
     );
-  }, [fixture]);
-
-  useEffect(() => {
-    if (fixture) return;
-    function handleWindowFocus() {
-      void requestRefresh({ ignoreInterval: true });
-    }
-    function handleVisibilityChange() {
-      if (document.visibilityState === "visible") {
-        void requestRefresh({ ignoreInterval: true });
-      }
-    }
-    window.addEventListener("focus", handleWindowFocus);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      window.removeEventListener("focus", handleWindowFocus);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
   }, [fixture]);
 
   /* ── Connexion impossible — bande inline (doctrine KPI), pas de StateMessage ── */
@@ -1608,38 +1362,27 @@ export function KpiViewer() {
     );
   }
 
-  const rootRefreshRequest = resolveUiRefreshRequest(
-    data,
-    refreshRequestRef.current,
-  );
-  const canRefreshRoot = Boolean(
-    !fixture &&
-      rootRefreshRequest &&
-      app.getHostCapabilities()?.serverTools &&
-      readAvailableTools(data)?.includes(rootRefreshRequest.toolName),
-  );
+  const rootRefreshRequest = refresher.target;
+  const canRefreshRoot = refresher.canRefresh;
 
   return (
     <KpiViewerContent
       data={data}
       error={error}
       fixture={fixture}
-      refreshing={refreshing}
+      refreshing={refresher.refreshing}
       rootRefreshRequest={rootRefreshRequest}
       rootFreshEvent={rootFreshEvent}
       rootMutationEvent={rootMutationEvent}
       canRefreshRoot={canRefreshRoot}
       onError={setError}
-      onRefresh={() =>
-        void requestRefresh({ ignoreInterval: true, force: true })}
+      onRefresh={() => void refresher.manual()}
       onMutationInvalidate={() => {
         setRootMutationEvent(++rootEventRef.current);
-        refreshSequenceRef.current = invalidateUiRefresh(
-          refreshSequenceRef.current,
-        );
+        refresher.invalidate();
       }}
       onMutationRefresh={canRefreshRoot
-        ? () => void requestRefresh({ ignoreInterval: true, force: true })
+        ? () => void refresher.afterWrite()
         : undefined}
     />
   );

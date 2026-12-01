@@ -2,7 +2,10 @@ import {
   ACTIVE_CONTEXT_LIMITS,
   type ContextSelectionItem,
 } from "../../shared/active-context.ts";
-import { fnv1a64 } from "../../shared/selection-projection.ts";
+import {
+  fnv1a64,
+  type SelectionGroupMemberInput,
+} from "../../shared/selection-projection.ts";
 import type { StockEntry } from "./types.ts";
 
 export const STOCK_CONTEXT_RECONCILE_KEY = "stock-rows";
@@ -17,7 +20,7 @@ export function stockRowContextId(row: StockEntry): string {
     : `stock:#${fnv1a64(JSON.stringify([row.item_code, row.warehouse]))}`;
 }
 
-/** Cible compacte partagee avec le modele lors d'un clic simple. */
+/** Cible compacte partagée par une épingle. */
 export function stockRowContextItem(
   row: StockEntry,
   view: string,
@@ -41,6 +44,24 @@ export function stockRowContextItem(
     ],
     fieldsSource: "row",
     ...(row.modified ? { modified: row.modified } : {}),
+  };
+}
+
+export function stockBinMember(
+  row: StockEntry,
+  item: ContextSelectionItem,
+): SelectionGroupMemberInput | undefined {
+  if (
+    typeof row.name !== "string" || !row.name.trim() || !item.label.trim() ||
+    Array.from(`record:Bin:${row.name}`).length > ACTIVE_CONTEXT_LIMITS.id
+  ) return;
+  return {
+    name: row.name,
+    label: item.label,
+    value: item.value,
+    fields: item.fields,
+    fieldsSource: "row",
+    modified: item.modified,
   };
 }
 

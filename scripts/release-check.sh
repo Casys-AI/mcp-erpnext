@@ -37,6 +37,9 @@ deno test --allow-all src/
 echo "[release-check] release script tests (guard + third-party notices)"
 deno task test:scripts
 
+echo "[release-check] live test bench smoke"
+deno task bench:smoke
+
 echo "[release-check] built Buy App bundle"
 deno task check:buy-evidence-bundle
 
@@ -48,6 +51,9 @@ deno task test:buy-evidence-app
 
 echo "[release-check] scripts/build-node.sh"
 bash scripts/build-node.sh
+
+echo "[release-check] installed Code Mode package over stdio and HTTP"
+node --test scripts/code-mode-smoke.mjs
 
 echo "[release-check] THIRD_PARTY_NOTICES.txt matches the built bundles"
 # Reads src/ui/.build-meta (UI build above) and dist-node/esbuild-metafile.json

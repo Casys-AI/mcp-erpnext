@@ -179,7 +179,7 @@ export function bodyFromResult(result: ToolResultPayload): LoadedBody {
 export interface ToolHost {
   callServerTool(
     params: { name: string; arguments: Record<string, unknown> },
-    options?: { timeout?: number },
+    options?: { timeout?: number; signal?: AbortSignal },
   ): Promise<ToolResultPayload>;
 }
 

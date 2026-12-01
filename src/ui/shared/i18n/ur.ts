@@ -13,6 +13,29 @@ export const ur: Record<string, string> = {
   "common.refreshing": "ریفریش ہو رہا ہے…",
   "common.refresh": "ریفریش کریں",
   "common.close": "بند کریں",
+  "code_mode.confirm_change": "ERPNext میں تبدیلی کی تصدیق کریں",
+  "code_mode.approve": "منظور کریں",
+  "code_mode.waiting": "ERPNext کے جواب کا انتظار ہے…",
+  "code_mode.applied_before": "اس پروگرام میں پہلے ہی لاگو ہو چکا ہے:",
+  "code_mode.failed_before":
+    "بھیجا گیا لیکن ناکام، ممکنہ طور پر جزوی طور پر لاگو:",
+  "code_mode.rejected_before": "مسترد، ERPNext کو کبھی نہیں بھیجا گیا:",
+  "code_mode.snippet_updated": "اسنیپٹ اپ ڈیٹ ہو گیا",
+  "code_mode.move_panel": "{name} کو منتقل کریں",
+  "code_mode.layout_pending": "اگلے پیغام کے لیے ترتیب تیار کی جا رہی ہے…",
+  "code_mode.layout_failed": "نئی ترتیب اس گفتگو میں شامل نہیں ہو سکی۔",
+  "code_mode.layout_local":
+    "اس میزبان میں ترتیب کی تبدیلیاں اسی منظر تک محدود ہیں۔",
+  "code_mode.layout_restore_failed":
+    "محفوظ کردہ ترتیب بحال نہیں ہو سکی۔ پہلے سے طے شدہ ترتیب دکھائی جا رہی ہے۔",
+  "code_mode.snippet_saved": "اسنیپٹ محفوظ ہو گیا",
+  "code_mode.snippet_library": "میرے اسنیپٹس",
+  "code_mode.snippet_view": "اسکرپٹ دیکھیں",
+  "code_mode.snippet_view_named": "{name} کا اسکرپٹ دیکھیں",
+  "code_mode.snippet_search": "نام یا تفصیل سے تلاش کریں",
+  "code_mode.snippet_no_match": "تلاش سے کوئی اسنیپٹ نہیں ملا۔",
+  "code_mode.snippet_empty": "کوئی اسنیپٹ محفوظ نہیں ہے۔",
+  "code_mode.snippet_failed": "اسنیپٹ کی درخواست پوری نہیں ہو سکی۔",
   "common.cancel": "منسوخ کریں",
   "common.submit": "جمع کرائیں",
   "common.back": "واپس",
@@ -52,6 +75,8 @@ export const ur: Record<string, string> = {
   "document.json": "اصل دستاویز JSON",
   "document.action.refresh_pending":
     "تبدیلی محفوظ ہو گئی — ریفریش ابھی باقی ہے",
+  "document.action.changed":
+    "دکھائے جانے کے بعد دستاویز بدل گئی — کچھ نہیں بھیجا گیا۔ موجودہ اقدار چیک کریں، پھر دوبارہ کوشش کریں۔",
   "document.company.general": "کمپنی کا تعارف",
   "document.company.advanced": "اعلیٰ ترتیبات",
   "document.company.field.company_name": "نام",
@@ -224,10 +249,6 @@ export const ur: Record<string, string> = {
   "kpi.coverage.lines": "سطور: {count}",
   "kpi.coverage.omitted": "نہ دکھائے گئے اضافی شے/گودام کے جوڑے: {count}",
   "kpi.coverage.unknown": "کوریج دستیاب نہیں",
-  "kpi.drilldown.title_message":
-    "گفتگو میں پوچھنے کے لیے ڈبل کلک کریں یا انٹر دبائیں",
-  "kpi.drilldown.title_context":
-    "سیاق میں شامل/خارج کرنے کے لیے کلک یا اسپیس دبائیں · تفصیل کے لیے ڈبل کلک یا انٹر دبائیں",
   // ── /KPI ویوور ───────────────────────────────────────────────────────────
 
   // ── انوائس ویوور ────────────────────────────────────────────────────────
@@ -335,6 +356,12 @@ export const ur: Record<string, string> = {
   "drill.sent": "گفتگو میں بھیجا گیا",
   "message.sending": "بھیجا جا رہا ہے…",
   "message.send_error": "گفتگو میں نہیں بھیجا جا سکا",
+  "context.active.partly_shared":
+    "جزوی طور پر شیئر ہوا (کل {total} میں سے {shared})",
+  "context.active.details_shared": "تفصیلات شیئر کی گئیں",
+  "context.active.rows_selected": "{count} قطاریں · {doctype}",
+  "context.active.truncated_selection":
+    "منتخب میں سے پہلے {included} (کل {total})",
   "context.active.label": "سیاق",
   "context.active.items": "فعال سیاق کے انتخابات",
   "context.active.attachment":
@@ -342,13 +369,18 @@ export const ur: Record<string, string> = {
   "context.active.select": "{label} فعال سیاق میں شامل کریں",
   "context.active.clear": "{label} فعال سیاق سے ہٹائیں",
   "context.active.clear_all": "سب صاف کریں",
+  "context.active.pinned_status": "فعال سیاق میں شامل ہے",
+  "context.active.select_mode": "منتخب کریں",
+  "context.active.select_done": "مکمل",
+  "context.active.select_mode_hint":
+    "سیاق کے لیے آئٹمز منتخب کریں (یا Cmd/Ctrl+کلک)",
   "context.active.error": "سیاق اپ ڈیٹ نہیں ہوا",
   "context.active.pending": "سیاق اپ ڈیٹ ہو رہا ہے…",
   "context.active.evicted": "زیادہ سے زیادہ 8 · {label} ہٹایا گیا",
   "interaction.detail.open": "{label} کی تفصیل کھولیں",
   "interaction.detail.close": "{label} کی تفصیل بند کریں",
-  "interaction.detail.open_hint": "تفصیل · ڈبل کلک",
-  "interaction.detail.close_hint": "بند کریں · ڈبل کلک",
+  "interaction.detail.open_hint": "تفصیل",
+  "interaction.detail.close_hint": "بند کریں",
   // ── détail sans double-clic : boutons visibles (tactile) ──
   "interaction.detail.button_hint": "تفصیل",
   "interaction.detail.ask": "{label} کے بارے میں پوچھیں",
@@ -356,25 +388,8 @@ export const ur: Record<string, string> = {
   "chart.detail_bar.open": "تفصیل کھولیں: {label}",
   "chart.detail_bar.close": "تفصیل بند کریں: {label}",
   "chart.detail_bar.ask": "پوچھیں: {label}",
-  "document.row.open_actions":
-    "{label} سیاق میں شامل کرنے یا ہٹانے کے لیے کلک یا اسپیس دبائیں · اقدامات دیکھنے کے لیے ڈبل کلک یا انٹر دبائیں",
-  "document.row.close_actions":
-    "{label} سیاق میں شامل کرنے یا ہٹانے کے لیے کلک یا اسپیس دبائیں · اقدامات بند کرنے کے لیے ڈبل کلک یا انٹر دبائیں",
-  "document.row.open_actions_only":
-    "{label} کے اقدامات دیکھنے کے لیے ڈبل کلک کریں یا انٹر دبائیں",
-  "document.row.close_actions_only":
-    "{label} کے اقدامات بند کرنے کے لیے ڈبل کلک کریں یا انٹر دبائیں",
-  "document.row.open_detail":
-    "{label} سیاق میں شامل کرنے یا ہٹانے کے لیے کلک یا اسپیس دبائیں · تفصیل کھولنے کے لیے ڈبل کلک یا انٹر دبائیں",
-  "document.row.close_detail":
-    "{label} سیاق میں شامل کرنے یا ہٹانے کے لیے کلک یا اسپیس دبائیں · تفصیل بند کرنے کے لیے ڈبل کلک یا انٹر دبائیں",
-  "document.row.open_detail_only":
-    "{label} کی تفصیل کھولنے کے لیے ڈبل کلک کریں یا انٹر دبائیں",
-  "document.row.close_detail_only":
-    "{label} کی تفصیل بند کرنے کے لیے ڈبل کلک کریں یا انٹر دبائیں",
-  "chart.tooltip.click_action_context": "کلک: سیاق شامل/خارج کریں · 2× تفصیل",
-  "chart.tooltip.click_action_context_only": "کلک: سیاق شامل/خارج کریں",
-  "chart.tooltip.click_action_fallback": "2× تفصیل",
+  "document.row.open_follow": "{label} کی تفصیلات کھولیں",
+  "chart.tooltip.click_action_fallback": "کلک: تفصیل",
   "chart.tooltip.click_action_detail": "کلک: تفصیل",
   // ── نیویگیشن اسٹیک (راستہ، سطحیں، چھلانگ) ──
   "nav.back": "واپس",

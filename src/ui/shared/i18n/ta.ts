@@ -13,6 +13,30 @@ export const ta: Record<string, string> = {
   "common.refreshing": "புதுப்பிக்கிறது…",
   "common.refresh": "புதுப்பி",
   "common.close": "மூடு",
+  "code_mode.confirm_change": "ERPNext மாற்றத்தை உறுதிப்படுத்தவும்",
+  "code_mode.approve": "ஒப்புதல் அளி",
+  "code_mode.waiting": "ERPNext பதிலுக்காகக் காத்திருக்கிறது…",
+  "code_mode.applied_before": "இந்த நிரலில் ஏற்கெனவே பயன்படுத்தப்பட்டது:",
+  "code_mode.failed_before":
+    "அனுப்பப்பட்டது ஆனால் தோல்வி, ஒருவேளை பகுதியளவில் பயன்படுத்தப்பட்டது:",
+  "code_mode.rejected_before":
+    "நிராகரிக்கப்பட்டது, ERPNext-க்கு ஒருபோதும் அனுப்பப்படவில்லை:",
+  "code_mode.snippet_updated": "துணுக்குப் புதுப்பிக்கப்பட்டது",
+  "code_mode.move_panel": "{name} ஐ நகர்த்தவும்",
+  "code_mode.layout_pending": "அடுத்த செய்திக்கான தளவமைப்பு தயாராகிறது…",
+  "code_mode.layout_failed": "புதிய தளவமைப்பை இந்த உரையாடலில் இணைக்க முடியவில்லை.",
+  "code_mode.layout_local":
+    "இந்தச் செயலியில் தளவமைப்பு மாற்றங்கள் இந்தக் காட்சிக்கு மட்டுமே பொருந்தும்.",
+  "code_mode.layout_restore_failed":
+    "சேமித்த தளவமைப்பை மீட்டெடுக்க முடியவில்லை. இயல்புநிலைத் தளவமைப்பு காட்டப்படுகிறது.",
+  "code_mode.snippet_saved": "குறுநிரல் சேமிக்கப்பட்டது",
+  "code_mode.snippet_library": "எனது குறுநிரல்கள்",
+  "code_mode.snippet_view": "நிரலைக் காண்க",
+  "code_mode.snippet_view_named": "{name} நிரலைக் காண்க",
+  "code_mode.snippet_search": "பெயர் அல்லது விளக்கத்தின்படி தேடவும்",
+  "code_mode.snippet_no_match": "தேடலுடன் பொருந்தும் குறுநிரல்கள் இல்லை.",
+  "code_mode.snippet_empty": "சேமிக்கப்பட்ட குறுநிரல்கள் இல்லை.",
+  "code_mode.snippet_failed": "குறுநிரல் கோரிக்கையை நிறைவேற்ற முடியவில்லை.",
   "common.cancel": "ரத்து செய்",
   "common.submit": "சமர்ப்பி",
   "common.back": "பின் செல்",
@@ -52,6 +76,8 @@ export const ta: Record<string, string> = {
   "document.json": "மூல ஆவண JSON",
   "document.action.refresh_pending":
     "மாற்றம் சேமிக்கப்பட்டது — புதுப்பிப்பு நிலுவையில் உள்ளது",
+  "document.action.changed":
+    "காட்டப்பட்ட பிறகு ஆவணம் மாறிவிட்டது — எதுவும் அனுப்பப்படவில்லை. தற்போதைய மதிப்புகளைச் சரிபார்த்து, மீண்டும் முயற்சிக்கவும்.",
   "document.company.general": "நிறுவன விவரங்கள்",
   "document.company.advanced": "மேம்பட்ட அமைப்புகள்",
   "document.company.field.company_name": "பெயர்",
@@ -222,10 +248,6 @@ export const ta: Record<string, string> = {
   "kpi.coverage.lines": "வரிகள்: {count}",
   "kpi.coverage.omitted": "காட்டப்படாத கூடுதல் பொருள்/கிடங்கு இணைகள்: {count}",
   "kpi.coverage.unknown": "கணக்கீட்டு வரம்பு கிடைக்கவில்லை",
-  "kpi.drilldown.title_message":
-    "உரையாடலில் கேட்க இரட்டைக் கிளிக் செய்யவும் அல்லது என்டர் அழுத்தவும்",
-  "kpi.drilldown.title_context":
-    "சூழலில் சேர்க்க/நீக்கக் கிளிக் அல்லது ஸ்பேஸ் · விவரத்திற்கு இரட்டைக் கிளிக் அல்லது என்டர்",
   // ── /KPI பார்வையாளர் ───────────────────────────────────────────────────────────
 
   // ── விலைப்பட்டியல் பார்வையாளர் ────────────────────────────────────────────────────────
@@ -331,6 +353,11 @@ export const ta: Record<string, string> = {
   "drill.sent": "உரையாடலுக்கு அனுப்பப்பட்டது",
   "message.sending": "அனுப்புகிறது…",
   "message.send_error": "உரையாடலுக்கு அனுப்ப முடியவில்லை",
+  "context.active.partly_shared": "பகுதியளவு பகிரப்பட்டது ({total} இல் {shared})",
+  "context.active.details_shared": "விவரங்கள் பகிரப்பட்டன",
+  "context.active.rows_selected": "{count} வரிசைகள் · {doctype}",
+  "context.active.truncated_selection":
+    "தேர்ந்தெடுக்கப்பட்டவற்றில் முதல் {included} (மொத்தம் {total})",
   "context.active.label": "சூழல்",
   "context.active.items": "செயல் சூழல் தேர்வுகள்",
   "context.active.attachment":
@@ -338,13 +365,18 @@ export const ta: Record<string, string> = {
   "context.active.select": "{label} ஐச் செயல் சூழலில் சேர்",
   "context.active.clear": "{label} ஐச் செயல் சூழலிலிருந்து நீக்கு",
   "context.active.clear_all": "அனைத்தையும் நீக்கு",
+  "context.active.pinned_status": "செயல் சூழலில் உள்ளது",
+  "context.active.select_mode": "தேர்ந்தெடு",
+  "context.active.select_done": "முடிந்தது",
+  "context.active.select_mode_hint":
+    "சூழலுக்கு உருப்படிகளைத் தேர்ந்தெடுக்கவும் (அல்லது Cmd/Ctrl+கிளிக்)",
   "context.active.error": "சூழல் புதுப்பிக்கப்படவில்லை",
   "context.active.pending": "சூழல் புதுப்பிக்கிறது…",
   "context.active.evicted": "அதிகம் 8 · {label} நீக்கப்பட்டது",
   "interaction.detail.open": "{label} விவரத்தைத் திற",
   "interaction.detail.close": "{label} விவரத்தை மூடுக",
-  "interaction.detail.open_hint": "விவரம் · இரட்டைக் கிளிக்",
-  "interaction.detail.close_hint": "மூடுக · இரட்டைக் கிளிக்",
+  "interaction.detail.open_hint": "விவரம்",
+  "interaction.detail.close_hint": "மூடுக",
   // ── détail sans double-clic : boutons visibles (tactile) ──
   "interaction.detail.button_hint": "விவரம்",
   "interaction.detail.ask": "{label} பற்றிக் கேள்",
@@ -352,25 +384,8 @@ export const ta: Record<string, string> = {
   "chart.detail_bar.open": "விவரத்தைத் திற: {label}",
   "chart.detail_bar.close": "விவரத்தை மூடுக: {label}",
   "chart.detail_bar.ask": "கேள்: {label}",
-  "document.row.open_actions":
-    "{label} ஐச் சூழலில் சேர்க்க அல்லது நீக்கக் கிளிக் அல்லது ஸ்பேஸ் · செயல்களைப் பார்க்க இரட்டைக் கிளிக் அல்லது என்டர்",
-  "document.row.close_actions":
-    "{label} ஐச் சூழலில் சேர்க்க அல்லது நீக்கக் கிளிக் அல்லது ஸ்பேஸ் · செயல்களை மூட இரட்டைக் கிளிக் அல்லது என்டர்",
-  "document.row.open_actions_only":
-    "{label} இன் செயல்களைப் பார்க்க இரட்டைக் கிளிக் செய்க அல்லது என்டர் அழுத்துக",
-  "document.row.close_actions_only":
-    "{label} இன் செயல்களை மூட இரட்டைக் கிளிக் செய்க அல்லது என்டர் அழுத்துக",
-  "document.row.open_detail":
-    "{label} ஐச் சூழலில் சேர்க்க அல்லது நீக்கக் கிளிக் அல்லது ஸ்பேஸ் · விவரத்தைத் திறக்க இரட்டைக் கிளிக் அல்லது என்டர்",
-  "document.row.close_detail":
-    "{label} ஐச் சூழலில் சேர்க்க அல்லது நீக்கக் கிளிக் அல்லது ஸ்பேஸ் · விவரத்தை மூட இரட்டைக் கிளிக் அல்லது என்டர்",
-  "document.row.open_detail_only":
-    "{label} விவரத்தைத் திறக்க இரட்டைக் கிளிக் செய்க அல்லது என்டர் அழுத்துக",
-  "document.row.close_detail_only":
-    "{label} விவரத்தை மூட இரட்டைக் கிளிக் செய்க அல்லது என்டர் அழுத்துக",
-  "chart.tooltip.click_action_context": "கிளிக்: சூழலில் சேர்/நீக்கு · 2× விவரம்",
-  "chart.tooltip.click_action_context_only": "கிளிக்: சூழலில் சேர்/நீக்கு",
-  "chart.tooltip.click_action_fallback": "2× விவரம்",
+  "document.row.open_follow": "{label} விவரங்களைத் திறக்கவும்",
+  "chart.tooltip.click_action_fallback": "கிளிக்: விவரம்",
   "chart.tooltip.click_action_detail": "கிளிக்: விவரம்",
   // ── வழிசெல் அடுக்கு (தடம், நிலைகள், தாவல்கள்) ──
   "nav.back": "பின் செல்",

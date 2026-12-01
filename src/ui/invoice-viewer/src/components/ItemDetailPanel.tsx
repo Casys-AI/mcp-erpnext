@@ -1,9 +1,15 @@
 /** @jsxImportSource preact */
+import { DisclosureChevron } from "@mcpview/components/preact/controls";
 import { type Jump, jumpFromHint, type NavHint } from "~/shared/jumps";
 import { useEffect, useState } from "preact/hooks";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { Button, cx, StateMessage } from "~/shared/ui";
-import { extractToolResultText } from "~/shared/refresh";
+import {
+  extractToolResultText,
+  type ToolResultPayload,
+} from "~/shared/refresh";
+import { usePolledRead } from "~/shared/usePolledRead";
+import { fingerprintOfResult } from "~/shared/viewer-poll";
 import { useT } from "~/shared/i18n-hook";
 import { canSendTextMessage, sendTextMessage } from "~/shared/host-message";
 import { canCallViewerTool, hasAvailableTool } from "~/shared/viewer-tools";
@@ -165,6 +171,68 @@ export function ItemDetailPanel({
     };
   }, [itemCode, fixture, availableTools]);
 
+  // The item and its stock are read again without a word: no loading state, and
+  // an answer equal to the one shown changes nothing.
+  const serverTools = app.getHostCapabilities()?.serverTools;
+  const pollItem = canCallViewerTool(
+    serverTools,
+    availableTools,
+    "erpnext_item_get",
+  );
+  const pollStock = canCallViewerTool(
+    serverTools,
+    availableTools,
+    "erpnext_stock_balance",
+  );
+  usePolledRead<{
+    item: ToolResultPayload | null;
+    stock: ToolResultPayload | null;
+  }>({
+    key: itemCode,
+    enabled: !fixture,
+    read: !loading && (pollItem || pollStock)
+      ? async (signal) => {
+        const [item, stock] = await Promise.all([
+          pollItem
+            ? app.callServerTool({
+              name: "erpnext_item_get",
+              arguments: { name: itemCode },
+            }, { timeout: TOOL_CALL_TIMEOUT_MS, signal })
+            : Promise.resolve(null),
+          pollStock
+            ? app.callServerTool({
+              name: "erpnext_stock_balance",
+              arguments: { item_code: itemCode },
+            }, { timeout: TOOL_CALL_TIMEOUT_MS, signal })
+            : Promise.resolve(null),
+        ]);
+        const answers = [item, stock].filter((answer) => answer !== null);
+        if (answers.every((answer) => answer?.isError === true)) {
+          throw new Error(t("invoice.item.error.load_failed"));
+        }
+        return { item, stock };
+      }
+      : undefined,
+    fingerprint: ({ item, stock }) =>
+      JSON.stringify([
+        item && fingerprintOfResult(item),
+        stock && fingerprintOfResult(stock),
+      ]),
+    onResult: ({ item, stock }) => {
+      if (item && !item.isError) {
+        const text = extractToolResultText(item);
+        if (text) {
+          const parsed = JSON.parse(text);
+          setItemData(parsed.data ?? parsed);
+        }
+      }
+      if (stock && !stock.isError) {
+        const text = extractToolResultText(stock);
+        if (text) setStockData(JSON.parse(text).data ?? []);
+      }
+    },
+  });
+
   async function send(message: string) {
     const sent = await sendTextMessage(app, message);
     if (!sent) setError(t("invoice.error.action_failed"));
@@ -290,21 +358,13 @@ export function ItemDetailPanel({
             title={fixture
               ? t("invoice.preview.title")
               : t("invoice.item.btn.stock.title")}
-            class="group"
             onClick={() => {
               if (stockJump) onJump!(stockJump);
               else void send(t("invoice.item.stock.message", { itemCode }));
             }}
           >
+            {stockJump && <DisclosureChevron expanded={false} />}
             {t("invoice.item.btn.stock.label")}
-            {stockJump && (
-              <span
-                aria-hidden="true"
-                class="ml-1 text-accent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
-              >
-                ›
-              </span>
-            )}
           </Button>
         )}
         {canOfferNavigation(itemJump, messagesEnabled, Boolean(fixture)) && (
@@ -314,21 +374,13 @@ export function ItemDetailPanel({
             title={fixture
               ? t("invoice.preview.title")
               : t("invoice.item.btn.details.title")}
-            class="group"
             onClick={() => {
               if (itemJump) onJump!(itemJump);
               else void send(t("invoice.item.details.message", { itemCode }));
             }}
           >
+            {itemJump && <DisclosureChevron expanded={false} />}
             {t("invoice.item.btn.details.label")}
-            {itemJump && (
-              <span
-                aria-hidden="true"
-                class="ml-1 text-accent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
-              >
-                ›
-              </span>
-            )}
           </Button>
         )}
       </div>

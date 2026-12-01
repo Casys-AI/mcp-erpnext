@@ -9,6 +9,7 @@ import { cx, Label } from "../ui";
 import {
   type ChildRowDisclosure,
   ChildTableSection,
+  type ChildTableSectionProps,
 } from "./ChildTableSection";
 import { DocumentHeader } from "./DocumentHeader";
 import { DocumentPreviewFields } from "./DocumentPreviewFields.tsx";
@@ -41,6 +42,8 @@ export interface DocumentSurfaceProps {
   headerActions?: ComponentChildren;
   contextChip?: ComponentChildren;
   contextSupported?: boolean;
+  selectionMode?: boolean;
+  onExitSelectionMode?: () => void;
   /** Surface pièces jointes déjà capability-gated par la coque. */
   attachments?: ComponentChildren;
   /** Actions métier déjà capability-gated par la coque. */
@@ -61,6 +64,8 @@ export interface DocumentSurfaceProps {
   ) => ComponentChildren;
   childRowActionsPlacement?: "disclosure" | "visible";
   childRowsExpandable?: boolean;
+  onAddChildRowContext?: ChildTableSectionProps["onAddRowContext"];
+  renderChildRowDetailTarget?: ChildTableSectionProps["renderRowDetailTarget"];
   contextTarget?: ContextInteractionTarget;
   renderChildRowContextTarget?: (
     table: ChildTableModel,
@@ -243,6 +248,8 @@ export function DocumentSurface({
   headerActions,
   contextChip,
   contextSupported,
+  selectionMode = false,
+  onExitSelectionMode,
   attachments,
   actions,
   footer,
@@ -256,6 +263,8 @@ export function DocumentSurface({
   childRowActionsPlacement = "disclosure",
   contextTarget,
   renderChildRowContextTarget,
+  renderChildRowDetailTarget,
+  onAddChildRowContext,
   childRowsExpandable = true,
 }: DocumentSurfaceProps) {
   const t = useT();
@@ -342,6 +351,8 @@ export function DocumentSurface({
       trailing={headerActions}
       contextChip={contextChip}
       contextSupported={contextSupported}
+      selectionMode={selectionMode}
+      onExitSelectionMode={onExitSelectionMode}
       live={live}
       contextTarget={contextTarget}
     />
@@ -394,7 +405,11 @@ export function DocumentSurface({
                 renderRowActions={renderChildRowActions}
                 rowActionsPlacement={childRowActionsPlacement}
                 renderRowContextTarget={renderChildRowContextTarget}
+                renderRowDetailTarget={renderChildRowDetailTarget}
+                onAddRowContext={onAddChildRowContext}
                 childRowsExpandable={childRowsExpandable}
+                selectionMode={selectionMode}
+                onExitSelectionMode={onExitSelectionMode}
                 activeDisclosure={activeDisclosure}
                 onDisclosureChange={setActiveDisclosure}
               />
@@ -406,10 +421,15 @@ export function DocumentSurface({
               class={cx(
                 "min-w-0 bg-sunken",
                 contained && "scroll-slim overflow-y-auto",
+                !contained && !hasActions && "pb-3",
               )}
             >
               {hasAttachments && <div>{attachments}</div>}
-              {hasActions && <SlotSection class="p-3.5">{actions}</SlotSection>}
+              {hasActions && (
+                <SlotSection class={cx("p-3.5", !contained && "pb-5")}>
+                  {actions}
+                </SlotSection>
+              )}
             </aside>
           )}
         </div>
@@ -451,13 +471,25 @@ export function DocumentSurface({
               renderRowActions={renderChildRowActions}
               rowActionsPlacement={childRowActionsPlacement}
               renderRowContextTarget={renderChildRowContextTarget}
+              renderRowDetailTarget={renderChildRowDetailTarget}
+              onAddRowContext={onAddChildRowContext}
               childRowsExpandable={childRowsExpandable}
+              selectionMode={selectionMode}
+              onExitSelectionMode={onExitSelectionMode}
               activeDisclosure={activeDisclosure}
               onDisclosureChange={setActiveDisclosure}
             />
           ))}
-          {hasAttachments && <SlotSection>{attachments}</SlotSection>}
-          {hasActions && <SlotSection class="p-3.5">{actions}</SlotSection>}
+          {hasAttachments && (
+            <SlotSection class={!contained && !hasActions ? "pb-3" : undefined}>
+              {attachments}
+            </SlotSection>
+          )}
+          {hasActions && (
+            <SlotSection class={cx("p-3.5", !contained && "pb-5")}>
+              {actions}
+            </SlotSection>
+          )}
         </main>
         {hasSlot(footer) && (
           <footer class="shrink-0 border-t border-line">{footer}</footer>
@@ -515,7 +547,11 @@ export function DocumentSurface({
               renderRowActions={renderChildRowActions}
               rowActionsPlacement={childRowActionsPlacement}
               renderRowContextTarget={renderChildRowContextTarget}
+              renderRowDetailTarget={renderChildRowDetailTarget}
+              onAddRowContext={onAddChildRowContext}
               childRowsExpandable={childRowsExpandable}
+              selectionMode={selectionMode}
+              onExitSelectionMode={onExitSelectionMode}
               activeDisclosure={activeDisclosure}
               onDisclosureChange={setActiveDisclosure}
             />
@@ -532,7 +568,11 @@ export function DocumentSurface({
         )}
       </main>
       {hasActions && (
-        <div class="shrink-0 border-t border-line p-3">{actions}</div>
+        <div
+          class={cx("shrink-0 border-t border-line p-3", !contained && "pb-5")}
+        >
+          {actions}
+        </div>
       )}
       {hasSlot(footer) && (
         <footer class="shrink-0 border-t border-line">{footer}</footer>

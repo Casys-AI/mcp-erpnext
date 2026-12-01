@@ -5,8 +5,8 @@ Read timing depends on the subsystem, which matters when diagnosing a failure:
 - **ERPNext connection and file-limit variables** are read when the singleton
   ERPNext client is first created. This is normally the first tool call, but a
   configured cache warm-up can create it during startup.
-- **HTTP authentication, MRTR and tool selection variables** are read at process
-  startup.
+- **Server mode, HTTP authentication, MRTR and tool selection variables** are
+  read at process startup.
 - **Cache variables are lazy:** `MCP_CACHE_ENABLED` is read when the cache
   singleton is first created, while `MCP_CACHE_TTL_MS` is read for each Frappe
   document/list cache insertion. `MCP_CACHE_WARM_TOOLS` is read during startup.
@@ -20,22 +20,78 @@ fallback rule.
 
 Always required, regardless of transport (stdio or HTTP).
 
-| Variable                     | Type                     | Default             | Required | Notes                                                                                                                                                                                                             |
-| ---------------------------- | ------------------------ | ------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ERPNEXT_URL`                | string (URL)             | —                   | **Yes**  | Base URL of the ERPNext instance, e.g. `http://localhost:8000`. No trailing slash.                                                                                                                                |
-| `ERPNEXT_API_KEY`            | string                   | —                   | **Yes**  | API key from ERPNext User Settings → API Access.                                                                                                                                                                  |
-| `ERPNEXT_API_SECRET`         | string                   | —                   | **Yes**  | API secret paired with the key above.                                                                                                                                                                             |
-| `ERPNEXT_MAX_UPLOAD_BYTES`   | positive integer         | `10485760` (10 MiB) | No       | Upper bound in decoded bytes for file uploads. Missing or blank uses the default; an invalid value fails client creation.                                                                                         |
-| `ERPNEXT_MAX_DOWNLOAD_BYTES` | positive integer         | `10485760` (10 MiB) | No       | Upper bound in bytes for attachment downloads. Missing or blank uses the default; an invalid value fails client creation.                                                                                         |
-| `ERPNEXT_METHOD_ALLOWLIST`   | string (comma-separated) | — (deny-by-default) | No       | Gates `erpnext_method_call`. Each entry is an exact dotted method path or a `prefix.*` wildcard; `*` allows any method. Unset or blank means no method is callable. Read per call, not cached at client creation. |
+| Variable                     | Type                     | Default             | Required | Notes                                                                                                                                                                                                                     |
+| ---------------------------- | ------------------------ | ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ERPNEXT_URL`                | string (URL)             | —                   | **Yes**  | Base URL of the ERPNext instance, e.g. `http://localhost:8000`. No trailing slash.                                                                                                                                        |
+| `ERPNEXT_API_KEY`            | string                   | —                   | **Yes**  | API key from ERPNext User Settings → API Access.                                                                                                                                                                          |
+| `ERPNEXT_API_SECRET`         | string                   | —                   | **Yes**  | API secret paired with the key above.                                                                                                                                                                                     |
+| `ERPNEXT_MAX_UPLOAD_BYTES`   | positive integer         | `10485760` (10 MiB) | No       | Upper bound in decoded bytes for file uploads; in HTTP mode it also sizes the request limit (base64 of that size plus 1 MiB). Missing or blank uses the default; an invalid value fails client creation and HTTP startup. |
+| `ERPNEXT_MAX_DOWNLOAD_BYTES` | positive integer         | `10485760` (10 MiB) | No       | Upper bound in bytes for attachment downloads. Missing or blank uses the default; an invalid value fails client creation.                                                                                                 |
+| `ERPNEXT_METHOD_ALLOWLIST`   | string (comma-separated) | — (deny-by-default) | No       | Gates `erpnext_method_call`. Each entry is an exact dotted method path or a `prefix.*` wildcard; `*` allows any method. Unset or blank means no method is callable. Read per call, not cached at client creation.         |
 
 ---
 
-## MRTR — signed link disambiguation
+## Server mode (Standard vs Code Mode)
 
-| Variable               | Type                            | Default | Required | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------------------- | ------------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MCP_MRTR_SIGNING_KEY` | string (64 lowercase hex chars) | —       | No       | Enables MRTR (Multi-Record Type Resolution). Without it, ambiguous link-field values abort with a list of candidates. With it, the server issues a signed retry token the client can replay to select a candidate; the client must declare `elicitation` support. In multi-instance deployments a shared atomic replay store must be configured — see `docs/concepts.md`. The value must match `/^[0-9a-f]{64}$/`; a key that fails validation causes the server to throw on startup. |
+Chooses which MCP tool surface the server exposes. Read once at process startup.
+
+| Variable       | CLI flag                     | Type                        | Default    | Notes                                                                                                                                      |
+| -------------- | ---------------------------- | --------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ERPNEXT_MODE` | `--mode=standard\|code-mode` | `"standard" \| "code-mode"` | `standard` | `standard` registers the direct `erpnext_*` catalog. `code-mode` registers the single `execute` tool, QuickJS worker sandbox, and Compose. |
+
+Rules:
+
+- **CLI over environment.** `--mode=code-mode` overrides `ERPNEXT_MODE=standard`
+  and vice versa.
+- **Unset or blank `ERPNEXT_MODE`** defaults to `standard`.
+- **Malformed, duplicate, empty, or unknown values fail startup** (exit code 1)
+  with a structured `INVALID_SERVER_MODE` JSON line on stderr (`context.reason`:
+  `MALFORMED_FLAG`, `DUPLICATE_FLAG`, `EMPTY_VALUE`, or `UNKNOWN_MODE`). Use
+  `--mode=code-mode` with `=`, never `--mode code-mode`.
+- **Zero sandbox overhead in `standard` mode.** Code Mode resources, the snippet
+  store, and the QuickJS worker are never initialized when running in `standard`
+  mode.
+
+Examples:
+
+```bash
+# Default (standard mode — direct erpnext_* tools)
+npx -y @casys/mcp-erpnext
+
+# Opt-in Code Mode via CLI flag
+npx -y @casys/mcp-erpnext --mode=code-mode
+
+# Opt-in Code Mode via environment variable (convenient for Docker / HTTP)
+ERPNEXT_MODE=code-mode npx -y @casys/mcp-erpnext --http --port=3012
+```
+
+---
+
+## Code Mode snippet storage
+
+Applies when running in `--mode=code-mode` / `ERPNEXT_MODE=code-mode`.
+
+Set `MCP_SNIPPETS_DIR` to choose the directory for saved scripts. The default is
+`mcp-erpnext/snippets` inside `XDG_STATE_HOME` or `LOCALAPPDATA`, falling back
+to `~/.local/state/mcp-erpnext/snippets`. The server needs read and write access
+to a filesystem that supports hard links. On a container, mount a persistent
+volume here to keep scripts across replacements.
+
+Each saved entry contains the JavaScript source, its name, its optional
+description and its parameter names and types. A saved dashboard can also retain
+panel IDs, their order, relative positions and chosen widths. On replay the
+program retrieves current data. The context basket stays with its conversation.
+Each catalog is tied to the ERPNext URL and a fingerprint derived from the API
+key. Rotating only `ERPNEXT_API_SECRET` preserves access to existing snippets.
+Changing `ERPNEXT_API_KEY` opens a different catalog and leaves the previous
+catalog on disk. HTTP also separates catalogs by authenticated identity. Clients
+using the same static bearer token and ERPNext connection share a catalog.
+
+## Signed multi-round-trip requests
+
+| Variable               | Type                            | Default                                                     | Required | Notes                                                                                                                                                                     |
+| ---------------------- | ------------------------------- | ----------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MCP_MRTR_SIGNING_KEY` | string (64 lowercase hex chars) | Opt-in (`standard`); ephemeral key on startup (`code-mode`) | No       | Signs MCP multi-round-trip requests. A configured key must match `/^[0-9a-f]{64}$/`. Code Mode confirmation tickets and replay state are process-local. Run one instance. |
 
 ---
 
@@ -147,6 +203,8 @@ together to disable attachments.
 ---
 
 <!-- Maintainer source references (not user-facing):
+  ERPNEXT_MODE / --mode:
+    src/server-mode.ts (readServerMode), server.ts
   ERPNEXT_URL / ERPNEXT_API_KEY / ERPNEXT_API_SECRET /
   ERPNEXT_MAX_UPLOAD_BYTES / ERPNEXT_MAX_DOWNLOAD_BYTES:
     src/api/frappe-client.ts (file limits and getFrappeClient)

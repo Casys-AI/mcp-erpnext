@@ -7,7 +7,7 @@ import type {
   KanbanMoveResult,
   KanbanTransition,
 } from "../types.ts";
-import { formatShortDate, isDateOverdue } from "../field-utils.ts";
+import { buildDateMetric, isDateOverdue } from "../field-utils.ts";
 
 const OPPORTUNITY_COLUMNS: Array<
   { id: string; label: string; color: string; status: string }
@@ -189,10 +189,10 @@ function buildOpportunityCard(row: Record<string, unknown>): KanbanCard {
   if (probabilityValue) {
     metrics.push({ label: "Probability", value: probabilityValue });
   }
-  const closingDisplay = formatShortDate(closingDate);
-  if (closingDisplay) metrics.push({ label: "Closing", value: closingDisplay });
-  const createdDisplay = formatShortDate(row.transaction_date);
-  if (createdDisplay) metrics.push({ label: "Created", value: createdDisplay });
+  const closingMetric = buildDateMetric("Closing", closingDate);
+  if (closingMetric) metrics.push(closingMetric);
+  const createdMetric = buildDateMetric("Created", row.transaction_date);
+  if (createdMetric) metrics.push(createdMetric);
 
   const assignee = typeof row.opportunity_owner === "string" &&
       row.opportunity_owner.length > 0

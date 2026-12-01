@@ -61,6 +61,8 @@ Deno.test("opportunity kanban adapter - maps opportunities to normalized cards",
       currency: "EUR",
       probability: 70,
       opportunity_owner: "alice@example.com",
+      expected_closing: "2026-12-04",
+      transaction_date: "2026-11-27",
     },
   ]);
 
@@ -70,8 +72,12 @@ Deno.test("opportunity kanban adapter - maps opportunities to normalized cards",
   assertEquals(cards[0].subtitle, "Acme Corp");
   assertEquals(cards[0].columnId, "quotation");
   assertEquals(cards[0].badges?.[0].label, "Customer");
-  assertEquals(cards[0].metrics?.[0].value, "EUR 12500");
-  assertEquals(cards[0].metrics?.[1].value, "70%");
+  assertEquals(cards[0].metrics, [
+    { label: "Amount", value: "EUR 12500" },
+    { label: "Probability", value: "70%" },
+    { label: "Closing", value: "Dec 4", isoDate: "2026-12-04" },
+    { label: "Created", value: "Nov 27", isoDate: "2026-11-27" },
+  ]);
 });
 
 Deno.test("opportunity kanban adapter - shows legacy and v16 source badges", () => {

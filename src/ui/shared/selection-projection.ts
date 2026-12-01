@@ -362,22 +362,13 @@ export function selectionNamesHash(names: readonly string[]): string {
   return fnv1a64(JSON.stringify([...names].sort()));
 }
 
-export function selectionGroupSummary(
-  group: SelectionGroup,
-  includedCount = group.members.length,
-): string {
-  const count = group.members.length;
-  const label = group.doctypeLabel ?? group.doctype;
-  const summary = [
-    count > includedCount
-      ? `first ${includedCount} of ${count} selected ${label}`
-      : `${count} ${label}`,
-  ];
+function selectionGroupMetaParts(group: SelectionGroup): string[] {
+  const parts: string[] = [];
   const dates = group.members.flatMap((member) =>
     member.date ? [member.date] : []
   ).sort();
   if (dates.length) {
-    summary.push(
+    parts.push(
       dates[0] === dates[dates.length - 1]
         ? dates[0]
         : `${dates[0]}–${dates[dates.length - 1]}`,
@@ -394,13 +385,32 @@ export function selectionGroupSummary(
     group.members.flatMap((member) => member.currency ? [member.currency] : []),
   );
   if (low !== Infinity && currencies.size <= 1) {
-    summary.push(
+    parts.push(
       `${low === high ? low : `${low}–${high}`}${
         currencies.size ? ` ${[...currencies][0]}` : ""
       }`,
     );
   }
-  return summary.join(" · ");
+  return parts;
+}
+
+export function selectionGroupSummary(
+  group: SelectionGroup,
+  includedCount = group.members.length,
+): string {
+  const count = group.members.length;
+  const label = group.doctypeLabel ?? group.doctype;
+  const head = count > includedCount
+    ? `first ${includedCount} of ${count} selected ${label}`
+    : `${count} ${label}`;
+  return [head, ...selectionGroupMetaParts(group)].join(" · ");
+}
+
+export function selectionGroupChipSummary(
+  group: SelectionGroup,
+): string | undefined {
+  const parts = selectionGroupMetaParts(group);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
 function queryItem(group: SelectionGroup): ContextSelectionItem {

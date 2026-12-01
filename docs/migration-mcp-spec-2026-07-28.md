@@ -76,7 +76,11 @@ information in `_meta`, and the public one-hour cache hint.
 
 Some ERPNext links accept an ID or a human-readable identifier. Where a lookup
 has several safe candidates, the server can ask a capable client to choose
-through MCP request/retry (MRTR), rather than guessing. MRTR is opt-in.
+through MCP request/retry (MRTR), rather than guessing. The following opt-in
+instructions apply to `standard` mode (the default). When opting into
+`code-mode` (`--mode=code-mode` or `ERPNEXT_MODE=code-mode`), the server
+generates an ephemeral signing key and enables confirmation on startup if
+`MCP_MRTR_SIGNING_KEY` is unset.
 
 - The client must advertise elicitation support in `clientCapabilities`.
 - Set `MCP_MRTR_SIGNING_KEY` to exactly 64 lowercase hexadecimal characters to

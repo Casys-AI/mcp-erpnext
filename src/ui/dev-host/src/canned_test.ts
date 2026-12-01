@@ -336,3 +336,49 @@ Deno.test("dev-host canned - journal metadata omits uploaded and downloaded blob
   }]);
   assertEquals(JSON.stringify(context).includes("SGVsbG8="), false);
 });
+
+Deno.test("dev-host canned - every document that offers submit or cancel carries modified", () => {
+  const carriesModified = (payload: unknown, what: string) => {
+    const data = object(object(payload).data);
+    assert(
+      typeof data.modified === "string" && data.modified.trim() !== "",
+      `${what} carries no modified, so its submit or cancel is unguarded`,
+    );
+  };
+
+  carriesModified(withDevViewerTools("doc", initialResult("doc")), "doc");
+  carriesModified(
+    withDevViewerTools("invoice", initialResult("invoice")),
+    "invoice",
+  );
+
+  // Every invoice the doclist can open, and every row it can read by doc_get.
+  const invoiceRows = (object(initialResult("doclist")).data as unknown[])
+    .map((row) => String(object(row).name));
+  assert(invoiceRows.length > 0);
+  for (const name of invoiceRows) {
+    carriesModified(
+      withDevViewerTools(
+        "doclist",
+        cannedResult("doclist", "erpnext_sales_invoice_get", { name }),
+      ),
+      `doclist invoice ${name}`,
+    );
+  }
+  for (
+    const [doctype, name] of [
+      ["Sales Order", "SAL-ORD-2026-00077"],
+      ["Payment Entry", "ACC-PAY-2026-00140"],
+      ["Stock Entry", "MAT-STE-2026-00210"],
+      ["Sales Invoice", "ACC-SINV-2026-00042"],
+    ]
+  ) {
+    carriesModified(
+      withDevViewerTools(
+        "doclist",
+        cannedResult("doclist", "erpnext_doc_get", { doctype, name }),
+      ),
+      `doclist ${doctype} ${name}`,
+    );
+  }
+});

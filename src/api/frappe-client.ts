@@ -19,6 +19,7 @@
  * @module lib/erpnext/api/frappe-client
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   FrappeDoc,
   FrappeDocResponse,
@@ -301,7 +302,28 @@ function normalizeMimeType(raw: string | null): string {
     : "application/octet-stream";
 }
 
-function decodeBase64File(contentBase64: string, maxBytes: number): Uint8Array {
+/** Byte ceiling shared by upload execution and its interactive preview. */
+export function configuredUploadLimit(): number {
+  const raw = env("ERPNEXT_MAX_UPLOAD_BYTES");
+  const max = raw?.trim() ? Number(raw) : DEFAULT_MAX_UPLOAD_BYTES;
+  if (!Number.isSafeInteger(max) || max <= 0) {
+    throw new Error("[FrappeClient] maxUploadBytes must be a positive integer");
+  }
+  return max;
+}
+
+/**
+ * Room needed to carry one attachment of `maxUploadBytes` decoded bytes: its
+ * base64 text plus 1 MiB for the JSON around it.
+ */
+export function uploadRequestBytes(maxUploadBytes: number): number {
+  return 4 * Math.ceil(maxUploadBytes / 3) + 1024 * 1024;
+}
+
+export function decodeBase64File(
+  contentBase64: string,
+  maxBytes: number,
+): Uint8Array<ArrayBuffer> {
   if (contentBase64.length === 0) {
     throw new Error("[FrappeClient] File content must not be empty");
   }
@@ -376,6 +398,33 @@ export function normalizeFrappeSiteUrl(baseUrl: string): string {
   }
   const path = url.pathname.replace(/\/+$/, "");
   return `${url.protocol}//${url.host}${path}`;
+}
+
+const dispatchScopes = new AsyncLocalStorage<{ mutations: number }>();
+
+/**
+ * Run `fn` and report whether any request that may change ERPNext left on its
+ * behalf: every request but a plain REST GET or HEAD. Server methods count
+ * whatever their HTTP verb, since a whitelisted method may commit or send
+ * mail on a GET. The count follows the call's own async context, so requests
+ * of other invocations never advance it, and a preflight read never counts.
+ */
+export async function trackMutationDispatch<T>(
+  fn: () => Promise<T>,
+): Promise<
+  { ok: true; value: T; dispatched: boolean } | {
+    ok: false;
+    error: unknown;
+    dispatched: boolean;
+  }
+> {
+  const scope = { mutations: 0 };
+  try {
+    const value = await dispatchScopes.run(scope, fn);
+    return { ok: true, value, dispatched: scope.mutations > 0 };
+  } catch (error) {
+    return { ok: false, error, dispatched: scope.mutations > 0 };
+  }
 }
 
 export class FrappeAPIError extends Error {
@@ -550,6 +599,7 @@ export class FrappeClient {
     body?: unknown,
     multipart = false,
     options: FrappeCallOptions = {},
+    mayMutate = method !== "GET" && method !== "HEAD",
   ): Promise<T> {
     const { signal } = options;
     const retries = options.retry === false ? 0 : this.retries;
@@ -563,6 +613,7 @@ export class FrappeClient {
           body,
           multipart,
           signal,
+          mayMutate,
         );
       } catch (err) {
         lastError = err;
@@ -586,6 +637,7 @@ export class FrappeClient {
     body?: unknown,
     multipart = false,
     signal?: AbortSignal,
+    mayMutate = method !== "GET" && method !== "HEAD",
   ): Promise<T> {
     // Une seule échéance couvre les en-têtes et le corps ; le signal de
     // l'appelant reste lui aussi relié jusqu'à la fin du traitement.
@@ -600,6 +652,7 @@ export class FrappeClient {
         multipart,
         controller,
         signal,
+        mayMutate,
       );
     } finally {
       clearTimeout(timer);
@@ -614,10 +667,15 @@ export class FrappeClient {
     multipart: boolean,
     controller: AbortController,
     callerSignal?: AbortSignal,
+    mayMutate = false,
   ): Promise<T> {
     const url = `${this.baseUrl}${path}`;
 
     let response: Response;
+    if (mayMutate) {
+      const scope = dispatchScopes.getStore();
+      if (scope) scope.mutations++;
+    }
     try {
       response = await fetch(url, {
         method,
@@ -1188,11 +1246,13 @@ export class FrappeClient {
     method: string,
     args: Record<string, unknown> = {},
     httpMethod: "GET" | "POST" = "POST",
+    options: FrappeCallOptions = {},
   ): Promise<T> {
     const res = await this.callMethodRaw<FrappeMethodResponse<T>>(
       method,
       args,
       httpMethod,
+      options,
     );
     return res.message;
   }
@@ -1228,6 +1288,7 @@ export class FrappeClient {
         undefined,
         false,
         options,
+        true,
       );
     }
 
@@ -1258,7 +1319,6 @@ export function getFrappeClient(): FrappeClient {
   const url = env("ERPNEXT_URL");
   const apiKey = env("ERPNEXT_API_KEY");
   const apiSecret = env("ERPNEXT_API_SECRET");
-  const maxUploadBytesRaw = env("ERPNEXT_MAX_UPLOAD_BYTES");
   const maxDownloadBytesRaw = env("ERPNEXT_MAX_DOWNLOAD_BYTES");
 
   if (!url) {
@@ -1279,9 +1339,7 @@ export function getFrappeClient(): FrappeClient {
     apiKey,
     apiSecret,
     cache: getCache(),
-    maxUploadBytes: maxUploadBytesRaw?.trim()
-      ? Number(maxUploadBytesRaw)
-      : undefined,
+    maxUploadBytes: configuredUploadLimit(),
     maxDownloadBytes: maxDownloadBytesRaw?.trim()
       ? Number(maxDownloadBytesRaw)
       : undefined,

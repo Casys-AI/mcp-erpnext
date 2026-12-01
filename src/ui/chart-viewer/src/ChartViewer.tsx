@@ -1,9 +1,10 @@
 /** @jsxImportSource preact */
 /**
  * Chart viewer — Direction B v2 chrome; Recharts stays the domain renderer.
- * Handshake stays on ext-apps (refresh / callServerTool / sendMessage).
+ * Handshake stays on ext-apps (callServerTool / sendMessage).
  */
 
+import { useViewerApp } from "~/shared/viewer-app";
 import {
   useCallback,
   useContext,
@@ -13,7 +14,7 @@ import {
   useRef,
   useState,
 } from "preact/hooks";
-import { createContext } from "preact";
+import { type ComponentChildren, createContext } from "preact";
 import { memo } from "preact/compat";
 import type { JSX, Ref } from "preact";
 import { App } from "@modelcontextprotocol/ext-apps";
@@ -72,33 +73,29 @@ import {
   isMacControlClick,
   isMacControlClickEcho,
 } from "~/shared/platform.ts";
-import { useClickIntent } from "~/shared/useClickIntent.ts";
 import {
-  type ClickIntent,
-  detailOnClickIntent,
-} from "~/shared/click-intent.ts";
+  activateNearestChartMark,
+  useChartGestures,
+} from "~/shared/levels/use-chart-gestures.ts";
 import { viewerRootKey } from "~/shared/nav-stack";
 import { acceptsDetailToggleClick } from "~/shared/detail-toggle";
 import { PathBar } from "~/shared/PathBar";
 import { LevelBody } from "~/shared/levels/LevelBody";
 import { chartSeriesFormat } from "~/shared/levels/bodies";
 import { type Jump, jumpFromHint } from "~/shared/jumps";
-import { canCallViewerTool, readAvailableTools } from "~/shared/viewer-tools";
+import { readAvailableTools } from "~/shared/viewer-tools";
 import {
-  beginUiRefresh,
-  canRequestUiRefresh,
-  completeUiRefresh,
-  createUiRefreshSequence,
   extractToolResultText,
-  invalidateUiRefresh,
-  normalizeUiRefreshFailureMessage,
-  resolveUiRefreshRequest,
   type ToolResultPayload,
   type UiRefreshRequestData,
 } from "~/shared/refresh";
+import { useViewerRefresh } from "~/shared/useViewerRefresh";
+import { CHART_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
 import { fixtureFromSearch, isFixtureMode } from "./fixture.ts";
 import type { ChartData, Dataset, ScatterSeries, TreeNode } from "./types.ts";
 import { ActiveContextChip } from "~/shared/ActiveContextChip.tsx";
+import { ContextToggleButton } from "~/shared/ContextToggleButton.tsx";
+import { CONTEXT_PINNED_STATUS_ID } from "~/shared/document/visual-row-props.ts";
 import { useActiveContext } from "~/shared/useActiveContext.ts";
 import {
   canShareActiveContextResource,
@@ -106,21 +103,21 @@ import {
 } from "~/shared/active-context.ts";
 import type { DocumentContextController } from "~/shared/document/context-interaction.ts";
 import {
-  chartClickOpensDetail,
   type ChartColumnMark,
   chartColumnSelection,
   chartContextSelection,
-  type ChartCursor,
   chartCursorCounts,
+  chartCursorForFocus,
   type ChartCursorMove,
   type ChartDetailAction,
   chartDetailBarLabelKey,
   chartDrillDownMessage,
   type ChartFocus,
   chartFocusedDetailAction,
+  chartFocusExists,
   chartJumpHint,
+  chartNavigationGroups,
   chartPlotIntent,
-  chartPointActionPlan,
   type ChartPointActivation,
   chartPointDetailMode,
   chartPointExpansionState,
@@ -128,6 +125,7 @@ import {
   chartPointTarget,
   chartScatterPointLabel,
   chartSelectionAt,
+  chartSeriesContextItem,
   chartSeriesFromTarget,
   chartSeriesNames,
   chartTooltipHintKey,
@@ -137,11 +135,13 @@ import {
   moveChartCursor,
   normalizeHiddenChartSeries,
   resolveChartStageHeight,
-  shouldHandleChartPointActivation,
   toggleHiddenChartSeries,
 } from "./chart-interactions.ts";
 
-const app = new App({ name: "Chart Viewer", version: "3.0.0" });
+const standaloneApp = /* @__PURE__ */ new App({
+  name: "Chart Viewer",
+  version: "3.0.0",
+});
 
 /**
  * Recharts pose ses polices en props SVG, pas en classes : il lui faut la
@@ -153,7 +153,6 @@ const app = new App({ name: "Chart Viewer", version: "3.0.0" });
  */
 const MONO_FONT = "var(--font-mono)";
 const fonts = { mono: MONO_FONT } as const;
-const CHART_REFRESH_INTERVAL_MS = 15_000;
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 const CHART_DETAIL_PANEL_ID = "chart-detail-panel";
 
@@ -179,21 +178,38 @@ const ChartSelectionContext = createContext<
   ChartSelectionPredicate | undefined
 >(undefined);
 
-interface ChartPointerEvent {
-  target: EventTarget | null;
-  detail: number;
-  stopPropagation(): void;
+const ChartBasketContext = createContext<ChartSelectionPredicate | undefined>(
+  undefined,
+);
+
+const ChartSelectionModeContext = createContext<boolean>(false);
+
+function useChartMarkState(
+  label: string,
+  series?: string,
+  index?: number,
+  isSelected?: ChartSelectionPredicate,
+) {
+  const inspectedAt = useContext(ChartSelectionContext) ?? isSelected;
+  const inBasketAt = useContext(ChartBasketContext);
+  const inspected = inspectedAt?.(label, series, index) === true;
+  const shared = inBasketAt?.(label, series, index) === true;
+  return { selected: inspected || shared, shared };
 }
 
-interface ColumnPointerEvent extends ChartPointerEvent {
-  currentTarget: EventTarget | null;
-  clientX: number;
-  clientY: number;
-  shiftKey: boolean;
-  ctrlKey: boolean;
-  button: number;
-  preventDefault(): void;
+function chartMarkId(label: string, series?: string, index?: number) {
+  return JSON.stringify([label, series ?? null, index ?? null]);
 }
+
+function chartMark(label: string, series?: string, index?: number) {
+  if (!label) return {};
+  return {
+    "data-visual-item": chartMarkId(label, series, index),
+    "data-visual-selection-start": "",
+  };
+}
+
+type ChartPointerEvent = MouseEvent;
 
 /** Bornes exactes du tracé fournies par Recharts. */
 function ChartPlotBounds() {
@@ -209,11 +225,14 @@ function activateColumnPoint(
   data: ChartData,
   onDataClick: ChartDataClick | undefined,
   state: Record<string, unknown> | null | undefined,
-  event: ColumnPointerEvent,
+  event: ChartPointerEvent,
   activation: ChartPointActivation,
   contextMenu = false,
 ) {
-  if (event.shiftKey) return;
+  if (
+    event.shiftKey || event.altKey || event.metaKey ||
+    (event.ctrlKey && !contextMenu)
+  ) return;
   const wrapper = event.currentTarget instanceof Element
     ? event.currentTarget
     : null;
@@ -234,7 +253,6 @@ function activateColumnPoint(
     };
     if (chartPlotIntent(plot, pointer, event.shiftKey) === "whole") return;
   }
-  // Même une colonne vide ne doit jamais remonter vers le contexte du graphe.
   event.stopPropagation();
   if (contextMenu) event.preventDefault();
   const marks = Array.from(
@@ -258,6 +276,11 @@ function activateColumnPoint(
     event.target,
   );
   if (selection) {
+    const id = chartMarkId(selection.label, selection.series, selection.index);
+    if (
+      !contextMenu && activation === "activate" && svg &&
+      activateNearestChartMark(svg, id, event)
+    ) return;
     onDataClick?.(
       selection.label,
       selection.series,
@@ -270,30 +293,25 @@ function activateColumnPoint(
 
 function columnPointerHandlers(data: ChartData, onDataClick?: ChartDataClick) {
   return {
-    onClick: (state: Record<string, unknown>, event: ColumnPointerEvent) => {
+    onClick: (state: Record<string, unknown>, event: ChartPointerEvent) => {
       if (isMacControlClickEcho(event, getBrowserPlatform())) {
         event.stopPropagation();
         return;
       }
-      activateColumnPoint(data, onDataClick, state, event, "context");
+      activateColumnPoint(data, onDataClick, state, event, "activate");
     },
-    onDoubleClick: (
-      state: Record<string, unknown>,
-      event: ColumnPointerEvent,
-    ) => activateColumnPoint(data, onDataClick, state, event, "drilldown"),
     onContextMenu: (
       state: Record<string, unknown>,
-      event: ColumnPointerEvent,
+      event: ChartPointerEvent,
     ) => {
       if (!isMacControlClick(event, getBrowserPlatform())) return;
-      activateColumnPoint(data, onDataClick, state, event, "context", true);
+      activateColumnPoint(data, onDataClick, state, event, "inspect", true);
     },
   };
 }
 
 /**
- * Un clic de graphe catégoriel n'est traité qu'ici. La géométrie SVG porte
- * éventuellement sa série ; un clic sur le fond remonte au graphe complet.
+ * Une géométrie catégorielle porte la série de la valeur à inspecter.
  */
 function activateCategoricalPoint(
   data: ChartData,
@@ -302,16 +320,23 @@ function activateCategoricalPoint(
   event: ChartPointerEvent,
   activation: ChartPointActivation,
 ) {
+  if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
   const label = chartPointLabel(data.labels, state);
   if (!label) return;
   const series = chartSeriesFromTarget(
     event.target,
     data.datasets.flatMap((dataset) => dataset.label ? [dataset.label] : []),
   );
-  // Une géométrie précise sélectionne son point. Le fond, lui, remonte au
-  // contrôle du diagramme complet.
   if (!series) return;
   event.stopPropagation();
+  const plot = event.currentTarget;
+  if (
+    plot instanceof Element && activateNearestChartMark(
+      plot,
+      chartMarkId(label, series, data.labels.indexOf(label)),
+      event,
+    )
+  ) return;
   onDataClick(label, series, activation, event.detail);
 }
 
@@ -407,12 +432,17 @@ interface SelectedBarShapeProps extends Partial<BarShapeProps> {
 function SelectedBarShape(
   { rows, series, opacityAt, isSelected, ...props }: SelectedBarShapeProps,
 ) {
-  const selectedAt = useContext(ChartSelectionContext) ?? isSelected;
   const index = typeof props.index === "number" ? props.index : -1;
   const label = String(rows[index]?.name ?? "");
-  const selected = label !== "" && selectedAt?.(label, series, index) === true;
+  const { shared, selected } = useChartMarkState(
+    label,
+    series,
+    index,
+    isSelected,
+  );
   return (
     <g
+      {...chartMark(label, series, index)}
       data-chart-series={series}
       data-chart-point-index={index}
       data-chart-mark="bar"
@@ -424,15 +454,16 @@ function SelectedBarShape(
       <Rectangle
         key="bar"
         {...props}
+        data-chart-geometry
         data-chart-series={series}
         opacity={selected ? 1 : opacityAt(index)}
-        stroke={selected ? "var(--color-accent)" : "none"}
-        strokeWidth={selected ? 6 : 0}
-        style={selected
+        stroke={shared ? "var(--color-accent)" : "none"}
+        strokeWidth={shared ? 6 : 0}
+        style={shared
           ? { filter: "drop-shadow(0 0 2.5px var(--color-accent))" }
           : undefined}
       />
-      {selected && (
+      {shared && (
         <Rectangle
           key="selection-border"
           {...props}
@@ -461,14 +492,19 @@ function SelectedPointShape(
   { rows, series, color, showBase, isSelected, ...props }:
     SelectedPointShapeProps,
 ) {
-  const selectedAt = useContext(ChartSelectionContext) ?? isSelected;
   const index = typeof props.index === "number" ? props.index : -1;
   const label = String(props.payload?.name ?? rows[index]?.name ?? "");
-  const selected = label !== "" && selectedAt?.(label, series, index) === true;
+  const { shared, selected } = useChartMarkState(
+    label,
+    series,
+    index,
+    isSelected,
+  );
   const cx = props.cx ?? 0;
   const cy = props.cy ?? 0;
   return (
     <g
+      {...chartMark(label, series, index)}
       data-chart-series={series}
       data-chart-point-index={index}
       data-chart-mark="point"
@@ -483,18 +519,19 @@ function SelectedPointShape(
           r={7.5}
           fill="var(--color-surface)"
           stroke="var(--color-accent)"
-          strokeWidth={3}
+          strokeWidth={shared ? 4 : 2}
         />
       )}
-      {(showBase || selected) && (
-        <circle
-          key="point"
-          cx={cx}
-          cy={cy}
-          r={selected ? 3.2 : 2.6}
-          fill={color}
-        />
-      )}
+      <circle
+        data-chart-geometry
+        opacity={showBase || selected ? 1 : 0}
+        pointerEvents="all"
+        key="point"
+        cx={cx}
+        cy={cy}
+        r={selected ? 3.2 : 2.6}
+        fill={color}
+      />
     </g>
   );
 }
@@ -553,9 +590,10 @@ interface LegendItem {
   dashed?: boolean;
 }
 function ChartLegend(
-  { items, onToggle }: {
+  { items, canShareSeries, isSeriesSelected }: {
     items: LegendItem[];
-    onToggle: (series: string) => void;
+    canShareSeries: boolean;
+    isSeriesSelected(name: string): boolean;
   },
 ) {
   const t = useT();
@@ -569,6 +607,7 @@ function ChartLegend(
     >
       {items.map((item) => {
         const lastVisible = item.visible && visibleCount <= 1;
+        const seriesPinned = canShareSeries && isSeriesSelected(item.name);
         const label = lastVisible
           ? t("chart.legend.last_visible", { series: item.name })
           : t(
@@ -576,40 +615,45 @@ function ChartLegend(
             { series: item.name },
           );
         return (
-          <button
-            key={item.name}
-            type="button"
-            aria-pressed={item.visible}
-            aria-label={label}
-            title={label}
-            disabled={lastVisible}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggle(item.name);
-            }}
-            onDblClick={(event) => event.stopPropagation()}
-            class={cx(
-              "inline-flex items-center gap-[5px] rounded-[3px] px-1.5 py-1 font-mono text-[10px] transition-colors",
-              item.visible
-                ? "text-ink-muted hover:bg-row-hover hover:text-ink"
-                : "text-ink-faint line-through hover:bg-row-hover hover:text-ink-muted",
-              lastVisible && "cursor-not-allowed opacity-60",
-              "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
-            )}
-          >
-            {/* Couleur de série : donnée ou palette indexée, inline permis. */}
-            <span
-              aria-hidden="true"
+          <span key={item.name} class="inline-flex items-center">
+            <button
+              type="button"
+              aria-pressed={item.visible}
+              aria-describedby={seriesPinned
+                ? CONTEXT_PINNED_STATUS_ID
+                : undefined}
+              aria-label={label}
+              title={label}
+              disabled={lastVisible && !canShareSeries}
+              data-visual-item={JSON.stringify(["series", item.name])}
+              data-visual-pinned={seriesPinned ? "true" : undefined}
+              aria-keyshortcuts={canShareSeries ? "Shift+Space" : undefined}
               class={cx(
-                item.dashed
-                  ? "h-[2px] w-[7px] shrink-0"
-                  : "size-[7px] shrink-0 rounded-[2px]",
-                !item.visible && "opacity-35",
+                "inline-flex items-center gap-[5px] rounded-[3px] px-1.5 py-1 font-mono text-[10px] transition-colors",
+                item.visible
+                  ? "text-ink-muted hover:bg-row-hover hover:text-ink"
+                  : "text-ink-faint line-through hover:bg-row-hover hover:text-ink-muted",
+                seriesPinned &&
+                  "ring-1 ring-accent ring-offset-1",
+                lastVisible && !canShareSeries &&
+                  "cursor-not-allowed opacity-60",
+                "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
               )}
-              style={{ background: item.color }}
-            />
-            {item.name}
-          </button>
+            >
+              {/* Couleur de série : donnée ou palette indexée, inline permis. */}
+              <span
+                aria-hidden="true"
+                class={cx(
+                  item.dashed
+                    ? "h-[2px] w-[7px] shrink-0"
+                    : "size-[7px] shrink-0 rounded-[2px]",
+                  !item.visible && "opacity-35",
+                )}
+                style={{ background: item.color }}
+              />
+              {item.name}
+            </button>
+          </span>
         );
       })}
     </div>
@@ -690,11 +734,9 @@ function ChartTooltip({
   payload,
   label,
   data,
-  contextEnabled,
   canDrillDown,
   series,
   hintByName,
-  clickOpensDetail,
 }: {
   active?: boolean;
   payload?: Array<{
@@ -705,13 +747,11 @@ function ChartTooltip({
   }>;
   label?: string;
   data: ChartData;
-  contextEnabled?: boolean;
   canDrillDown?: ChartSelectionPredicate;
   /** Série du point, pour les parts de camembert (un seul dataset). */
   series?: string;
   /** Camembert : le nom de la part sert de cible du hint, pas d'en-tête. */
   hintByName?: boolean;
-  clickOpensDetail?: ChartSelectionPredicate;
 }) {
   const t = useT();
   if (!active || !payload?.length) return null;
@@ -727,13 +767,7 @@ function ChartTooltip({
             canDrillDown?.(hintLabel, point.name) === true
           )),
   );
-  const hintKey = chartTooltipHintKey({
-    contextEnabled: Boolean(contextEnabled),
-    detailEnabled: drilldownEnabled,
-    clickOpensDetail: Boolean(
-      hintLabel && clickOpensDetail?.(hintLabel, series),
-    ),
-  });
+  const hintKey = chartTooltipHintKey(drilldownEnabled);
   return (
     <div
       style={{
@@ -904,7 +938,6 @@ function VerticalBarChart(
           content={
             <ChartTooltip
               data={data}
-              contextEnabled={isSelected !== undefined}
               canDrillDown={canDrillDown}
             />
           }
@@ -971,7 +1004,6 @@ function HorizontalBarChart(
           content={
             <ChartTooltip
               data={data}
-              contextEnabled={isSelected !== undefined}
               canDrillDown={canDrillDown}
             />
           }
@@ -988,28 +1020,6 @@ function HorizontalBarChart(
             maxBarSize={24}
             isAnimationActive={false}
             cursor={onDataClick ? "pointer" : undefined}
-            onClick={onDataClick
-              ? (entry, _index, event) => {
-                event.stopPropagation();
-                onDataClick(
-                  String(entry.payload?.name ?? ""),
-                  ds.label || undefined,
-                  "context",
-                  event.detail,
-                );
-              }
-              : undefined}
-            onDoubleClick={onDataClick
-              ? (entry, _index, event) => {
-                event.stopPropagation();
-                onDataClick(
-                  String(entry.payload?.name ?? ""),
-                  ds.label || undefined,
-                  "drilldown",
-                  event.detail,
-                );
-              }
-              : undefined}
             shape={
               <SelectedBarShape
                 rows={rows}
@@ -1026,7 +1036,7 @@ function HorizontalBarChart(
 }
 
 function ActiveColumnPoint(
-  { cx, cy, index, fill, series, interactive }: ChartDotShapeProps & {
+  { cx, cy, index, payload, fill, series, interactive }: ChartDotShapeProps & {
     fill?: string;
     series?: string;
     interactive: boolean;
@@ -1039,6 +1049,8 @@ function ActiveColumnPoint(
       cy={cy}
       fill={fill}
       cursor={interactive ? "pointer" : undefined}
+      {...chartMark(String(payload?.name ?? ""), series, index)}
+      data-chart-no-range
       data-chart-point-index={index}
       data-chart-series={series}
       data-chart-mark="point"
@@ -1076,7 +1088,6 @@ function LineChartView(
           content={
             <ChartTooltip
               data={data}
-              contextEnabled={isSelected !== undefined}
               canDrillDown={canDrillDown}
             />
           }
@@ -1173,7 +1184,6 @@ function AreaChartView(
           content={
             <ChartTooltip
               data={data}
-              contextEnabled={isSelected !== undefined}
               canDrillDown={canDrillDown}
             />
           }
@@ -1255,7 +1265,6 @@ function ComposedChartView(
           content={
             <ChartTooltip
               data={data}
-              contextEnabled={isSelected !== undefined}
               canDrillDown={canDrillDown}
             />
           }
@@ -1372,17 +1381,34 @@ interface SelectedPieShapeProps extends SectorProps {
 function SelectedPieShape(
   { series, isSelected, ...props }: SelectedPieShapeProps,
 ) {
-  const selectedAt = useContext(ChartSelectionContext) ?? isSelected;
-  const selected = selectedAt?.(String(props.name ?? ""), series) === true;
+  const { shared, selected } = useChartMarkState(
+    String(props.name ?? ""),
+    series,
+    undefined,
+    isSelected,
+  );
   return (
-    <Sector
-      {...props}
-      stroke={selected ? "var(--color-accent)" : "none"}
-      strokeWidth={selected ? 4 : 0}
-      style={selected
-        ? { filter: "drop-shadow(0 0 2.5px var(--color-accent))" }
-        : undefined}
-    />
+    <g
+      {...chartMark(String(props.name ?? ""), series)}
+      data-chart-sector={[
+        props.cx,
+        props.cy,
+        props.innerRadius,
+        props.outerRadius,
+        props.startAngle,
+        props.endAngle,
+      ].join(",")}
+    >
+      <Sector
+        {...props}
+        data-chart-geometry
+        stroke={selected ? "var(--color-accent)" : "none"}
+        strokeWidth={shared ? 4 : selected ? 2 : 0}
+        style={selected
+          ? { filter: "drop-shadow(0 0 2.5px var(--color-accent))" }
+          : undefined}
+      />
+    </g>
   );
 }
 
@@ -1392,80 +1418,51 @@ function PieLegend({
   total,
   isDonut,
   onDataClick,
-  onDataKeyDown,
   isSelected,
   canDrillDown,
-  clickOpensDetail,
 }: {
   entries: Array<{ name: string; value: number }>;
   series?: string;
   total: number;
   isDonut: boolean;
   onDataClick?: ChartDataClick;
-  onDataKeyDown?: ChartDataKeyDown;
   isSelected?: ChartSelectionPredicate;
   canDrillDown?: ChartSelectionPredicate;
-  clickOpensDetail?: ChartSelectionPredicate;
 }) {
   const t = useT();
+  const sharedAt = useContext(ChartBasketContext);
   const selectedAt = useContext(ChartSelectionContext) ?? isSelected;
+  const selectionMode = useContext(ChartSelectionModeContext);
   return (
     <div class="flex min-w-0 flex-col gap-[7px]">
       {entries.map((entry, i) => {
-        const contextEnabled = selectedAt !== undefined;
         const detailEnabled = canDrillDown?.(entry.name, series) === true;
-        const opensDetail = clickOpensDetail?.(entry.name, series) === true;
-        const hintKey = chartTooltipHintKey({
-          contextEnabled,
-          detailEnabled,
-          clickOpensDetail: opensDetail,
-        });
-        const shortcuts = opensDetail
-          ? "Enter Space"
-          : contextEnabled && detailEnabled
-          ? "Space Enter"
-          : contextEnabled
-          ? "Space"
-          : detailEnabled
-          ? "Enter"
-          : undefined;
+        const hintKey = chartTooltipHintKey(detailEnabled);
+        const pinned = sharedAt?.(entry.name, series);
+        const canToggle = Boolean(sharedAt);
         return (
           <button
             key={i}
             type="button"
-            disabled={!onDataClick}
-            aria-pressed={selectedAt
-              ? selectedAt(entry.name, series)
+            disabled={!onDataClick && !canToggle}
+            aria-current={selectedAt?.(entry.name, series)}
+            aria-pressed={canToggle && (!onDataClick || selectionMode)
+              ? Boolean(pinned)
               : undefined}
-            aria-keyshortcuts={shortcuts}
+            aria-describedby={pinned ? CONTEXT_PINNED_STATUS_ID : undefined}
+            data-visual-item={chartMarkId(entry.name, series)}
+            data-visual-no-activate={!onDataClick ? "" : undefined}
+            data-visual-pinned={pinned ? "true" : undefined}
+            data-chart-no-range
+            aria-keyshortcuts={sharedAt ? "Shift+Space" : undefined}
             title={hintKey ? t(hintKey) : undefined}
-            onClick={(event) => {
-              event.stopPropagation();
-              // Enter et Espace emettent aussi un clic detail=0 sur un bouton.
-              if (event.detail === 0) return;
-              onDataClick?.(entry.name, series, "context", event.detail);
-            }}
-            onDblClick={(event) => {
-              event.stopPropagation();
-              onDataClick?.(entry.name, series, "drilldown", event.detail);
-            }}
-            onKeyDown={(event) => {
-              if (event.repeat) return;
-              if (
-                (event.key === " " && contextEnabled) ||
-                (event.key === "Enter" && detailEnabled) ||
-                (event.key === " " && opensDetail)
-              ) {
-                event.stopPropagation();
-                onDataKeyDown?.(entry.name, series, event);
-              }
-            }}
             class={cx(
               "inline-flex items-center gap-1.5 rounded-[3px] font-mono text-chip text-ink-2",
-              onDataClick &&
+              (onDataClick || canToggle) &&
                 "cursor-pointer hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
-              selectedAt?.(entry.name, series) &&
+              (selectedAt?.(entry.name, series) || pinned) &&
                 "outline outline-2 outline-offset-1 outline-accent",
+              pinned && "ring-1 ring-accent",
             )}
           >
             <span
@@ -1492,18 +1489,14 @@ function PieDonutChart(
     data,
     isDonut,
     onDataClick,
-    onDataKeyDown,
     isSelected,
     canDrillDown,
-    clickOpensDetail,
   }: {
     data: ChartData;
     isDonut: boolean;
     onDataClick?: ChartDataClick;
-    onDataKeyDown?: ChartDataKeyDown;
     isSelected?: ChartSelectionPredicate;
     canDrillDown?: ChartSelectionPredicate;
-    clickOpensDetail?: ChartSelectionPredicate;
   },
 ) {
   const t = useT();
@@ -1551,28 +1544,6 @@ function PieDonutChart(
                 />
               }
               cursor={onDataClick ? "pointer" : undefined}
-              onClick={onDataClick
-                ? (entry, _index, event) => {
-                  event.stopPropagation();
-                  onDataClick(
-                    String(entry.name ?? ""),
-                    ds.label || undefined,
-                    "context",
-                    event.detail,
-                  );
-                }
-                : undefined}
-              onDoubleClick={onDataClick
-                ? (entry, _index, event) => {
-                  event.stopPropagation();
-                  onDataClick(
-                    String(entry.name ?? ""),
-                    ds.label || undefined,
-                    "drilldown",
-                    event.detail,
-                  );
-                }
-                : undefined}
             >
               {pieData.map((_item, i) => (
                 <Cell
@@ -1585,11 +1556,9 @@ function PieDonutChart(
               content={
                 <ChartTooltip
                   data={data}
-                  contextEnabled={isSelected !== undefined}
                   canDrillDown={canDrillDown}
                   series={ds.label || undefined}
                   hintByName
-                  clickOpensDetail={clickOpensDetail}
                 />
               }
               isAnimationActive={false}
@@ -1626,10 +1595,8 @@ function PieDonutChart(
         total={total}
         isDonut={isDonut}
         onDataClick={onDataClick}
-        onDataKeyDown={onDataKeyDown}
         isSelected={isSelected}
         canDrillDown={canDrillDown}
-        clickOpensDetail={clickOpensDetail}
       />
     </div>
   );
@@ -1659,17 +1626,7 @@ function RadarChartView(
               onDataClick,
               state as unknown as Record<string, unknown>,
               event,
-              "context",
-            )
-          : undefined}
-        onDoubleClick={onDataClick
-          ? (state, event) =>
-            activateCategoricalPoint(
-              data,
-              onDataClick,
-              state as unknown as Record<string, unknown>,
-              event,
-              "drilldown",
+              "activate",
             )
           : undefined}
       >
@@ -1696,7 +1653,6 @@ function RadarChartView(
           content={
             <ChartTooltip
               data={data}
-              contextEnabled={isSelected !== undefined}
               canDrillDown={canDrillDown}
             />
           }
@@ -1751,15 +1707,21 @@ interface ScatterPointShapeProps extends ScatterShapeProps {
 function ScatterPointShape(
   { series, color, interactive, isSelected, ...props }: ScatterPointShapeProps,
 ) {
-  const selectedAt = useContext(ChartSelectionContext) ?? isSelected;
-  if (props.cx === undefined || props.cy === undefined) return <g />;
   const label = chartScatterPointLabel(props.payload);
-  const selected = label !== undefined &&
-    selectedAt?.(label, series) === true;
+  const { shared, selected } = useChartMarkState(
+    label ?? "",
+    series,
+    undefined,
+    isSelected,
+  );
+  if (props.cx === undefined || props.cy === undefined) return <g />;
   const cx = props.cx ?? 0;
   const cy = props.cy ?? 0;
   return (
-    <g data-chart-series={series}>
+    <g
+      {...chartMark(label ?? "", series || undefined)}
+      data-chart-series={series}
+    >
       {selected && (
         <circle
           key="selection-halo"
@@ -1768,11 +1730,12 @@ function ScatterPointShape(
           r={7.5}
           fill="var(--color-surface)"
           stroke="var(--color-accent)"
-          strokeWidth={3}
+          strokeWidth={shared ? 4 : 2}
         />
       )}
       <circle
         key="point"
+        data-chart-geometry
         cx={cx}
         cy={cy}
         r={4}
@@ -1831,7 +1794,6 @@ function ScatterChartView(
           content={
             <ChartTooltip
               data={data}
-              contextEnabled={isSelected !== undefined}
               canDrillDown={canDrillDown}
             />
           }
@@ -1862,34 +1824,6 @@ function ScatterChartView(
                   isSelected={isSelected}
                 />
               }
-              onClick={interactive
-                ? (entry, _index, event) => {
-                  const label = chartScatterPointLabel(entry);
-                  if (!label) return;
-                  event.stopPropagation();
-                  onDataClick?.(
-                    label,
-                    s.label || undefined,
-                    "context",
-                    event.detail,
-                  );
-                }
-                : undefined}
-              onDoubleClick={interactive
-                ? (entry, _index, event) => {
-                  const label = chartScatterPointLabel(entry);
-                  if (!label) {
-                    return;
-                  }
-                  event.stopPropagation();
-                  onDataClick?.(
-                    label,
-                    s.label || undefined,
-                    "drilldown",
-                    event.detail,
-                  );
-                }
-                : undefined}
               isAnimationActive={false}
             />
           );
@@ -1912,12 +1846,10 @@ interface TreemapContentProps {
   onDataClick?: ChartDataClick;
   isSelected?: ChartSelectionPredicate;
   canDrillDown?: ChartSelectionPredicate;
-  clickOpensDetail?: ChartSelectionPredicate;
 }
 
 function TreemapContent(props: TreemapContentProps) {
   const t = useT();
-  const selectedAt = useContext(ChartSelectionContext) ?? props.isSelected;
   const {
     x,
     y,
@@ -1931,13 +1863,14 @@ function TreemapContent(props: TreemapContentProps) {
   } = props;
   // Recharts passe aussi le nœud racine (profondeur 0) : une tuile de la
   // taille du tracé, le total dessus. On ne dessine que les feuilles.
+  const { shared, selected } = useChartMarkState(
+    name,
+    undefined,
+    undefined,
+    props.isSelected,
+  );
   if (depth === 0) return null;
-  const selected = selectedAt?.(name) === true;
-  const hintKey = chartTooltipHintKey({
-    contextEnabled: selectedAt !== undefined,
-    detailEnabled: props.canDrillDown?.(name) === true,
-    clickOpensDetail: props.clickOpensDetail?.(name) === true,
-  });
+  const hintKey = chartTooltipHintKey(props.canDrillDown?.(name) === true);
   const tileTitle = [
     name,
     formatNumber(props.value, props.value < 10 ? 1 : 0),
@@ -1945,22 +1878,12 @@ function TreemapContent(props: TreemapContentProps) {
   ].filter(Boolean).join(" · ");
   return (
     <g
+      {...chartMark(name)}
       style={{ cursor: onDataClick ? "pointer" : "default" }}
-      onClick={onDataClick
-        ? (event) => {
-          event.stopPropagation();
-          onDataClick(name, undefined, "context", event.detail);
-        }
-        : undefined}
-      onDblClick={onDataClick
-        ? (event) => {
-          event.stopPropagation();
-          onDataClick(name, undefined, "drilldown", event.detail);
-        }
-        : undefined}
     >
       <title>{tileTitle}</title>
       <rect
+        data-chart-geometry
         x={x}
         y={y}
         width={width}
@@ -1969,7 +1892,7 @@ function TreemapContent(props: TreemapContentProps) {
         opacity={0.8}
         rx={3}
         stroke={selected ? "var(--color-accent)" : "var(--color-surface)"}
-        strokeWidth={selected ? 5 : 2}
+        strokeWidth={shared ? 5 : selected ? 3 : 2}
         style={selected
           ? { filter: "drop-shadow(0 0 2.5px var(--color-accent))" }
           : undefined}
@@ -2020,12 +1943,11 @@ function flattenTree(
 }
 
 function TreemapView(
-  { data, onDataClick, isSelected, canDrillDown, clickOpensDetail }: {
+  { data, onDataClick, isSelected, canDrillDown }: {
     data: ChartData;
     onDataClick?: ChartDataClick;
     isSelected?: ChartSelectionPredicate;
     canDrillDown?: ChartSelectionPredicate;
-    clickOpensDetail?: ChartSelectionPredicate;
   },
 ) {
   const t = useT();
@@ -2044,9 +1966,7 @@ function TreemapView(
   }
 
   return (
-    // Le treemap pave son SVG : ce retrait laisse un cadre qui atteint la
-    // cible du graphe complet, tandis que chaque tuile garde son geste propre.
-    <div data-chart-whole-gutter class="h-full p-2">
+    <div class="h-full p-2">
       <ResponsiveContainer width="100%" height="100%">
         <Treemap
           data={treeNodes}
@@ -2066,7 +1986,6 @@ function TreemapView(
               onDataClick={onDataClick}
               isSelected={isSelected}
               canDrillDown={canDrillDown}
-              clickOpensDetail={clickOpensDetail}
             />
           }
         />
@@ -2091,20 +2010,20 @@ const KEYBOARD_CURSOR_MOVES: Partial<Record<string, ChartCursorMove>> = {
 function ChartKeyboardNavigator(
   {
     data,
+    focus,
     onActivate,
     onKeyActivate,
-    contextEnabled,
     canDrillDown,
-    clickOpensDetail,
+    canShare,
     isSelected,
     isExpanded,
   }: {
     data: ChartData;
+    focus: ChartFocus | null;
+    canShare: boolean;
     onActivate?: ChartDataClick;
     onKeyActivate?: ChartDataKeyDown;
-    contextEnabled: boolean;
     canDrillDown?: ChartSelectionPredicate;
-    clickOpensDetail?: ChartSelectionPredicate;
     isSelected?: ChartSelectionPredicate;
     isExpanded?: (
       label: string,
@@ -2114,27 +2033,8 @@ function ChartKeyboardNavigator(
   },
 ) {
   const t = useT();
-  const [cursor, setCursor] = useState<ChartCursor>({
-    labelIndex: 0,
-    seriesIndex: 0,
-  });
-
-  useEffect(() => {
-    setCursor((current) => {
-      const counts = chartCursorCounts(data, current);
-      return {
-        labelIndex: Math.min(
-          current.labelIndex,
-          Math.max(0, counts.labelCount - 1),
-        ),
-        seriesIndex: Math.min(
-          current.seriesIndex,
-          Math.max(0, counts.seriesCount - 1),
-        ),
-      };
-    });
-  }, [data]);
-
+  const cursor = chartCursorForFocus(data, focus) ??
+    { labelIndex: 0, seriesIndex: 0 };
   const selection = chartSelectionAt(data, cursor);
   if (!onActivate || !onKeyActivate || !selection) return null;
 
@@ -2160,38 +2060,34 @@ function ChartKeyboardNavigator(
     selection.label,
     selection.series,
   ) === true;
-  const spaceOpensDetail = clickOpensDetail?.(
-    selection.label,
-    selection.series,
-  ) === true;
   const expandedState = drilldownEnabled
     ? isExpanded?.(selection.label, selection.series, selection.index)
     : undefined;
   const help = t(
-    contextEnabled && drilldownEnabled
-      ? "chart.keyboard.help"
-      : contextEnabled
-      ? "chart.keyboard.help_context"
-      : drilldownEnabled
-      ? "chart.keyboard.help_detail"
-      : "chart.keyboard.help_navigation",
+    canShare
+      ? (drilldownEnabled
+        ? "chart.keyboard.help"
+        : "chart.keyboard.help_context")
+      : (drilldownEnabled
+        ? "chart.keyboard.help_detail"
+        : "chart.keyboard.help_navigation"),
   );
-  const shortcuts = [
-    "ArrowLeft",
-    "ArrowRight",
-    "ArrowUp",
-    "ArrowDown",
-    ...(drilldownEnabled ? ["Enter"] : []),
-    ...(contextEnabled || spaceOpensDetail ? ["Space"] : []),
-  ].join(" ");
-
+  const shortcuts = "ArrowLeft ArrowRight ArrowUp ArrowDown" +
+    (canShare ? " Space Shift+Space" : "") + (drilldownEnabled ? " Enter" : "");
   return (
     <button
       type="button"
-      aria-pressed={contextEnabled
-        ? isSelected?.(selection.label, selection.series, selection.index) ??
-          false
-        : undefined}
+      data-visual-item={chartMarkId(
+        selection.label,
+        selection.series,
+        selection.index,
+      )}
+      data-chart-no-range
+      aria-current={isSelected?.(
+        selection.label,
+        selection.series,
+        selection.index,
+      )}
       aria-expanded={expandedState}
       aria-controls={expandedState === undefined
         ? undefined
@@ -2202,26 +2098,13 @@ function ChartKeyboardNavigator(
       aria-atomic="true"
       title={help}
       onKeyDown={(event) => {
-        if (event.key === " ") {
-          if (contextEnabled || spaceOpensDetail) {
-            onKeyActivate(
-              selection.label,
-              selection.series,
-              event,
-              selection.index,
-            );
-          } else event.preventDefault();
-          return;
-        }
-        if (event.key === "Enter") {
-          if (drilldownEnabled) {
-            onKeyActivate(
-              selection.label,
-              selection.series,
-              event,
-              selection.index,
-            );
-          } else event.preventDefault();
+        if (event.key === " " || event.key === "Enter") {
+          onKeyActivate(
+            selection.label,
+            selection.series,
+            event,
+            selection.index,
+          );
           return;
         }
         const move = KEYBOARD_CURSOR_MOVES[event.key];
@@ -2234,53 +2117,17 @@ function ChartKeyboardNavigator(
           counts.labelCount,
           counts.seriesCount,
         );
-        setCursor(next);
+        const point = chartSelectionAt(data, next);
+        if (point) {
+          onActivate(
+            point.label,
+            point.series,
+            "inspect",
+            1,
+            point.index,
+          );
+        }
       }}
-      onClick={(event) => {
-        event.stopPropagation();
-        // Enter et Espace emettent aussi un click natif detail=0 sur un
-        // bouton : leur commande a deja ete traitee dans onKeyDown.
-        if (event.detail === 0) return;
-        if (
-          !contextEnabled || isMacControlClickEcho(event, getBrowserPlatform())
-        ) return;
-        onActivate(
-          selection.label,
-          selection.series,
-          "context",
-          event.detail,
-          selection.index,
-        );
-      }}
-      onDblClick={(event) => {
-        event.stopPropagation();
-        if (!drilldownEnabled) return;
-        onActivate(
-          selection.label,
-          selection.series,
-          "drilldown",
-          event.detail,
-          selection.index,
-        );
-      }}
-      onContextMenu={(event) => {
-        event.stopPropagation();
-        if (
-          !contextEnabled || !isMacControlClick(event, getBrowserPlatform())
-        ) return;
-        event.preventDefault();
-        onActivate(
-          selection.label,
-          selection.series,
-          "context",
-          1,
-          selection.index,
-        );
-      }}
-      onPointerDown={(event) => event.stopPropagation()}
-      onPointerUp={(event) => event.stopPropagation()}
-      onPointerMove={(event) => event.stopPropagation()}
-      onPointerCancel={(event) => event.stopPropagation()}
       class={cx(
         "pointer-events-none absolute bottom-1.5 left-1.5 z-20 h-px w-px overflow-hidden whitespace-nowrap border-0 p-0 opacity-0",
         "focus:pointer-events-auto focus:flex focus:h-auto focus:w-auto focus:max-w-[calc(100%-0.75rem)] focus:items-center focus:gap-2 focus:overflow-visible focus:rounded-[4px] focus:border focus:border-accent/50 focus:bg-control focus:px-2.5 focus:py-1.5 focus:opacity-100 focus:shadow-modal",
@@ -2361,17 +2208,13 @@ function ChartRouter(
   {
     data,
     onDataClick,
-    onDataKeyDown,
     isSelected,
     canDrillDown,
-    clickOpensDetail,
   }: {
     data: ChartData;
     onDataClick?: ChartDataClick;
-    onDataKeyDown?: ChartDataKeyDown;
     isSelected?: ChartSelectionPredicate;
     canDrillDown?: ChartSelectionPredicate;
-    clickOpensDetail?: ChartSelectionPredicate;
   },
 ) {
   const type = data.type ?? "bar";
@@ -2446,10 +2289,8 @@ function ChartRouter(
           data={data}
           isDonut={false}
           onDataClick={onDataClick}
-          onDataKeyDown={onDataKeyDown}
           isSelected={isSelected}
           canDrillDown={canDrillDown}
-          clickOpensDetail={clickOpensDetail}
         />
       );
     case "donut":
@@ -2458,10 +2299,8 @@ function ChartRouter(
           data={data}
           isDonut
           onDataClick={onDataClick}
-          onDataKeyDown={onDataKeyDown}
           isSelected={isSelected}
           canDrillDown={canDrillDown}
-          clickOpensDetail={clickOpensDetail}
         />
       );
     case "radar":
@@ -2489,7 +2328,6 @@ function ChartRouter(
           onDataClick={onDataClick}
           isSelected={isSelected}
           canDrillDown={canDrillDown}
-          clickOpensDetail={clickOpensDetail}
         />
       );
     default:
@@ -2539,14 +2377,14 @@ function ChartContent(
     canRefreshRoot: boolean;
     onRefreshRoot: () => void;
     onMutationInvalidate: () => void;
-    onMutationRefresh: () => void;
+    onMutationRefresh?: () => void;
   },
 ) {
+  const app = useViewerApp(standaloneApp);
   const [shared, setShared] = useState<DrillDownChannel | null>(null);
   const [hiddenSeries, setHiddenSeries] = useState<string[]>([]);
   // Dernier point ou segment activé : la barre de détail agit sur lui.
   const [detailFocus, setDetailFocus] = useState<ChartFocus | null>(null);
-  const clickIntent = useClickIntent();
   function flashShared(channel: DrillDownChannel) {
     if (channel === "none") return;
     setShared(channel);
@@ -2577,13 +2415,17 @@ function ChartContent(
   const hostCapabilities = fixture ? undefined : app.getHostCapabilities();
   const documentContext: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
+    activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
     toggle: activeContext.toggle,
     toggleReversible: activeContext.toggleReversible,
     reconcileView: activeContext.reconcileView,
     pending: activeContext.pending,
     selection: activeContext.selection,
+    recordPins: activeContext.recordPins,
     toggleGroupMember: activeContext.toggleGroupMember,
     setGroupMembers: activeContext.setGroupMembers,
     addGroupMembers: activeContext.addGroupMembers,
@@ -2595,12 +2437,31 @@ function ChartContent(
     canShareResource: (resource) =>
       canShareActiveContextResource(hostCapabilities, resource),
   };
-  const chartContext = chartContextSelection(
-    data,
-    normalizedHiddenSeries,
-    t("chart.context.visible_label", { title: data.title }),
-    rootKey,
+  const namedSeries = useMemo(() => {
+    const names = chartSeriesNames(data);
+    return new Map(
+      names.length > 1
+        ? names.map((
+          name,
+        ) => [name, chartSeriesContextItem(data, name, rootKey)])
+        : [],
+    );
+  }, [data, rootKey, contextLocale]);
+  const wholeChartLabel = t("chart.context.visible_label", {
+    title: data.title,
+  });
+  const chartContext = useMemo(
+    () =>
+      chartContextSelection(
+        data,
+        normalizedHiddenSeries,
+        wholeChartLabel,
+        rootKey,
+      ),
+    [data, rootKey, hiddenSeriesKey, wholeChartLabel],
   );
+  // The visibility controls are local. A pinned chart keeps the series visible when it was pinned.
+  const pinnedChart = useRef<{ root: string; hidden: string[] } | null>(null);
   const viewerNav = useViewerNav(app, {
     title: data.title,
     kind: "root",
@@ -2615,7 +2476,6 @@ function ChartContent(
   const { list } = viewerNav;
   const [levelError, setLevelError] = useState<string | null>(null);
   const { ask } = viewerNav;
-  useLayoutEffect(() => () => clickIntent.cancelAll(), [clickIntent, rootKey]);
   useLayoutEffect(() => setHiddenSeries([]), [rootKey]);
   useLayoutEffect(() => setDetailFocus(null), [rootKey]);
   useEffect(() => {
@@ -2633,7 +2493,7 @@ function ChartContent(
     }
   }, [rootFreshEvent, rootMutationEvent]);
   // Un point, une barre, une part : le segment exact prime sur le saut plus
-  // général de sa catégorie. Sans saut typé, la sélection reste du contexte.
+  // général de sa catégorie. Le point reste consultable sans saut typé.
   const pointJump = jumpsEnabled &&
       (data._pointJumps || data._seriesPointJumps)
     ? (label: string, series?: string): Jump | null => {
@@ -2653,9 +2513,13 @@ function ChartContent(
   }
 
   useEffect(() => {
+    const saved = pinnedChart.current;
+    const whole = saved?.root === rootKey
+      ? chartContextSelection(data, saved.hidden, wholeChartLabel, rootKey)
+      : chartContext;
     void activeContext.reconcileView(
       rootKey,
-      [chartContext, ...pointIndex.values()],
+      [whole, ...namedSeries.values(), ...pointIndex.values()],
     );
   }, [
     data,
@@ -2670,11 +2534,13 @@ function ChartContent(
     return chartDrillDownMessage(data._drillDown, label, series);
   }
 
-  function isPointSelected(
-    label: string,
-    series?: string,
-    index?: number,
-  ): boolean {
+  function isPointSelected(label: string, series?: string, index?: number) {
+    return detailFocus !== null && pointContext(label, series, index).id ===
+        pointContext(detailFocus.label, detailFocus.series, detailFocus.index)
+          .id;
+  }
+
+  function isPointInContext(label: string, series?: string, index?: number) {
     return activeContext.isSelected(pointContext(label, series, index));
   }
 
@@ -2691,8 +2557,6 @@ function ChartContent(
     );
   }
 
-  const fallbackMessageEnabled = messagesEnabled &&
-    data._drillDown !== undefined;
   const detailCapabilities = { jumpsEnabled, messagesEnabled };
   // Règle unique, partagée avec la barre de détail (voir chart-interactions).
   function pointDetailMode(
@@ -2704,71 +2568,20 @@ function ChartContent(
   function canDrillDownPoint(label: string, series?: string): boolean {
     return pointDetailMode(label, series) !== null;
   }
-  // Pie, donut, treemap sans contexte : le clic ouvre le détail local.
-  function clickOpensDetailPoint(label: string, series?: string): boolean {
-    return chartClickOpensDetail(
-      data.type,
-      activeContext.supported,
-      pointDetailMode(label, series),
-    );
-  }
-  const interactionEnabled = Boolean(
-    pointJump || activeContext.supported || fallbackMessageEnabled,
-  );
-
-  function activatePoint(
-    label: string,
-    series: string | undefined,
-    activation: ChartPointActivation,
-    index?: number,
-  ) {
-    const jump = pointJump?.(label, series) ?? null;
-    const context = pointContext(label, series, index);
+  function openPointDetail(label: string, series?: string, index?: number) {
+    const jump = pointJump?.(label, series);
+    if (jump) {
+      void nav.toggleRootChild(jump, pointContext(label, series, index).id);
+      return;
+    }
     const fallback = pointFallback(label, series);
-    const plan = chartPointActionPlan(
-      activation,
-      jump !== null,
-      activeContext.supported,
-      messagesEnabled,
-    );
-
-    if (plan.updateContext) {
-      void activeContext.toggle(context);
+    if (messagesEnabled && fallback && ask) {
+      void activeContext.runConversation(() => {
+        void ask(fallback).then((sent) => {
+          if (sent) flashShared("message");
+        });
+      }, Promise.resolve(true));
     }
-    if (plan.toggleLevel && jump) {
-      void nav.toggleRootChild(jump, context.id);
-    }
-    if (plan.sendMessage && fallback && ask) {
-      void ask(fallback).then((sent) => {
-        if (sent) flashShared("message");
-      });
-    }
-  }
-
-  function pointIntent(
-    label: string,
-    series?: string,
-    index?: number,
-  ): ClickIntent {
-    const context = pointContext(label, series, index);
-    if (clickOpensDetailPoint(label, series)) {
-      return detailOnClickIntent(
-        context.id,
-        () => activatePoint(label, series, "drilldown", index),
-      );
-    }
-    return {
-      key: context.id,
-      onSingle: () =>
-        activeContext.supported
-          ? activeContext.toggleReversible(context)
-          : undefined,
-      onDouble: () => activatePoint(label, series, "drilldown", index),
-      runConversation: activeContext.runConversation,
-      doublePolicy: pointDetailMode(label, series) === "inline"
-        ? "local" as const
-        : "after-context" as const,
-    };
   }
 
   function focusDetailPoint(
@@ -2784,53 +2597,38 @@ function ChartContent(
     );
   }
 
-  const onDataClick = interactionEnabled
-    ? (
-      label: string,
-      series: string | undefined,
-      activation: ChartPointActivation,
-      clickCount = activation === "context" ? 1 : 2,
-      index?: number,
-    ) => {
-      if (!label) return;
-      focusDetailPoint(label, series, index);
-      if (
-        !shouldHandleChartPointActivation(
-          activation,
-          clickCount,
-          canDrillDownPoint(label, series),
-        )
-      ) return;
-      const intent = pointIntent(label, series, index);
-      if (activation === "context") clickIntent.click(intent, clickCount);
-      else clickIntent.doubleClick(intent);
+  const onDataClick: ChartDataClick = (
+    label,
+    series,
+    activation,
+    _clickCount,
+    index,
+  ) => {
+    if (!label) return;
+    focusDetailPoint(label, series, index);
+    if (activation === "activate") {
+      if (pointDetailMode(label, series) === "inline") {
+        openPointDetail(label, series, index);
+      }
     }
-    : undefined;
-
-  const onDataKeyDown = interactionEnabled
-    ? (
-      label: string,
-      series: string | undefined,
-      event: JSX.TargetedKeyboardEvent<HTMLButtonElement>,
-      index?: number,
-    ) => {
-      focusDetailPoint(label, series, index);
-      clickIntent.keyDown(pointIntent(label, series, index), event);
-    }
-    : undefined;
+  };
+  const onDataKeyDown: ChartDataKeyDown = (label, series, event, index) => {
+    if (event.repeat || (event.key !== " " && event.key !== "Enter")) return;
+    event.preventDefault();
+    focusDetailPoint(label, series, index);
+    if (event.key === " " && activeContext.supported) {
+      void activeContext.toggle(pointContext(label, series, index));
+    } else if (event.key === "Enter") openPointDetail(label, series, index);
+  };
   const chartHandlers = useRef({
     onDataClick,
-    onDataKeyDown,
     isPointSelected,
     canDrillDownPoint,
-    clickOpensDetailPoint,
   });
   chartHandlers.current = {
     onDataClick,
-    onDataKeyDown,
     isPointSelected,
     canDrillDownPoint,
-    clickOpensDetailPoint,
   };
   const stableDataClick = useCallback<ChartDataClick>(
     (...args) => chartHandlers.current.onDataClick?.(...args),
@@ -2840,17 +2638,8 @@ function ChartContent(
     (...args) => chartHandlers.current.isPointSelected(...args),
     [],
   );
-  const stableDataKeyDown = useCallback<ChartDataKeyDown>(
-    (...args) => chartHandlers.current.onDataKeyDown?.(...args),
-    [],
-  );
   const stableCanDrillDown = useCallback<ChartSelectionPredicate>(
     (label, series) => chartHandlers.current.canDrillDownPoint(label, series),
-    [],
-  );
-  const stableClickOpensDetail = useCallback<ChartSelectionPredicate>(
-    (label, series) =>
-      chartHandlers.current.clickOpensDetailPoint(label, series),
     [],
   );
   const detailAction = chartFocusedDetailAction(
@@ -2858,22 +2647,95 @@ function ChartContent(
     detailCapabilities,
     detailFocus,
   );
-  const onWholeChartClick = activeContext.supported
-    ? (event: JSX.TargetedMouseEvent<HTMLDivElement>) => {
-      event.stopPropagation();
-      if (
-        event.detail > 1 || isMacControlClickEcho(event, getBrowserPlatform())
-      ) return;
-      void activeContext.toggle(chartContext);
-    }
+  const focusedItem = detailFocus && chartFocusExists(visibleData, detailFocus)
+    ? pointContext(detailFocus.label, detailFocus.series, detailFocus.index)
     : undefined;
-  const chartSelected = activeContext.isSelected(chartContext);
-  const chartContextActionLabel = t("context.active.toggle", {
-    label: data.title,
+  const visibleMarks = useMemo(() => {
+    const marks = new Map<string, ChartFocus>();
+    const aliases = new Map<string, number[]>();
+    visibleData.labels.forEach((label, index) => {
+      const indices = aliases.get(label);
+      if (indices) indices.push(index);
+      else aliases.set(label, [index]);
+    });
+    for (const group of chartNavigationGroups(visibleData)) {
+      for (const point of group) {
+        marks.set(chartMarkId(point.label, point.series, point.index), point);
+        // Non-Cartesian dots may carry an internal Recharts index.
+        if (point.index === undefined) {
+          const visualIndex = visibleData.labels.indexOf(point.label);
+          if (visualIndex >= 0) {
+            marks.set(
+              chartMarkId(point.label, point.series, visualIndex),
+              point,
+            );
+          }
+        }
+      }
+    }
+    return marks;
+  }, [visibleData]);
+  const gestureRoot = useChartGestures<HTMLDivElement>({
+    selectionMode: activeContext.selectionMode,
+    onExitSelectionMode: activeContext.exitSelectionMode,
+    onActivate(id) {
+      const point = visibleMarks.get(id);
+      if (point) {
+        onDataClick(point.label, point.series, "activate", 1, point.index);
+      } else {
+        const name = [...namedSeries.keys()].find((name) =>
+          JSON.stringify(["series", name]) === id
+        );
+        if (name) {
+          setHiddenSeries((current) =>
+            toggleHiddenChartSeries(data, current, name)
+          );
+        }
+      }
+    },
+    onToggle: activeContext.supported
+      ? (id) => {
+        const point = visibleMarks.get(id);
+        if (point) {
+          void activeContext.toggle(
+            pointContext(point.label, point.series, point.index),
+          );
+        } else if (id === chartContext.id) {
+          if (!activeContext.isSelected(chartContext)) {
+            pinnedChart.current = {
+              root: rootKey,
+              hidden: [...normalizedHiddenSeries],
+            };
+          }
+          void activeContext.toggle(chartContext);
+        } else {
+          const member = [...namedSeries].find(([name]) =>
+            JSON.stringify(["series", name]) === id
+          )?.[1];
+          if (member) void activeContext.toggle(member);
+        }
+      }
+      : undefined,
+    onAdd: activeContext.supported
+      ? (ids) => {
+        const members = ids.flatMap((id) => {
+          const point = visibleMarks.get(id);
+          return point
+            ? [pointContext(point.label, point.series, point.index)]
+            : [];
+        });
+        void activeContext.activateMany(members);
+      }
+      : undefined,
   });
+  const shellRef = useCallback((node: HTMLDivElement | null) => {
+    if (typeof containerRef === "function") containerRef(node);
+    else if (containerRef) containerRef.current = node;
+    gestureRoot(node);
+  }, [containerRef, gestureRoot]);
 
   return (
-    <ViewerShell containerRef={containerRef} style={boundsStyle}>
+    <ViewerShell containerRef={shellRef} style={boundsStyle}>
       {/* En-tête */}
       <header
         class={cx(
@@ -2883,23 +2745,44 @@ function ChartContent(
       >
         <div class="flex min-w-0 items-center justify-between gap-3">
           <div
-            onClick={onWholeChartClick}
             class={cx(
               "flex min-w-0 items-center",
               narrow ? "gap-2.5" : "gap-3",
             )}
           >
-            {narrow
-              ? (
-                <h3 class="truncate font-display font-semibold text-ink text-[--text-card-title]">
-                  {data.title}
-                </h3>
-              )
-              : (
-                <h2 class="truncate font-display font-semibold text-ink text-[--text-title] tracking-title">
-                  {data.title}
-                </h2>
+            <h2
+              class={cx(
+                "truncate font-display font-semibold text-ink",
+                narrow
+                  ? "text-[--text-card-title]"
+                  : "text-[--text-title] tracking-title",
               )}
+            >
+              {activeContext.supported
+                ? (() => {
+                  const chartPinned = activeContext.isSelected(chartContext);
+                  return (
+                    <button
+                      type="button"
+                      class={cx(
+                        "block max-w-full truncate rounded-sm border-0 bg-transparent p-0 text-start",
+                        chartPinned && "ring-1 ring-accent ring-offset-1",
+                      )}
+                      data-visual-item={chartContext.id}
+                      data-visual-no-activate=""
+                      data-visual-pinned={chartPinned ? "true" : undefined}
+                      aria-describedby={chartPinned
+                        ? CONTEXT_PINNED_STATUS_ID
+                        : undefined}
+                      aria-pressed={chartPinned}
+                      aria-keyshortcuts="Shift+Space"
+                    >
+                      {data.title}
+                    </button>
+                  );
+                })()
+                : data.title}
+            </h2>
             {visibleData.subtitle && (
               <span
                 class={cx(
@@ -2954,6 +2837,10 @@ function ChartContent(
             failed={activeContext.failed}
             pending={activeContext.pending}
             evictedLabel={activeContext.evictedLabel}
+            selectionMode={activeContext.selectionMode}
+            onToggleSelectionMode={activeContext.supported
+              ? activeContext.toggleSelectionMode
+              : undefined}
             onRemove={(selection) => activeContext.remove(selection)}
             onClear={() => activeContext.clear()}
           />
@@ -2967,7 +2854,6 @@ function ChartContent(
       <div class="scroll-slim min-h-0 flex-1 overflow-y-auto">
         {/* Zone de rendu du chart */}
         <div
-          onClick={onWholeChartClick}
           class={cx(
             "flex shrink-0 flex-col gap-[10px]",
             narrow ? "px-3 py-[10px]" : "px-4 py-[18px]",
@@ -2987,62 +2873,43 @@ function ChartContent(
             </div>
           )}
           <div class="relative min-h-0 flex-1">
-            {activeContext.supported && (
-              <button
-                data-chart-context-control
-                type="button"
-                aria-pressed={chartSelected}
-                aria-label={chartContextActionLabel}
-                title={chartContextActionLabel}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (
-                    event.detail > 1 ||
-                    isMacControlClickEcho(event, getBrowserPlatform())
-                  ) return;
-                  void activeContext.toggle(chartContext);
-                }}
-                class="pointer-events-none absolute right-1 top-1 z-10 max-w-[calc(100%_-_0.5rem)] truncate rounded-[3px] border border-line bg-surface px-2 py-1 font-mono text-[10px] text-ink opacity-0 shadow-sm transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-              >
-                {chartContextActionLabel}
-              </button>
-            )}
             <div
               data-chart-pointer-surface
-              title={activeContext.supported
-                ? chartContextActionLabel
+              data-visual-selection-surface={activeContext.supported
+                ? ""
                 : undefined}
               class={cx(
-                "h-full rounded-[4px] transition-[outline-color,background-color]",
-                activeContext.supported &&
-                  "cursor-pointer hover:bg-row-hover/20",
-                chartSelected &&
-                  "outline outline-2 outline-offset-1 outline-accent",
+                "h-full select-none",
+                activeContext.supported && "touch-pan-y",
               )}
             >
-              <ChartSelectionContext.Provider
-                value={activeContext.supported ? isPointSelected : undefined}
+              <ChartSelectionModeContext.Provider
+                value={activeContext.selectionMode}
               >
-                <StableChartRouter
-                  data={visibleData}
-                  onDataClick={onDataClick ? stableDataClick : undefined}
-                  onDataKeyDown={onDataKeyDown ? stableDataKeyDown : undefined}
-                  isSelected={activeContext.supported
-                    ? stableIsSelected
-                    : undefined}
-                  canDrillDown={stableCanDrillDown}
-                  clickOpensDetail={stableClickOpensDetail}
-                />
-              </ChartSelectionContext.Provider>
+                <ChartBasketContext.Provider
+                  value={activeContext.supported ? isPointInContext : undefined}
+                >
+                  <ChartSelectionContext.Provider
+                    value={isPointSelected}
+                  >
+                    <StableChartRouter
+                      data={visibleData}
+                      onDataClick={stableDataClick}
+                      isSelected={stableIsSelected}
+                      canDrillDown={stableCanDrillDown}
+                    />
+                  </ChartSelectionContext.Provider>
+                </ChartBasketContext.Provider>
+              </ChartSelectionModeContext.Provider>
             </div>
             <ChartKeyboardNavigator
               data={visibleData}
+              focus={detailFocus}
               onActivate={onDataClick}
               onKeyActivate={onDataKeyDown}
-              contextEnabled={activeContext.supported}
               canDrillDown={canDrillDownPoint}
-              clickOpensDetail={clickOpensDetailPoint}
-              isSelected={activeContext.supported ? isPointSelected : undefined}
+              canShare={activeContext.supported}
+              isSelected={isPointSelected}
               isExpanded={pointExpansionState}
             />
           </div>
@@ -3053,10 +2920,11 @@ function ChartContent(
           )}
           <ChartLegend
             items={legendItems(data, normalizedHiddenSeries)}
-            onToggle={(series) =>
-              setHiddenSeries((current) =>
-                toggleHiddenChartSeries(data, current, series)
-              )}
+            canShareSeries={activeContext.supported}
+            isSeriesSelected={(name) => {
+              const item = namedSeries.get(name);
+              return item !== undefined && activeContext.isSelected(item);
+            }}
           />
           {shared && (
             <span class="font-mono text-[10.5px] text-ink-faint">
@@ -3065,24 +2933,43 @@ function ChartContent(
           )}
         </div>
 
-        {detailAction && (
-          <ChartDetailBar
-            action={detailAction}
-            expanded={pointExpansionState(
-              detailAction.label,
-              detailAction.series,
-              detailAction.index,
-            )}
-            narrow={narrow}
-            onToggle={() =>
-              clickIntent.activateDetail(
-                pointIntent(
-                  detailAction.label,
-                  detailAction.series,
-                  detailAction.index,
-                ),
+        {focusedItem && (
+          <div
+            class="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft px-3 py-1.5"
+            data-chart-inspected
+          >
+            <span class="min-w-0 break-words text-cell text-ink">
+              {focusedItem.label}
+              {focusedItem.value && ` · ${focusedItem.value}`}
+            </span>
+            <div class="ml-auto flex shrink-0 items-center gap-1">
+              {activeContext.supported && (
+                <ContextToggleButton
+                  compact
+                  label={focusedItem.label}
+                  pinned={activeContext.isSelected(focusedItem)}
+                  onToggle={() => void activeContext.toggle(focusedItem)}
+                />
               )}
-          />
+              {detailAction && (
+                <ChartDetailBar
+                  action={detailAction}
+                  expanded={pointExpansionState(
+                    detailAction.label,
+                    detailAction.series,
+                    detailAction.index,
+                  )}
+                  narrow={narrow}
+                  onToggle={() =>
+                    openPointDetail(
+                      detailAction.label,
+                      detailAction.series,
+                      detailAction.index,
+                    )}
+                />
+              )}
+            </div>
+          </div>
         )}
 
         {!isRoot && (
@@ -3125,6 +3012,7 @@ function ChartContent(
 }
 
 export function ChartViewer() {
+  const app = useViewerApp(standaloneApp);
   const t = useT();
   const fixture = isFixtureMode();
   const [data, setData] = useState<ChartData | null>(
@@ -3132,17 +3020,13 @@ export function ChartViewer() {
   );
   const [loading, setLoading] = useState(!fixture);
   const [connectFailed, setConnectFailed] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [rootFreshEvent, setRootFreshEvent] = useState(0);
   const [rootMutationEvent, setRootMutationEvent] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const dataRef = useRef<ChartData | null>(
     fixture ? fixtureFromSearch() : null,
   );
-  const refreshRequestRef = useRef<UiRefreshRequestData | null>(null);
-  const refreshSequenceRef = useRef(createUiRefreshSequence());
   const rootEventRef = useRef(0);
-  const lastRefreshStartedAtRef = useRef(0);
 
   const { ref: containerRef, layout, boundsStyle } = useViewerLayout<
     HTMLDivElement
@@ -3150,17 +3034,14 @@ export function ChartViewer() {
 
   function hydrateData(nextData: ChartData) {
     dataRef.current = nextData;
-    refreshRequestRef.current = resolveUiRefreshRequest(
-      nextData,
-      refreshRequestRef.current,
-    );
     setData(nextData);
     setRootFreshEvent(++rootEventRef.current);
   }
 
-  function consumeToolResult(result: ToolResultPayload): boolean {
+  /** The applied payload, or `null` when the result holds none. */
+  function consumeToolResult(result: ToolResultPayload): ChartData | null {
     const text = extractToolResultText(result);
-    if (!text) return false;
+    if (!text) return null;
 
     try {
       const parsed = JSON.parse(text) as ChartData;
@@ -3169,107 +3050,29 @@ export function ChartViewer() {
       hydrateData(parsed);
       setError(null);
       setLoading(false);
-      return true;
+      return parsed;
     } catch (cause) {
       console.error("Parse error:", cause);
       setError(t("chart.error.parse_failed"));
       setLoading(false);
-      return false;
+      return null;
     }
   }
 
-  async function requestRefresh(
-    options: { ignoreInterval?: boolean; force?: boolean } = {},
-  ) {
-    if (fixture) return false;
-    const request = resolveUiRefreshRequest(
-      dataRef.current,
-      refreshRequestRef.current,
-    );
-    if (
-      !request ||
-      !canCallViewerTool(
-        app.getHostCapabilities()?.serverTools,
-        readAvailableTools(dataRef.current),
-        request.toolName,
-      )
-    ) {
-      return false;
-    }
-
-    const sequence = refreshSequenceRef.current;
-    if (sequence.inFlight !== null) {
-      if (options.force) {
-        refreshSequenceRef.current = beginUiRefresh(sequence, {
-          force: true,
-        }).state;
-      }
-      return false;
-    }
-    const forced = Boolean(options.force || sequence.pendingForced);
-    if (
-      !canRequestUiRefresh({
-        request,
-        visibilityState: typeof document === "undefined"
-          ? "visible"
-          : document.visibilityState,
-        refreshInFlight: false,
-        now: Date.now(),
-        lastRefreshStartedAt: lastRefreshStartedAtRef.current,
-        minIntervalMs: CHART_REFRESH_INTERVAL_MS,
-      }, { ignoreInterval: options.ignoreInterval || forced })
-    ) {
-      return false;
-    }
-
-    const started = beginUiRefresh(sequence, { force: forced });
-    if (started.generation === null) return false;
-    refreshSequenceRef.current = started.state;
-    lastRefreshStartedAtRef.current = Date.now();
-    setRefreshing(true);
-
-    let result: ToolResultPayload | null = null;
-    let failure: { cause: unknown } | null = null;
-    try {
-      result = await app.callServerTool({
-        name: request.toolName,
-        arguments: request.arguments,
-      }, { timeout: TOOL_CALL_TIMEOUT_MS });
-    } catch (cause) {
-      failure = { cause };
-    }
-
-    const completed = completeUiRefresh(
-      refreshSequenceRef.current,
-      started.generation,
-    );
-    refreshSequenceRef.current = completed.state;
-    let succeeded = false;
-    if (completed.accept) {
-      if (failure) {
-        setError(normalizeUiRefreshFailureMessage(failure.cause));
-      } else if (result?.isError) {
-        setError(t("common.error.refresh_failed"));
-      } else if (result && consumeToolResult(result)) {
-        succeeded = true;
-      } else {
-        setError(t("common.error.refresh_no_data"));
-      }
-    }
-    setRefreshing(false);
-    if (completed.runPending) {
-      void requestRefresh({ ignoreInterval: true, force: true });
-    }
-    return succeeded;
-  }
+  const refresher = useViewerRefresh({
+    app,
+    acceptedTools: CHART_REFRESH_TOOLS,
+    availableTools: () => readAvailableTools(dataRef.current),
+    onResult: consumeToolResult,
+    onError: setError,
+    timeoutMs: TOOL_CALL_TIMEOUT_MS,
+    enabled: !fixture,
+  });
 
   useEffect(() => {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
-      refreshSequenceRef.current = invalidateUiRefresh(
-        refreshSequenceRef.current,
-      );
-      consumeToolResult(result);
+      refresher.hostResult(consumeToolResult(result), result);
     };
 
     app.ontoolinputpartial = () => {
@@ -3281,27 +3084,6 @@ export function ChartViewer() {
     app.connect().then(() => bindHostContext(app)).catch(() =>
       setConnectFailed(true)
     );
-  }, [fixture]);
-
-  useEffect(() => {
-    if (fixture) return;
-    function handleWindowFocus() {
-      void requestRefresh({ ignoreInterval: true });
-    }
-
-    function handleVisibilityChange() {
-      if (document.visibilityState === "visible") {
-        void requestRefresh({ ignoreInterval: true });
-      }
-    }
-
-    window.addEventListener("focus", handleWindowFocus);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-
-    return () => {
-      window.removeEventListener("focus", handleWindowFocus);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
   }, [fixture]);
 
   if (connectFailed && !data) {
@@ -3330,16 +3112,8 @@ export function ChartViewer() {
     );
   }
 
-  const rootRefreshRequest = resolveUiRefreshRequest(
-    data,
-    refreshRequestRef.current,
-  );
-  const canRefreshRoot = Boolean(
-    !fixture &&
-      rootRefreshRequest &&
-      app.getHostCapabilities()?.serverTools &&
-      readAvailableTools(data)?.includes(rootRefreshRequest.toolName),
-  );
+  const rootRefreshRequest = refresher.target;
+  const canRefreshRoot = refresher.canRefresh;
 
   return (
     <ChartContent
@@ -3348,24 +3122,19 @@ export function ChartViewer() {
       layout={layout}
       containerRef={containerRef}
       boundsStyle={boundsStyle}
-      refreshing={refreshing}
+      refreshing={refresher.refreshing}
       rootRefreshRequest={rootRefreshRequest}
       rootFreshEvent={rootFreshEvent}
       rootMutationEvent={rootMutationEvent}
       canRefreshRoot={canRefreshRoot}
-      onRefreshRoot={() =>
-        void requestRefresh({ ignoreInterval: true, force: true })}
+      onRefreshRoot={() => void refresher.manual()}
       onMutationInvalidate={() => {
         setRootMutationEvent(++rootEventRef.current);
-        refreshSequenceRef.current = invalidateUiRefresh(
-          refreshSequenceRef.current,
-        );
+        refresher.invalidate();
       }}
-      onMutationRefresh={() => {
-        if (canRefreshRoot) {
-          void requestRefresh({ ignoreInterval: true, force: true });
-        }
-      }}
+      onMutationRefresh={canRefreshRoot
+        ? () => void refresher.afterWrite()
+        : undefined}
     />
   );
 }

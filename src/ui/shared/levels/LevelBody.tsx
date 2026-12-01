@@ -4,6 +4,7 @@
  * tout ce qu'on y a empilé.
  */
 
+import { DisclosureChevron } from "@mcpview/components/preact/controls";
 import type { App } from "@modelcontextprotocol/ext-apps";
 import type { ComponentChildren } from "preact";
 import { useEffect } from "preact/hooks";
@@ -79,6 +80,7 @@ export function LevelBody(
     onMutated,
     onDocumentChanged,
     onMutationInvalidate,
+    onMutationHold,
     onMutationRefresh,
     context,
     children,
@@ -100,6 +102,8 @@ export function LevelBody(
     onDocumentChanged?: (event: DocumentChangeEvent) => void;
     /** Invalider puis relire la racine autour d'une mutation de liste. */
     onMutationInvalidate?: () => void;
+    /** Bloque toute lecture racine pendant une relecture différée ; rend la libération. */
+    onMutationHold?: () => () => void;
     onMutationRefresh?: () => void;
     context?: DocumentContextController;
     contextView?: string;
@@ -168,6 +172,7 @@ export function LevelBody(
       onMutated={onMutated}
       onDocumentChanged={onDocumentChanged}
       onMutationInvalidate={onMutationInvalidate}
+      onMutationHold={onMutationHold}
       onMutationRefresh={onMutationRefresh}
       context={context}
       contextView={level.title}
@@ -237,12 +242,8 @@ function ChartLevel({
     )
   );
   const contextEnabled = Boolean(context?.supported);
-  const caption = contextEnabled && detailEnabled
-    ? t("chart.tooltip.click_action_context")
-    : contextEnabled
-    ? t("chart.tooltip.click_action_context_only")
-    : detailEnabled
-    ? t("chart.tooltip.click_action_fallback")
+  const caption = detailEnabled
+    ? t("interaction.detail.button_hint")
     : undefined;
 
   return (
@@ -251,9 +252,8 @@ function ChartLevel({
       narrow={layout !== "wide"}
       caption={caption}
       contextEnabled={contextEnabled}
-      pointKey={(labelIndex, seriesIndex) =>
-        itemAt(labelIndex, seriesIndex)?.id ??
-          `${chartId}:point:${labelIndex}:${seriesIndex}`}
+      selectionMode={context?.selectionMode}
+      onExitSelectionMode={context?.exitSelectionMode}
       isPointSelected={contextEnabled
         ? (labelIndex, seriesIndex) => {
           const item = itemAt(labelIndex, seriesIndex);
@@ -265,7 +265,16 @@ function ChartLevel({
       onPointContext={contextEnabled
         ? (labelIndex, seriesIndex) => {
           const item = itemAt(labelIndex, seriesIndex);
-          return item ? context!.toggleReversible(item) : undefined;
+          if (item) void context!.toggle(item);
+        }
+        : undefined}
+      onPointRange={contextEnabled
+        ? (points) => {
+          const items = points.flatMap(([labelIndex, seriesIndex]) => {
+            const item = itemAt(labelIndex, seriesIndex);
+            return item ? [item] : [];
+          });
+          void context!.activateMany(items);
         }
         : undefined}
       onPointDetail={detailEnabled
@@ -404,7 +413,7 @@ function RecordDocumentLevel({
     : undefined;
   const contextTarget: ContextInteractionTarget | undefined = context?.supported
     ? {
-      label: t("context.active.toggle", { label: contextItem.label }),
+      label: contextItem.label,
       selected: context.isSelected(contextItem),
       onActivate: () => void context.toggle(contextItem),
     }
@@ -439,8 +448,8 @@ function RecordDocumentLevel({
             class="min-h-8 px-2.5 py-1 text-chip"
             onClick={() => onJump?.(jump)}
           >
+            <DisclosureChevron expanded={false} />
             {jump.label}
-            <span aria-hidden="true">›</span>
           </Button>
         ))}
         {rowAsks.map((ask) => (
@@ -472,10 +481,11 @@ function RecordDocumentLevel({
     );
     return item
       ? {
-        label: t("context.active.toggle", { label: item.label }),
+        label: item.label,
+        item,
         detailLabel: item.label,
         selected: context.isSelected(item),
-        onActivate: () => context.toggleReversible(item),
+        onActivate: () => void context.toggle(item),
       }
       : undefined;
   };
@@ -497,9 +507,15 @@ function RecordDocumentLevel({
         )
         : undefined}
       actions={actions}
+      contextSupported={Boolean(context?.supported)}
+      selectionMode={context?.selectionMode}
+      onExitSelectionMode={context?.exitSelectionMode}
       contextTarget={contextTarget}
       renderChildRowActions={renderChildRowActions}
       renderChildRowContextTarget={renderChildRowContextTarget}
+      onAddChildRowContext={context?.supported
+        ? context.activateMany
+        : undefined}
       childRowActionsPlacement="visible"
     />
   );

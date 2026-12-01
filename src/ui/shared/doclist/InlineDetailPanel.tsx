@@ -3,12 +3,18 @@
  * Détail de document réutilisable en inspecteur ou en accordéon de ligne.
  */
 
+import { DisclosureChevron } from "@mcpview/components/preact/controls";
 import type { App } from "@modelcontextprotocol/ext-apps";
 import type { ComponentChildren } from "preact";
-import { useEffect, useLayoutEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ConfirmSheet, useConfirm } from "~/shared/confirm";
+import { usePollPause } from "~/shared/usePolledRead";
 import { AttachmentsSection } from "~/shared/document/AttachmentsSection.tsx";
 import { documentCapabilities } from "~/shared/document/capabilities.ts";
+import {
+  documentModifiedOf,
+  withExpectedModified,
+} from "~/shared/document/expected-modified.ts";
 import type {
   ContextInteractionTarget,
   DocumentContextController,
@@ -212,6 +218,10 @@ function InlineDocument({
   const t = useT();
   const confirm = useConfirm();
   const [actLoading, setActLoading] = useState<LifecycleAction | null>(null);
+  /** One submit or cancel at a time, whatever the render the click met. */
+  const actInFlightRef = useRef(false);
+  // Nothing is read again while a submit or a cancel is under way.
+  usePollPause(actLoading !== null);
   const [actFeedback, setActFeedback] = useState<LifecycleFeedback | null>(
     null,
   );
@@ -326,17 +336,25 @@ function InlineDocument({
     }
   }, [confirm.pending, lifecycle.submit, lifecycle.cancel, confirmSnapshot]);
 
-  async function act(action: LifecycleAction) {
+  /**
+   * `expectedModified` is the `modified` of the document the user was looking
+   * at when the confirmation opened, not of whatever is held by now.
+   */
+  async function act(action: LifecycleAction, expectedModified: string | null) {
     if (fixture) return;
     const allowed = action === "submit"
       ? capabilities.canSubmit
       : capabilities.canCancel;
-    if (!allowed) return;
+    if (!allowed || actInFlightRef.current) return;
+    actInFlightRef.current = true;
     setActLoading(action);
     setActFeedback(null);
     const outcome = await onAction(
       action === "submit" ? "erpnext_doc_submit" : "erpnext_doc_cancel",
-      { doctype: envelope.doctype, name: envelope.name },
+      withExpectedModified(
+        { doctype: envelope.doctype, name: envelope.name },
+        expectedModified,
+      ),
     );
     setActFeedback(
       lifecycleOutcomeFeedback(
@@ -349,6 +367,7 @@ function InlineDocument({
         t,
       ),
     );
+    actInFlightRef.current = false;
     setActLoading(null);
   }
 
@@ -380,7 +399,9 @@ function InlineDocument({
                 documentSnapshot: confirmSnapshot,
                 amount: action === "submit" ? submitAmount : undefined,
                 translate: t,
-                onConfirm: () => void act(action),
+                onConfirm: (
+                  (seen) => () => void act(action, seen)
+                )(documentModifiedOf(envelope.document)),
               }),
             )}
         />
@@ -467,8 +488,8 @@ function InlineDocument({
               class="min-h-8 px-2.5 py-1 text-chip"
               onClick={() => onJump?.(jump)}
             >
+              <DisclosureChevron expanded={false} />
               {jump.label}
-              <span aria-hidden="true">›</span>
             </Button>
           ))}
           {rowAsks.map((ask) => (
@@ -488,9 +509,25 @@ function InlineDocument({
     : undefined;
   const contextTarget: ContextInteractionTarget | undefined = context?.supported
     ? {
-      label: t("context.active.toggle", { label: contextItem.label }),
+      label: contextItem.label,
       selected: context.isSelected(contextItem),
       onActivate: () => void context.toggle(contextItem),
+    }
+    : undefined;
+  const renderChildRowDetailTarget = embedded && onJump
+    ? (
+      table: (typeof model.childTables)[number],
+      row: typeof table.rows[number],
+      rowIndex: number,
+    ): ContextInteractionTarget | undefined => {
+      const { rowJumps } = childRowInteraction(table, row, rowIndex);
+      if (rowJumps.length !== 1) return undefined;
+      const [jump] = rowJumps;
+      return {
+        label: jump.label,
+        clickAction: "detail",
+        onActivate: () => onJump(jump),
+      };
     }
     : undefined;
   const renderChildRowContextTarget = embedded
@@ -502,10 +539,11 @@ function InlineDocument({
       const { item } = childRowInteraction(table, row, rowIndex);
       return item && context?.supported
         ? {
-          label: t("context.active.toggle", { label: item.label }),
+          label: item.label,
           detailLabel: item.label,
+          item,
           selected: context.isSelected(item),
-          onActivate: () => context.toggleReversible(item),
+          onActivate: () => void context.toggle(item),
         }
         : undefined;
     }
@@ -531,11 +569,18 @@ function InlineDocument({
           )
           : undefined}
         actions={actions}
+        contextSupported={Boolean(context?.supported)}
+        selectionMode={context?.selectionMode}
+        onExitSelectionMode={context?.exitSelectionMode}
         scrollMode={embedded ? "flow" : "contained"}
         renderChildRowActions={renderChildRowActions}
         childRowActionsPlacement={embedded ? "visible" : "disclosure"}
         contextTarget={contextTarget}
         renderChildRowContextTarget={renderChildRowContextTarget}
+        onAddChildRowContext={context?.supported
+          ? context.activateMany
+          : undefined}
+        renderChildRowDetailTarget={renderChildRowDetailTarget}
         childRowsExpandable={!embedded}
         class={embedded ? "border-y border-accent/45" : "h-full"}
       />

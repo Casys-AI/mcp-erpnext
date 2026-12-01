@@ -13,6 +13,7 @@
  */
 
 import { useState } from "preact/hooks";
+import { usePollPause } from "./usePolledRead";
 import {
   confirmPending,
   type ConfirmSnapshot,
@@ -36,6 +37,8 @@ export interface ConfirmState {
 
 export function useConfirm(): ConfirmState {
   const [pending, setPending] = useState<ConfirmSnapshot>(null);
+  // Nothing is read again while a question waits for its answer.
+  usePollPause(pending !== null);
   return {
     pending,
     request: (next) => setPending((current) => requestConfirm(current, next)),

@@ -1,44 +1,64 @@
-import { assert, assertStringIncludes } from "@std/assert";
-import { ACTIVE_CONTEXT_INSTRUCTIONS } from "./server-instructions.ts";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  ACTIVE_CONTEXT_INSTRUCTIONS,
+  CODE_MODE_INSTRUCTIONS,
+  serverInstructions,
+} from "./server-instructions.ts";
 import {
   ACTIVE_CONTEXT_SCHEMA,
   ACTIVE_CONTEXT_VERSION,
 } from "./ui/shared/active-context.ts";
 
-Deno.test("server instructions describe active context in under 900 characters", () => {
-  assertStringIncludes(ACTIVE_CONTEXT_INSTRUCTIONS, ACTIVE_CONTEXT_SCHEMA);
+for (
+  const [label, text] of [
+    ["standard", ACTIVE_CONTEXT_INSTRUCTIONS],
+    ["code-mode", CODE_MODE_INSTRUCTIONS],
+  ] as const
+) {
+  Deno.test(`${label} server instructions describe active context in under 900 characters`, () => {
+    assertStringIncludes(text, ACTIVE_CONTEXT_SCHEMA);
+    assertStringIncludes(text, `version ${ACTIVE_CONTEXT_VERSION}`);
+    assertStringIncludes(text, "{id, view, label, value?, fields?, query?}");
+    assertStringIncludes(text, "version 3");
+    assertStringIncludes(text, "compact record");
+    assertStringIncludes(text, "query.tool");
+    assertStringIncludes(text, "query.args");
+    assertStringIncludes(text, "truncated: true");
+    assertStringIncludes(text, "includedCount");
+    assertStringIncludes(text, "record:<doctype>:<name>");
+    assertStringIncludes(text, "name argument");
+    assertStringIncludes(text, "*_get");
+    assertStringIncludes(text, "erpnext_doc_get");
+    assert(text.length < 900);
+  });
+}
+
+Deno.test("serverInstructions switches cleanly between standard and code-mode", () => {
+  assertEquals(serverInstructions("standard"), ACTIVE_CONTEXT_INSTRUCTIONS);
+  assertEquals(serverInstructions("code-mode"), CODE_MODE_INSTRUCTIONS);
+  assert(!ACTIVE_CONTEXT_INSTRUCTIONS.includes("Use execute for ERPNext"));
   assertStringIncludes(
     ACTIVE_CONTEXT_INSTRUCTIONS,
-    `version ${ACTIVE_CONTEXT_VERSION}`,
+    "call query.tool with query.args",
   );
+  assertStringIncludes(CODE_MODE_INSTRUCTIONS, "Use execute for ERPNext");
   assertStringIncludes(
-    ACTIVE_CONTEXT_INSTRUCTIONS,
-    "{id, view, label, value?, fields?, query?}",
+    CODE_MODE_INSTRUCTIONS,
+    "erp.call(query.tool, query.args)",
   );
-  assertStringIncludes(ACTIVE_CONTEXT_INSTRUCTIONS, "version 3");
-  assertStringIncludes(ACTIVE_CONTEXT_INSTRUCTIONS, "compact record");
-  assertStringIncludes(ACTIVE_CONTEXT_INSTRUCTIONS, "query.tool");
-  assertStringIncludes(ACTIVE_CONTEXT_INSTRUCTIONS, "query.args");
-  assertStringIncludes(ACTIVE_CONTEXT_INSTRUCTIONS, "truncated: true");
-  assertStringIncludes(ACTIVE_CONTEXT_INSTRUCTIONS, "includedCount");
-  assertStringIncludes(ACTIVE_CONTEXT_INSTRUCTIONS, "record:<doctype>:<name>");
-  assertStringIncludes(ACTIVE_CONTEXT_INSTRUCTIONS, "name argument");
-  assertStringIncludes(ACTIVE_CONTEXT_INSTRUCTIONS, "*_get");
-  assertStringIncludes(ACTIVE_CONTEXT_INSTRUCTIONS, "erpnext_doc_get");
-  assert(ACTIVE_CONTEXT_INSTRUCTIONS.length < 900);
 });
 
-Deno.test("server.ts passes active context instructions to McpApp", async () => {
+Deno.test("server.ts passes mode-selected instructions to McpApp", async () => {
   // Le bootstrap démarre le serveur à l'import ; son câblage est vérifié à la source.
   const source = await Deno.readTextFile(
     new URL("../server.ts", import.meta.url),
   );
   assert(
-    /import\s*\{\s*ACTIVE_CONTEXT_INSTRUCTIONS\s*\}\s*from\s*"\.\/src\/server-instructions\.ts"/
+    /import\s*\{\s*serverInstructions\s*\}\s*from\s*"\.\/src\/server-instructions\.ts"/
       .test(source),
   );
   assert(
-    /new McpApp\(\{[^}]*instructions:\s*ACTIVE_CONTEXT_INSTRUCTIONS\s*[,}]/s
+    /new McpApp\(\{[^}]*instructions:\s*serverInstructions\(serverMode\.mode\)\s*[,}]/s
       .test(source),
   );
 });

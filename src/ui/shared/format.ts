@@ -148,6 +148,40 @@ export function formatDate(value: unknown): string {
   });
 }
 
+/**
+ * Date ISO (`2026-12-04`) vers mois + jour courts selon la locale courante
+ * (« 4 déc. », « Dec 4 »), sans décalage horaire UTC.
+ */
+export function formatShortDate(value: unknown): string {
+  if (typeof value !== "string" || value.trim() === "") return DASH;
+  const trimmed = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|[\sT])/.exec(trimmed);
+  if (match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const d = new Date(Date.UTC(year, month - 1, day));
+    if (
+      d.getUTCFullYear() === year &&
+      d.getUTCMonth() === month - 1 &&
+      d.getUTCDate() === day
+    ) {
+      return new Intl.DateTimeFormat(currentLocale(), {
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      }).format(d);
+    }
+    return trimmed;
+  }
+  const d = new Date(trimmed);
+  if (Number.isNaN(d.getTime())) return trimmed;
+  return new Intl.DateTimeFormat(currentLocale(), {
+    month: "short",
+    day: "numeric",
+  }).format(d);
+}
+
 /** Taille de fichier lisible, en unités de 1024. */
 export function formatBytes(value: unknown): string {
   const n = toNumber(value);

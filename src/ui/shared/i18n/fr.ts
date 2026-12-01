@@ -11,6 +11,31 @@ export const fr: Record<string, string> = {
   "common.refreshing": "Rafraîchissement…",
   "common.refresh": "Rafraîchir",
   "common.close": "Fermer",
+  "code_mode.confirm_change": "Confirmer la modification dans ERPNext",
+  "code_mode.approve": "Approuver",
+  "code_mode.waiting": "En attente de la réponse d’ERPNext…",
+  "code_mode.applied_before": "Déjà appliqué dans ce programme :",
+  "code_mode.failed_before": "Envoyé mais en échec, peut-être en partie :",
+  "code_mode.rejected_before": "Rejeté, jamais envoyé à ERPNext :",
+  "code_mode.snippet_updated": "Snippet mis à jour",
+  "code_mode.move_panel": "Déplacer {name}",
+  "code_mode.layout_pending":
+    "Préparation de la disposition pour le prochain message…",
+  "code_mode.layout_failed":
+    "Impossible de joindre la nouvelle disposition à la conversation.",
+  "code_mode.layout_local":
+    "Dans cet hôte, les changements de disposition restent dans cette vue.",
+  "code_mode.layout_restore_failed":
+    "Impossible de rétablir la disposition enregistrée. La disposition par défaut est affichée.",
+  "code_mode.snippet_saved": "Snippet enregistré",
+  "code_mode.snippet_library": "Mes snippets",
+  "code_mode.snippet_view": "Voir le script",
+  "code_mode.snippet_view_named": "Voir le script de {name}",
+  "code_mode.snippet_search": "Rechercher par nom ou description",
+  "code_mode.snippet_no_match": "Aucun snippet ne correspond à la recherche.",
+  "code_mode.snippet_empty": "Aucun snippet enregistré.",
+  "code_mode.snippet_failed":
+    "Impossible de traiter la demande concernant le snippet.",
   "common.cancel": "Annuler",
   "common.submit": "Soumettre",
   "common.back": "Retour",
@@ -51,6 +76,8 @@ export const fr: Record<string, string> = {
   "document.json": "JSON brut du document",
   "document.action.refresh_pending":
     "Modification enregistrée — le rafraîchissement reste en attente",
+  "document.action.changed":
+    "Le document a changé depuis son affichage — rien n'a été envoyé. Vérifiez les valeurs actuelles, puis recommencez.",
   "document.company.general": "Identité de la société",
   "document.company.advanced": "Paramètres avancés",
   "document.company.field.company_name": "Nom",
@@ -231,10 +258,6 @@ export const fr: Record<string, string> = {
   "kpi.coverage.omitted":
     "Autres couples article/entrepôt non affichés : {count}",
   "kpi.coverage.unknown": "Couverture indisponible",
-  "kpi.drilldown.title_message":
-    "Double-clic ou Entrée pour demander dans la conversation",
-  "kpi.drilldown.title_context":
-    "Clic ou Espace pour ajouter ou retirer du contexte · double-clic ou Entrée pour le détail",
   // ── /kpi-viewer ───────────────────────────────────────────────────────────
 
   // ── invoice-viewer ────────────────────────────────────────────────────────
@@ -346,6 +369,11 @@ export const fr: Record<string, string> = {
   "drill.sent": "Envoyé à la conversation",
   "message.sending": "Envoi…",
   "message.send_error": "Envoi à la conversation impossible",
+  "context.active.partly_shared": "partagé en partie ({shared} sur {total})",
+  "context.active.details_shared": "détails partagés",
+  "context.active.rows_selected": "{count} lignes · {doctype}",
+  "context.active.truncated_selection":
+    "{included} premiers sur {total} sélectionnés",
   "context.active.label": "Contexte",
   "context.active.items": "Sélections du contexte actif",
   "context.active.attachment":
@@ -353,13 +381,18 @@ export const fr: Record<string, string> = {
   "context.active.select": "Ajouter {label} au contexte actif",
   "context.active.clear": "Retirer {label} du contexte actif",
   "context.active.clear_all": "Tout effacer",
+  "context.active.pinned_status": "Dans le contexte actif",
+  "context.active.select_mode": "Sélectionner",
+  "context.active.select_done": "Terminer",
+  "context.active.select_mode_hint":
+    "Sélectionner des éléments pour le contexte (ou Cmd/Ctrl+clic)",
   "context.active.error": "Contexte non mis à jour",
   "context.active.pending": "Mise à jour du contexte…",
   "context.active.evicted": "8 max · {label} retiré",
   "interaction.detail.open": "Ouvrir le détail de {label}",
   "interaction.detail.close": "Fermer le détail de {label}",
-  "interaction.detail.open_hint": "Détail · double-clic",
-  "interaction.detail.close_hint": "Fermer · double-clic",
+  "interaction.detail.open_hint": "Détail",
+  "interaction.detail.close_hint": "Fermer",
   // ── détail sans double-clic : boutons visibles (tactile) ──
   "interaction.detail.button_hint": "Détail",
   "interaction.detail.ask": "Demander le détail de {label}",
@@ -367,27 +400,8 @@ export const fr: Record<string, string> = {
   "chart.detail_bar.open": "Ouvrir le détail : {label}",
   "chart.detail_bar.close": "Fermer le détail : {label}",
   "chart.detail_bar.ask": "Demander le détail : {label}",
-  "document.row.open_actions":
-    "Clic ou Espace pour ajouter ou retirer {label} du contexte · double-clic ou Entrée pour afficher ses actions",
-  "document.row.close_actions":
-    "Clic ou Espace pour ajouter ou retirer {label} du contexte · double-clic ou Entrée pour fermer ses actions",
-  "document.row.open_actions_only":
-    "Double-clic ou Entrée pour afficher les actions de {label}",
-  "document.row.close_actions_only":
-    "Double-clic ou Entrée pour fermer les actions de {label}",
-  "document.row.open_detail":
-    "Clic ou Espace pour ajouter ou retirer {label} du contexte · double-clic ou Entrée pour ouvrir son détail",
-  "document.row.close_detail":
-    "Clic ou Espace pour ajouter ou retirer {label} du contexte · double-clic ou Entrée pour fermer son détail",
-  "document.row.open_detail_only":
-    "Double-clic ou Entrée pour ouvrir le détail de {label}",
-  "document.row.close_detail_only":
-    "Double-clic ou Entrée pour fermer le détail de {label}",
-  "chart.tooltip.click_action_context":
-    "clic : ajouter/retirer du contexte · 2× détail",
-  "chart.tooltip.click_action_context_only":
-    "clic : ajouter/retirer du contexte",
-  "chart.tooltip.click_action_fallback": "2× détail",
+  "document.row.open_follow": "Ouvrir la fiche de {label}",
+  "chart.tooltip.click_action_fallback": "clic : détail",
   "chart.tooltip.click_action_detail": "clic : détail",
   // ── pile de navigation (fil, niveaux, sauts) ──
   "nav.back": "Retour",

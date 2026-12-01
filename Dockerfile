@@ -11,6 +11,8 @@ COPY src/ui/ ./
 # be copied here, or the UI build cannot resolve it. Guarded by
 # src/ui/dockerfile_test.ts.
 COPY src/buy/ /app/src/buy/
+COPY src/code-mode/ /app/src/code-mode/
+COPY src/tools/ /app/src/tools/
 RUN node build-all.mjs
 
 # ── Stage 2: runtime ────────────────────────────────────────────────────────
@@ -21,7 +23,9 @@ COPY . .
 COPY --from=ui-builder /app/src/ui/dist ./src/ui/dist
 
 # Pre-cache all dependencies so startup is fast
-RUN deno cache --allow-import server.ts
+# The sandbox worker is started with `new Worker(new URL(...))`, so it is not in
+# server.ts's static import graph: cache it as a second entry point.
+RUN deno cache --allow-import server.ts src/code-mode/sandbox-worker.ts
 
 EXPOSE 7654
 

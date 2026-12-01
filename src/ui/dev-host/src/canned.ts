@@ -124,6 +124,12 @@ export function withDevViewerTools(
 
 type Row = Record<string, unknown>;
 
+/**
+ * The `modified` every canned document carries: the viewers send it back as
+ * `expected_modified` with a submit or a cancel, so none may lack it.
+ */
+const DEV_MODIFIED = "2026-08-24 16:42:00";
+
 export const DEV_DOCUMENT_DOCTYPE = "BOM";
 export const DEV_DOCUMENT_NAME = "BOM-2026-00042";
 export const DEV_INVOICE_DOCTYPE = "Sales Invoice";
@@ -199,7 +205,7 @@ export const DEV_DOCUMENT_FIXTURE = {
     ],
     owner: "engineering@casys.ai",
     creation: "2026-08-21 09:18:00",
-    modified: "2026-08-24 16:42:00",
+    modified: DEV_MODIFIED,
   },
   refreshRequest: {
     toolName: "erpnext_doc_get",
@@ -1166,6 +1172,7 @@ export function cannedResult(
         : undefined;
       const data = {
         doctype: "Sales Invoice",
+        modified: DEV_MODIFIED,
         ...fields,
         ...(_detail ?? {}),
         ...(canonical ?? {}),
@@ -1378,7 +1385,11 @@ export function cannedResult(
         ...SALES_ORDERS,
       ].find((r) => r.name === args.name);
       return {
-        data: { doctype: args.doctype, ...(row ?? { name: args.name }) },
+        data: {
+          doctype: args.doctype,
+          modified: DEV_MODIFIED,
+          ...(row ?? { name: args.name }),
+        },
       };
     }
     case "erpnext_user_list":

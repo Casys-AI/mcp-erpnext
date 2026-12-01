@@ -15,6 +15,28 @@ export const en: Record<string, string> = {
   "common.refreshing": "Refreshing…",
   "common.refresh": "Refresh",
   "common.close": "Close",
+  "code_mode.confirm_change": "Confirm ERPNext change",
+  "code_mode.approve": "Approve",
+  "code_mode.waiting": "Waiting for ERPNext…",
+  "code_mode.applied_before": "Already applied in this program:",
+  "code_mode.failed_before": "Sent but failed, possibly in part:",
+  "code_mode.rejected_before": "Rejected, never sent to ERPNext:",
+  "code_mode.snippet_updated": "Snippet updated",
+  "code_mode.move_panel": "Move {name}",
+  "code_mode.layout_pending": "Preparing this layout for your next message…",
+  "code_mode.layout_failed":
+    "Could not attach the new layout to this conversation.",
+  "code_mode.layout_local": "Layout changes stay in this view in this host.",
+  "code_mode.layout_restore_failed":
+    "Could not restore the saved layout. Showing the default layout.",
+  "code_mode.snippet_saved": "Snippet saved",
+  "code_mode.snippet_library": "My snippets",
+  "code_mode.snippet_view": "View script",
+  "code_mode.snippet_view_named": "View script: {name}",
+  "code_mode.snippet_search": "Search by name or description",
+  "code_mode.snippet_no_match": "No snippets match your search.",
+  "code_mode.snippet_empty": "No saved snippets.",
+  "code_mode.snippet_failed": "Could not complete the snippet request.",
   "common.cancel": "Cancel",
   "common.submit": "Submit",
   "common.back": "Back",
@@ -54,6 +76,8 @@ export const en: Record<string, string> = {
   "document.json": "Raw document JSON",
   "document.action.refresh_pending":
     "Change committed — refresh is still pending",
+  "document.action.changed":
+    "This document changed since it was shown — nothing was sent. Check the current values, then try again.",
   "document.company.general": "Company overview",
   "document.company.advanced": "Advanced settings",
   "document.company.field.company_name": "Name",
@@ -228,10 +252,6 @@ export const en: Record<string, string> = {
   "kpi.coverage.lines": "Lines: {count}",
   "kpi.coverage.omitted": "Additional item/warehouse pairs not shown: {count}",
   "kpi.coverage.unknown": "Coverage unavailable",
-  "kpi.drilldown.title_message":
-    "Double-click or press Enter to ask in the conversation",
-  "kpi.drilldown.title_context":
-    "Click or Space to add or remove from context · double-click or Enter for details",
   // ── /kpi-viewer ───────────────────────────────────────────────────────────
 
   // ── invoice-viewer ────────────────────────────────────────────────────────
@@ -340,6 +360,10 @@ export const en: Record<string, string> = {
   "drill.sent": "Sent to the conversation",
   "message.sending": "Sending…",
   "message.send_error": "Could not send to the conversation",
+  "context.active.partly_shared": "partly shared ({shared} of {total})",
+  "context.active.details_shared": "details shared",
+  "context.active.rows_selected": "{count} rows · {doctype}",
+  "context.active.truncated_selection": "first {included} of {total} selected",
   "context.active.label": "Context",
   "context.active.items": "Active context selections",
   "context.active.attachment":
@@ -347,13 +371,18 @@ export const en: Record<string, string> = {
   "context.active.select": "Add {label} to active context",
   "context.active.clear": "Remove {label} from active context",
   "context.active.clear_all": "Clear all",
+  "context.active.pinned_status": "In active context",
+  "context.active.select_mode": "Select",
+  "context.active.select_done": "Done",
+  "context.active.select_mode_hint":
+    "Select items for context (or Cmd/Ctrl+click)",
   "context.active.error": "Context not updated",
   "context.active.pending": "Updating context…",
   "context.active.evicted": "8 max · removed {label}",
   "interaction.detail.open": "Open details for {label}",
   "interaction.detail.close": "Close details for {label}",
-  "interaction.detail.open_hint": "Details · double-click",
-  "interaction.detail.close_hint": "Close · double-click",
+  "interaction.detail.open_hint": "Details",
+  "interaction.detail.close_hint": "Close",
   // ── détail sans double-clic : boutons visibles (tactile) ──
   "interaction.detail.button_hint": "Details",
   "interaction.detail.ask": "Ask about {label}",
@@ -361,26 +390,8 @@ export const en: Record<string, string> = {
   "chart.detail_bar.open": "Open details: {label}",
   "chart.detail_bar.close": "Close details: {label}",
   "chart.detail_bar.ask": "Ask about: {label}",
-  "document.row.open_actions":
-    "Click or Space to add or remove {label} from context · double-click or Enter to show its actions",
-  "document.row.close_actions":
-    "Click or Space to add or remove {label} from context · double-click or Enter to close its actions",
-  "document.row.open_actions_only":
-    "Double-click or press Enter to show actions for {label}",
-  "document.row.close_actions_only":
-    "Double-click or press Enter to close actions for {label}",
-  "document.row.open_detail":
-    "Click or Space to add or remove {label} from context · double-click or Enter to open its details",
-  "document.row.close_detail":
-    "Click or Space to add or remove {label} from context · double-click or Enter to close its details",
-  "document.row.open_detail_only":
-    "Double-click or press Enter to open details for {label}",
-  "document.row.close_detail_only":
-    "Double-click or press Enter to close details for {label}",
-  "chart.tooltip.click_action_context":
-    "click: add/remove context · 2× details",
-  "chart.tooltip.click_action_context_only": "click: add/remove context",
-  "chart.tooltip.click_action_fallback": "2× details",
+  "document.row.open_follow": "Open details for {label}",
+  "chart.tooltip.click_action_fallback": "click: details",
   "chart.tooltip.click_action_detail": "click: details",
   // ── pile de navigation (fil, niveaux, sauts) ──
   "nav.back": "Back",

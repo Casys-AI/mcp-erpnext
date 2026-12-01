@@ -7,7 +7,9 @@ import { assertEquals, assertStringIncludes } from "@std/assert";
 import { setLangSource } from "../../shared/i18n.ts";
 import {
   canOfferNavigation,
+  invoiceActionScope,
   invoiceMutationActions,
+  invoiceRereadMissed,
   invoiceRootDocumentChange,
   invoiceRootNavigationActions,
   nextInvoiceMutationCommitted,
@@ -604,10 +606,71 @@ Deno.test("invoice root : contexte persistant, contenu et gestes remountés", as
   );
   assertStringIncludes(
     source,
-    "key={`${props.data.doctype}:${props.data.name}`}",
+    "key={JSON.stringify([\n        props.data.doctype,\n        props.data.name,\n        props.focusRevision,",
   );
   assertEquals(
     [...source.matchAll(/useActiveContext\(app, rootKey\)/g)].length,
     1,
   );
+});
+
+Deno.test("invoice action callbacks keep their scope across refresh and expire across a document change", () => {
+  const first = { doctype: "Sales Invoice", name: "SINV-1" };
+  const second = { doctype: "Sales Invoice", name: "SINV-2" };
+  const pendingActionScope = invoiceActionScope(null, first);
+
+  assertEquals(
+    invoiceActionScope(pendingActionScope, { ...first }) === pendingActionScope,
+    true,
+  );
+
+  const secondScope = invoiceActionScope(pendingActionScope, second);
+  assertEquals(secondScope === pendingActionScope, false);
+  assertEquals(
+    invoiceActionScope(secondScope, first) === pendingActionScope,
+    false,
+  );
+});
+
+Deno.test("invoice reread: newer data is not a miss, a failed or skipped read is", () => {
+  assertEquals(invoiceRereadMissed({ status: "fresh" }, true), false);
+  assertEquals(invoiceRereadMissed({ status: "superseded" }, true), false);
+  // Dropped by `invalidate()` with no invoice accepted since: nothing new.
+  assertEquals(invoiceRereadMissed({ status: "superseded" }, false), true);
+  assertEquals(
+    invoiceRereadMissed({ status: "skipped", reason: "hidden" }, false),
+    true,
+  );
+  assertEquals(
+    invoiceRereadMissed({
+      status: "failed",
+      code: "timeout",
+      message: "Refresh timed out",
+    }, false),
+    true,
+  );
+});
+
+Deno.test("invoice root reads through the shared hook, and level writes block it", async () => {
+  const source = await Deno.readTextFile(
+    new URL("./InvoiceViewer.tsx", import.meta.url),
+  );
+  assertStringIncludes(source, "acceptedTools: INVOICE_REFRESH_TOOLS");
+  assertEquals(
+    /addEventListener\("(focus|visibilitychange)"|setInterval\(/.test(source),
+    false,
+  );
+  // Both layouts: a level write blocks the root until its canonical reread.
+  assertEquals(
+    [...source.matchAll(/onMutationInvalidate=\{onBeginCanonicalReadback\}/g)]
+      .length,
+    2,
+  );
+  assertEquals(
+    [...source.matchAll(
+      /onMutationRefresh=\{\(\) => scheduleCanonicalRefresh\(false\)\}/g,
+    )].length,
+    2,
+  );
+  assertStringIncludes(source, "mutationHoldRef.current ??= refresher.hold();");
 });

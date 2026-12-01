@@ -69,6 +69,8 @@ Deno.test("task kanban adapter - maps ERPNext tasks to normalized cards", () => 
       status: "Pending Review",
       priority: "High",
       progress: 80,
+      exp_start_date: "2026-11-27",
+      exp_end_date: "2026-12-04",
     },
   ]);
 
@@ -77,6 +79,11 @@ Deno.test("task kanban adapter - maps ERPNext tasks to normalized cards", () => 
   assertEquals(cards[0].columnId, "pending-review");
   assertEquals(cards[0].title, "Draft protocol");
   assertEquals(cards[0].subtitle, "Alpha");
+  assertEquals(cards[0].metrics, [
+    { label: "Progress", value: "80%" },
+    { label: "Due", value: "Dec 4", isoDate: "2026-12-04" },
+    { label: "Start", value: "Nov 27", isoDate: "2026-11-27" },
+  ]);
 });
 
 Deno.test("task kanban adapter - executes an allowed move through Task update", async () => {

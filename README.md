@@ -19,15 +19,18 @@ Works with **self-hosted** and **ERPNext Cloud** (frappe.cloud) instances.
 > server framework (concurrency, auth, MCP Apps, observability) that powers this
 > project. See [mcpview.dev](https://mcpview.dev).
 
-> **Try the Code Mode beta.** The quick start below uses npm’s default `@latest`
-> tag for the stable release. To opt in to the beta, set `"command"` to `"npx"`
-> and `"args"` to `["-y", "@casys/mcp-erpnext@next"]` in your MCP host
-> configuration. Keep your existing ERPNext connection settings. Run
-> `npm view @casys/mcp-erpnext dist-tags` to see the published versions.
+> **Two server modes — Standard (default) and opt-in Code Mode.** By default,
+> `@casys/mcp-erpnext` exposes the full typed `erpnext_*` tool catalog directly
+> (`--mode=standard`), fully backwards-compatible with every MCP host. To opt in
+> to **Code Mode**, pass `--mode=code-mode` (or set `ERPNEXT_MODE=code-mode`) to
+> expose a single `execute` tool backed by a QuickJS worker sandbox, Compose
+> multi-panel dashboards, saved parameterized snippets, and explicit write
+> confirmations.
 >
-> The beta's `execute` tool describes `erp.catalog` for operation discovery. The
-> optional ERPNext Code Mode skill comes with the beta and shows how to open
-> interactive views such as the invoice list and invoice details. See
+> Both npm and JSR include the optional
+> [ERPNext Code Mode skill](skills/erpnext-code-mode/SKILL.md) to teach your LLM
+> how to discover operations, compose linked dashboards, and save or replay
+> snippets across chats. See [Code Mode (opt-in)](#code-mode-opt-in) and
 > [how to install the skill](#install-the-code-mode-skill).
 
 ## Screenshots
@@ -89,12 +92,12 @@ release history.
 
 Organised by what you are doing, following [Diátaxis](https://diataxis.fr):
 
-|                                       |                                                                                                                                                                                                                                                                                 |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Learning** — never used this before | [Your first tool call](docs/tutorial-first-tool-call.md) — from nothing to a working response in four steps                                                                                                                                                                     |
-| **Doing** — you have a specific goal  | [Seed a blank ERPNext instance](docs/fresh-instance-setup.md) · [Run the HTTP server](docs/http-deployment.md) · [Set up OAuth](docs/oauth-setup.md) · [Migrate from 3.0 to 3.1](docs/migration-3.0-to-3.1.md) · [Migrate to 2026-07-28](docs/migration-mcp-spec-2026-07-28.md) |
-| **Looking something up**              | [Tools](docs/tools.md) · [Environment variables](docs/environment-variables.md) · [DocType coverage](docs/coverage.md)                                                                                                                                                          |
-| **Understanding why**                 | [Concepts](docs/concepts.md) — link resolution, transports, MRTR, and which cache does what · [ERPNext quirks](docs/erpnext-quirks.md)                                                                                                                                          |
+|                                       |                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Learning** — never used this before | [Your first tool call](docs/tutorial-first-tool-call.md) — from nothing to a working response in four steps                                                                                                                                                                                                                                       |
+| **Doing** — you have a specific goal  | [Seed a blank ERPNext instance](docs/fresh-instance-setup.md) · [Run the HTTP server](docs/http-deployment.md) · [Set up OAuth](docs/oauth-setup.md) · [Migrate from 3.0 to 3.1](docs/migration-3.0-to-3.1.md) · [Migrate to 2026-07-28](docs/migration-mcp-spec-2026-07-28.md) · [Test the viewers without credentials](scripts/bench/README.md) |
+| **Looking something up**              | [Tools](docs/tools.md) · [Environment variables](docs/environment-variables.md) · [DocType coverage](docs/coverage.md)                                                                                                                                                                                                                            |
+| **Understanding why**                 | [Concepts](docs/concepts.md) — link resolution, transports, MRTR, and which cache does what · [ERPNext quirks](docs/erpnext-quirks.md)                                                                                                                                                                                                            |
 
 ## Quick Start
 
@@ -173,18 +176,50 @@ For a shared, always-on server rather than one process per client:
 [how to run the HTTP server](docs/http-deployment.md). Note it is breaking for
 pre-2026 HTTP clients in 3.0.0.
 
+### Code Mode (opt-in)
+
+Standard mode (`--mode=standard`) is the default and exposes the full
+`erpnext_*` tool catalog with zero sandbox startup overhead.
+
+Opt in to **Code Mode** with `--mode=code-mode` (or `ERPNEXT_MODE=code-mode` in
+`env`):
+
+```json
+{
+  "mcpServers": {
+    "erpnext": {
+      "command": "npx",
+      "args": ["-y", "@casys/mcp-erpnext", "--mode=code-mode"],
+      "env": {
+        "ERPNEXT_URL": "http://localhost:8000",
+        "ERPNEXT_API_KEY": "your-api-key",
+        "ERPNEXT_API_SECRET": "your-api-secret"
+      }
+    }
+  }
+}
+```
+
+In Code Mode, the server exposes a single `execute` tool to the LLM. Programs
+run inside an isolated QuickJS worker (`@mcpview/compose`), can compose linked
+multi-panel dashboards (`erp.panel` / `erp.sync`), save and replay parameterized
+snippets across chats (ask “Save this for Monday”, “Show my snippets”, or “Run
+my Monday invoice list at €3,000”), and require explicit user confirmation
+before writing to ERPNext.
+
 ### Install the Code Mode skill
 
-The beta packages include the optional skill at
+Both npm and JSR include the optional skill at
 `skills/erpnext-code-mode/SKILL.md`.
 
-**ChatGPT web.** In Plugins, choose **Add custom MCP server**, enter your own
-beta server's HTTPS `/mcp` URL, then create and install the plugin. See
+**ChatGPT web.** In Plugins, choose **Add custom MCP server**, enter your HTTP
+server's HTTPS `/mcp` URL (started with `--mode=code-mode` or
+`ERPNEXT_MODE=code-mode`), then create and install the plugin. See
 [ChatGPT MCP connection setup](https://developers.openai.com/api/docs/guides/custom-mcp-server).
 
 In the **Skills** tab, choose **Create → Upload from your computer** and import
-the packaged `SKILL.md` or `erpnext-code-mode-skill.zip` from the
-[GitHub prerelease](https://github.com/Casys-AI/mcp-erpnext/releases). See
+the packaged `SKILL.md` or `erpnext-code-mode-skill.zip` from the matching
+[GitHub release](https://github.com/Casys-AI/mcp-erpnext/releases). See
 [Skills in ChatGPT](https://help.openai.com/en/articles/20001066-skills-in-chatgpt).
 
 **Local clients that support Agent Skills.** In your project directory, use the
@@ -193,7 +228,7 @@ client's ID for other supported clients. See the
 [Skills CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md).
 
 ```sh
-npm install -D @casys/mcp-erpnext@next
+npm install -D @casys/mcp-erpnext
 npx --yes skills add ./node_modules/@casys/mcp-erpnext/skills/erpnext-code-mode -a codex -y
 ```
 
@@ -252,7 +287,23 @@ screens remains an upstream MCP View follow-up.
 
 ### Navigation and active context
 
-Viewers progressively select the best interaction supported by the host:
+All nine viewers share a zero-latency interaction model:
+
+- **Primary click / tap (0 ms)**: opens inline details, drills down, or syncs a
+  linked Compose panel immediately — no double-click delay. A leading chevron
+  marks inline-expandable rows; a lateral arrow (`→`) marks rows synced with a
+  sibling Compose panel.
+- **Selection Mode (`Select` / `Done`)**: click the `Select` toggle in the
+  context bar to turn every click, tap, `Enter`, and `Space` into an immediate
+  context pin/unpin without opening details. Press `Escape` (or click `Done`) to
+  exit.
+- **Direct shortcuts**: `Cmd/Ctrl+click` (0 ms), marquee rectangle drag across
+  rows/bars/cards, `Shift+Space`, touch long-press, or the single contextual
+  `+ Context` / `✓ Context` button inside inspected chart bars, Kanban modals,
+  and document/invoice headers. Items with no drill action (such as a document
+  header or chart title) toggle directly on a single click.
+
+Viewers use the capabilities announced by the host:
 
 - `serverTools` opens typed list, record, and chart targets inside the current
   viewer through `app.callServerTool()`. Back and breadcrumb navigation restore
@@ -261,10 +312,10 @@ Viewers progressively select the best interaction supported by the host:
   bounded embedded resource. The server also requires the MCP client to announce
   the MCP Apps extension and HTML MIME type before serving file bytes. The
   viewer never opens an ERPNext file URL directly.
-- `updateModelContext` lets chart, KPI, and funnel selections join a bounded
-  active-context snapshot. The compact context chip keeps up to eight items and
-  lets users remove one item or clear them all. The snapshot contains selected
-  values, never hidden instructions for the model.
+- `updateModelContext` sends a bounded snapshot of the pins. In Compose, the
+  snapshot includes the contributions from the active panels. Users can remove a
+  pin or clear the basket. When a group exceeds the supported projection, the
+  viewer reports how many of the selected records are represented.
 - `message.text` keeps `app.sendMessage()` as a conversational fallback when
   direct navigation or context replacement is unavailable.
 - Without these capabilities, local inspection remains available and unsupported
@@ -278,13 +329,15 @@ that are not loaded.
 
 ### Refresh model
 
-Read-only viewers revalidate on focus and through their refresh control.
-Mutations use an explicit read-only request to fetch committed state; a mutating
-tool is never replayed automatically. Overlapping or stale responses are ignored
-when a newer host payload or mutation has already won. A confirmed document
-change marks every potentially derived snapshot in the current navigation stack
-as stale; each marker is removed only when that surface has actually been read
-again. Separate MCP Apps are not synchronized automatically in 3.2.
+Viewers revalidate on focus, every 15 seconds while visible (silently, and never
+during a write, a drag, an upload, an open confirmation or typing), and through
+their refresh control. Mutations use an explicit read-only request to fetch
+committed state; a mutating tool is never replayed automatically. Overlapping or
+stale responses are ignored when a newer host payload or mutation has already
+won. A confirmed document change marks every potentially derived snapshot in the
+current navigation stack as stale; each marker is removed only when that surface
+has actually been read again. Separate MCP Apps are not synchronized
+automatically in 3.2.
 
 ### Building UI viewers
 
@@ -301,6 +354,10 @@ desktop client. Open `http://127.0.0.1:5177/?viewer=doclist` for the real
 Company list. The host records viewer context updates but has no connected model
 or conversation; model consumption and conversational actions require a desktop
 host check.
+
+To check the viewers without ERPNext credentials (an agent, CI), run
+`deno task bench` instead: it serves the real server and viewers against a fake
+ERPNext with a control API. See the [live test bench](scripts/bench/README.md).
 
 ## Buy evidence capture
 
@@ -379,31 +436,31 @@ Full per-tool reference with parameters: [`docs/tools.md`](docs/tools.md).
 
 ## Environment Variables
 
-| Variable                     | Required | Description                                                                                                                      |
-| ---------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `ERPNEXT_URL`                | Yes      | ERPNext base URL — self-hosted (e.g. `http://localhost:8000`) or cloud (e.g. `https://mycompany.erpnext.com`)                    |
-| `ERPNEXT_API_KEY`            | Yes      | API Key from User Settings                                                                                                       |
-| `ERPNEXT_API_SECRET`         | Yes      | API Secret from User Settings                                                                                                    |
-| `ERPNEXT_MAX_UPLOAD_BYTES`   | No       | Maximum decoded file-upload size in bytes (positive integer; default: 10 MiB)                                                    |
-| `ERPNEXT_MAX_DOWNLOAD_BYTES` | No       | Maximum attachment-download size in bytes (positive integer; default: 10 MiB)                                                    |
-| `ERPNEXT_METHOD_ALLOWLIST`   | No       | Comma-separated exact method paths or `prefix.*`; unset means `erpnext_method_call` denies every method, while `*` allows all    |
-| `MCP_MRTR_SIGNING_KEY`       | No       | Exactly 64 lowercase hex characters; enables signed ambiguous-link elicitation. **Single-instance deployments only** — see below |
+| Variable                     | Required | Description                                                                                                                                                     |
+| ---------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ERPNEXT_URL`                | Yes      | ERPNext base URL — self-hosted (e.g. `http://localhost:8000`) or cloud (e.g. `https://mycompany.erpnext.com`)                                                   |
+| `ERPNEXT_API_KEY`            | Yes      | API Key from User Settings                                                                                                                                      |
+| `ERPNEXT_API_SECRET`         | Yes      | API Secret from User Settings                                                                                                                                   |
+| `ERPNEXT_MODE`               | No       | Server execution mode: `standard` (default, direct `erpnext_*` tools) or `code-mode` (single `execute` tool + Compose). CLI `--mode=` overrides.                |
+| `ERPNEXT_MAX_UPLOAD_BYTES`   | No       | Maximum decoded file-upload size in bytes (positive integer; default: 10 MiB)                                                                                   |
+| `ERPNEXT_MAX_DOWNLOAD_BYTES` | No       | Maximum attachment-download size in bytes (positive integer; default: 10 MiB)                                                                                   |
+| `ERPNEXT_METHOD_ALLOWLIST`   | No       | Comma-separated exact method paths or `prefix.*`; unset means `erpnext_method_call` denies every method, while `*` allows all                                   |
+| `MCP_MRTR_SIGNING_KEY`       | No       | Optional signing key for multi-round-trip requests (64 lowercase hex characters). Opt-in in `standard` mode; `code-mode` generates an ephemeral key by default. |
 
-MRTR is opt-in. Without this key, or when the client does not advertise
-elicitation, ambiguous links keep returning the existing actionable ambiguity
-error instead of prompting for a selection.
+**Confirming changes in Code Mode.** Run one server process. A host that
+supports MCP request/retry with form elicitation can present a native
+confirmation. An MCP Apps host can present the proposal in the workspace. The
+user sees the operation and arguments and chooses whether to continue. A
+text-only host without a supported confirmation flow can read ERP records. HTTP
+writes require an authenticated MCP identity. ERPNext checks permissions using
+the configured Frappe credentials.
 
-> **Do not run MRTR behind a load balancer with this configuration.** The
-> signing key proves a retry token is authentic; it does not make it single-use.
-> That is the job of a replay store, and the default one is process-local. Share
-> the key across two instances and the same signed retry validates on both —
-> creating the purchase order, leave application or expense claim **twice**,
-> irreversibly once submitted.
->
-> A multi-instance deployment must pass a shared atomic `mrtr.replayStore` to
-> `McpApp` (Redis satisfies the contract with `SET key 1 NX EXAT`). The
-> framework logs a warning at startup whenever MRTR is enabled without one —
-> that warning is not noise, it is this paragraph.
+An approval is single-use, expires after five minutes and belongs to the
+initiating identity and program. Starting a new program or restarting the server
+requires a fresh approval. Earlier steps may have succeeded if a subsequent step
+is cancelled or fails. Check the affected ERP record before retrying a new
+program after an interruption. The current journal and approval tickets live in
+server memory.
 
 ## Architecture
 
@@ -413,8 +470,13 @@ layout: [repository layout](docs/architecture.md).
 
 ## npm Package
 
-The npm package (`@casys/mcp-erpnext`) is a single self-contained bundle with
-zero runtime dependencies. UI viewers are embedded. Requires Node >= 20.
+The npm package (`@casys/mcp-erpnext`) is a self-contained server bundle with
+zero runtime dependencies. UI viewers are embedded. Requires Node >= 20. Two
+more files sit next to the server in `bin/`: `sandbox-worker.mjs`, the worker
+thread in which Code Mode programs run, and `emscripten-module.wasm`, the
+JavaScript engine they use. Keep all three together when you copy the server.
+Under Deno, the process must be allowed to start a worker and to read that
+`.wasm` file; every launch command in this README uses `--allow-all`.
 
 ## Contributing
 

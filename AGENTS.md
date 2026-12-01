@@ -96,6 +96,17 @@ cd src/ui && npm run dev:kanban    # also: dev:invoice, dev:stock, dev:doclist
 - Hard gate: if the change affects the build pipeline or published surfaces,
   `scripts/build-node.sh` must be tested.
 
+## Live test bench (verify viewers end to end)
+
+`deno task bench` starts the real server and built viewers against a fake
+ERPNext with deterministic data, a host page and a JSON control API; no real ERP
+or credentials are involved. Without credentials, use it rather than
+`deno task ui:dev-host` (which needs the real `.env`). Use it to check viewer
+behaviour (auto-refresh, Submit refused on a changed document, ...) in a browser
+or headlessly. Exact steps, the control API and two worked scenarios:
+`scripts/bench/README.md`. CI runs `deno task bench:smoke`. Build the viewers
+first (`deno task ui:build`).
+
 ## Architecture
 
 ### Dual-runtime design
@@ -109,7 +120,10 @@ Platform-specific APIs are abstracted through a runtime adapter:
 
 The build script `scripts/build-node.sh` swaps `runtime.ts` with
 `runtime.node.ts`, strips `.ts` extensions from imports, and produces a single
-esbuild bundle at `dist-node/bin/mcp-erpnext.mjs`.
+esbuild bundle at `dist-node/bin/mcp-erpnext.mjs`. Code Mode programs run in a
+worker: the build also writes `dist-node/bin/sandbox-worker.mjs` (bundled from
+`src/code-mode/sandbox-worker.ts`) and copies the engine's
+`emscripten-module.wasm` next to them. The npm package ships all three.
 
 **All source code imports `from "./runtime.ts"` — never import Deno or Node APIs
 directly.**
@@ -292,13 +306,17 @@ Registered in `src/ui/viewers.ts` — add new viewer names there and in
 
 ### Server bootstrap
 
-`server.ts` creates a `McpApp` (from `@mcpview/server`), registers all tools +
-UI resources, and starts in stdio or HTTP mode. Supports `--http`, `--port=`,
-`--hostname=`, `--categories=`, `--exclude-categories=` and `--exclude-tools=`
-flags (the three tool filters also read `ERPNEXT_CATEGORIES`,
-`ERPNEXT_EXCLUDE_CATEGORIES`, `ERPNEXT_EXCLUDE_TOOLS`; CLI wins). Parsing lives
-in `src/tools/selection-config.ts`, resolution in `src/tools/selection.ts`;
-invalid filters exit 1 with an `INVALID_TOOL_FILTER` error. See
+`server.ts` creates a `McpApp` (from `@mcpview/server`), registers UI resources
+and either the standard `erpnext_*` tool catalog or the opt-in Code Mode
+`execute` tool, and starts in stdio or HTTP mode. Supports `--http`, `--port=`,
+`--hostname=`, `--mode=standard|code-mode` (also `ERPNEXT_MODE`; default
+`standard`, CLI wins; parsing in `src/server-mode.ts`, invalid mode exits 1 with
+`INVALID_SERVER_MODE`), and `--categories=`, `--exclude-categories=`,
+`--exclude-tools=` flags (the three tool filters also read `ERPNEXT_CATEGORIES`,
+`ERPNEXT_EXCLUDE_CATEGORIES`, `ERPNEXT_EXCLUDE_TOOLS`; CLI wins; parsing in
+`src/tools/selection-config.ts`, resolution in `src/tools/selection.ts`, invalid
+filters exit 1 with `INVALID_TOOL_FILTER`). Server instructions come from
+`serverInstructions(mode)` (`src/server-instructions.ts`). See
 `docs/environment-variables.md`.
 
 ### HTTP authentication

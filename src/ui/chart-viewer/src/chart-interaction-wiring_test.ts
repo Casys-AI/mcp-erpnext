@@ -11,32 +11,18 @@ function between(start: string, end: string): string {
   return source.slice(from, to);
 }
 
-Deno.test("chart wiring - keyboard navigator isolates every pointer gesture from whole-chart selection", () => {
+Deno.test("chart wiring - keyboard navigation targets the same visible mark", () => {
   const keyboard = between(
     "function ChartKeyboardNavigator",
     "function ChartDetailBar",
   );
-  for (const handler of ["onClick", "onDblClick", "onContextMenu"]) {
-    assertMatch(
-      keyboard,
-      new RegExp(
-        `${handler}=\\{\\(event\\) => \\{\\s*event.stopPropagation\\(\\);`,
-      ),
-    );
-  }
-  for (
-    const handler of [
-      "onPointerDown",
-      "onPointerUp",
-      "onPointerMove",
-      "onPointerCancel",
-    ]
-  ) {
-    assertStringIncludes(
-      keyboard,
-      `${handler}={(event) => event.stopPropagation()}`,
-    );
-  }
+  assertStringIncludes(keyboard, "data-visual-item={chartMarkId(");
+  assertStringIncludes(keyboard, "data-chart-no-range");
+  assertStringIncludes(keyboard, "Space Shift+Space");
+  assertMatch(
+    keyboard,
+    /onActivate\(\s*point\.label,\s*point\.series,\s*"inspect",\s*1,\s*point\.index/,
+  );
 });
 
 Deno.test("chart wiring - column gestures retain indices and never resolve duplicate labels through a scale", () => {
@@ -88,52 +74,34 @@ Deno.test("chart wiring - Mac control-click echoes stop before point and whole-c
     handlers,
     /onClick:[\s\S]*?isMacControlClickEcho\(event, getBrowserPlatform\(\)\)[\s\S]*?event.stopPropagation\(\);[\s\S]*?return;/,
   );
-  const whole = between("const onWholeChartClick", "const chartSelected");
-  assertStringIncludes(
-    whole,
-    "isMacControlClickEcho(event, getBrowserPlatform())",
-  );
+  assertEquals(source.includes("onWholeChartClick"), false);
 });
 
-Deno.test("chart wiring - radar, named scatter points and treemap leaves expose both pointer intents", () => {
-  const pie = between("function PieLegend", "function RadarChartView");
+Deno.test("chart wiring - non-Cartesian marks share the visual gesture binder", () => {
   const radar = between(
     "function RadarChartView",
     "interface ScatterShapeProps",
   );
-  assertStringIncludes(radar, "activateCategoricalPoint(");
-  assertStringIncludes(radar, '"context"');
-  assertStringIncludes(radar, '"drilldown"');
-
   const scatter = between(
+    "function ScatterPointShape",
     "function ScatterChartView",
-    "interface TreemapContentProps",
   );
-  assertStringIncludes(scatter, "chartScatterPointLabel(entry)");
-  assertStringIncludes(scatter, "onClick={interactive");
-  assertStringIncludes(scatter, "onDoubleClick={interactive");
-
   const treemap = between("function TreemapContent", "function flattenTree");
-  assertStringIncludes(treemap, 'onDataClick(name, undefined, "context"');
-  assertStringIncludes(treemap, 'onDataClick(name, undefined, "drilldown"');
-  assertStringIncludes(pie, "<button");
-  assertStringIncludes(pie, "event.stopPropagation();");
-  assertStringIncludes(pie, '"context"');
-  assertStringIncludes(pie, '"drilldown"');
-});
-
-Deno.test("chart wiring - pie legend keeps keyboard detail and context exclusive", () => {
-  const pie = between("function PieLegend", "function PieDonutChart");
-
-  assertStringIncludes(pie, "onDataKeyDown?.(entry.name, series, event)");
-  assertStringIncludes(pie, '(event.key === " " && contextEnabled)');
-  assertStringIncludes(pie, '(event.key === "Enter" && detailEnabled)');
-  assertStringIncludes(pie, "if (event.detail === 0) return;");
+  const pie = between("function SelectedPieShape", "function PieDonutChart");
+  assertStringIncludes(radar, "activateCategoricalPoint(");
+  assertStringIncludes(radar, "<SelectedPointShape");
+  assertStringIncludes(scatter, "chartScatterPointLabel(props.payload)");
+  assertStringIncludes(scatter, 'chartMark(label ?? "", series || undefined)');
+  assertStringIncludes(scatter, "data-chart-geometry");
+  assertStringIncludes(treemap, "chartMark(name)");
+  assertStringIncludes(treemap, "data-chart-geometry");
+  assertStringIncludes(pie, "data-chart-sector");
   assertStringIncludes(
     pie,
-    "formatPercent((entry.value / total) * 100, 0)",
+    "data-visual-item={chartMarkId(entry.name, series)}",
   );
-  assertEquals(pie.includes("Math.round((entry.value / total) * 100)"), false);
+  assertStringIncludes(pie, "data-chart-no-range");
+  assertStringIncludes(pie, "formatPercent((entry.value / total) * 100, 0)");
 });
 
 Deno.test("chart wiring - full chart and legend expose the visible subset", () => {
@@ -147,30 +115,36 @@ Deno.test("chart wiring - full chart and legend expose the visible subset", () =
     "function ChartContent",
     "export function ChartViewer",
   );
-  const treemap = between(
-    "function TreemapView",
-    "const KEYBOARD_CURSOR_MOVES",
-  );
 
   assertStringIncludes(legend, "<button");
   assertStringIncludes(legend, "aria-pressed={item.visible}");
-  assertStringIncludes(legend, "disabled={lastVisible}");
+  assertStringIncludes(
+    legend,
+    'data-visual-pinned={seriesPinned ? "true" : undefined}',
+  );
+  assertStringIncludes(legend, "disabled={lastVisible && !canShareSeries}");
   assertStringIncludes(legendEntries, "chartSeriesNames(data).map");
   assertStringIncludes(content, "chartContextSelection(");
   assertStringIncludes(content, "const pointIndex = useMemo(");
   assertStringIncludes(content, "createChartPointContextIndex(data, rootKey)");
   assertStringIncludes(content, "[data, rootKey, contextLocale]");
   assertStringIncludes(content, "pointIndex.get(label, series, index)");
-  assertStringIncludes(content, "[chartContext, ...pointIndex.values()]");
-  assertStringIncludes(content, "activeContext.toggle(chartContext)");
+  assertStringIncludes(content, "...namedSeries.values()");
+  assertStringIncludes(content, "data-visual-item={chartContext.id}");
+  assertStringIncludes(content, 'data-visual-no-activate=""');
+  assertStringIncludes(content, "selectionMode: activeContext.selectionMode");
   assertStringIncludes(
     content,
-    "data-chart-context-control",
+    "onExitSelectionMode: activeContext.exitSelectionMode",
   );
   assertStringIncludes(
     content,
-    "aria-pressed={chartSelected}",
+    "onToggleSelectionMode={activeContext.supported",
   );
+  assertStringIncludes(content, "<ContextToggleButton");
+  assertStringIncludes(content, "isSeriesSelected=");
+  assertStringIncludes(content, "void activeContext.toggle(chartContext)");
+  assertEquals(content.includes("activeContext.toggleReversible("), false);
   assertStringIncludes(content, "data-chart-pointer-surface");
   assertEquals(
     content.includes('role={activeContext.supported ? "button" : undefined}'),
@@ -179,7 +153,7 @@ Deno.test("chart wiring - full chart and legend expose the visible subset", () =
   assertStringIncludes(content, "data={visibleData}");
   assertStringIncludes(
     content,
-    "toggleHiddenChartSeries(data, current, series)",
+    "toggleHiddenChartSeries(data, current, name)",
   );
   assertStringIncludes(content, "<ChartKeyboardNavigator");
   assertStringIncludes(content, "activeContext.reconcileView(");
@@ -187,29 +161,32 @@ Deno.test("chart wiring - full chart and legend expose the visible subset", () =
   assertStringIncludes(content, "visibleData.yAxisLabel");
   assertStringIncludes(categorical, "if (!series) return;");
   assertStringIncludes(categorical, "event.stopPropagation();");
-  assertStringIncludes(treemap, "data-chart-whole-gutter");
 });
 
-Deno.test("chart wiring - detail stays on double-click or Enter, with no floating button on the chart", () => {
+Deno.test("chart wiring - primary gestures open inline detail and the explicit message route remains", () => {
   const tooltip = between("function ChartTooltip", "function SharedXAxis");
   const keyboard = between(
     "function ChartKeyboardNavigator",
     "function ChartRouter",
   );
-
+  const gestures = between(
+    "const onDataClick: ChartDataClick",
+    "const chartHandlers",
+  );
   assertEquals(source.includes("DetailToggleButton"), false);
-  assertEquals(source.includes("ChartDetailAffordance"), false);
-  // Les clés vivent dans chartTooltipHintKey (testé dans chart-interactions_test).
-  assertStringIncludes(tooltip, "chartTooltipHintKey({");
-  assertStringIncludes(keyboard, "if (event.detail === 0) return;");
+  assertStringIncludes(tooltip, "chartTooltipHintKey(");
   assertStringIncludes(keyboard, "aria-expanded={expandedState}");
-  assertStringIncludes(keyboard, 'if (event.key === "Enter")');
-  assertStringIncludes(source, "shouldHandleChartPointActivation(");
+  assertStringIncludes(keyboard, 'event.key === "Enter"');
+  assertMatch(
+    gestures,
+    /if \(activation === "activate"\)[\s\S]*?pointDetailMode\(label, series\) === "inline"/,
+  );
+  assertStringIncludes(source, "void ask(fallback)");
 });
 
 Deno.test("chart wiring - the tooltip hint comes from chartTooltipHintKey and the pie tooltip targets the slice", () => {
   const tooltip = between("function ChartTooltip", "function SharedXAxis");
-  assertStringIncludes(tooltip, "chartTooltipHintKey({");
+  assertStringIncludes(tooltip, "chartTooltipHintKey(");
   assertEquals(
     tooltip.includes('"chart.tooltip.click_action_fallback"'),
     false,
@@ -218,29 +195,45 @@ Deno.test("chart wiring - the tooltip hint comes from chartTooltipHintKey and th
   const pie = between("function PieDonutChart", "function RadarChartView");
   assertStringIncludes(pie, "series={ds.label || undefined}");
   assertStringIncludes(pie, "hintByName");
-  assertStringIncludes(pie, "clickOpensDetail={clickOpensDetail}");
+  assertStringIncludes(pie, "hintByName");
 });
 
 Deno.test("chart wiring - treemap tiles and pie legend rows announce their gesture natively", () => {
   const treemap = between("function TreemapContent", "function flattenTree");
   assertStringIncludes(treemap, "<title>{tileTitle}</title>");
-  assertStringIncludes(treemap, "chartTooltipHintKey({");
+  assertStringIncludes(treemap, "chartTooltipHintKey(");
 
   const legend = between("function PieLegend", "function PieDonutChart");
   assertStringIncludes(legend, "title={hintKey ? t(hintKey) : undefined}");
-  assertStringIncludes(legend, '(event.key === " " && opensDetail)');
+  assertStringIncludes(
+    legend,
+    'aria-keyshortcuts={sharedAt ? "Shift+Space" : undefined}',
+  );
+  assertStringIncludes(
+    legend,
+    'data-visual-no-activate={!onDataClick ? "" : undefined}',
+  );
+  assertStringIncludes(
+    legend,
+    "aria-pressed={canToggle && (!onDataClick || selectionMode)",
+  );
 });
 
-Deno.test("chart wiring - click opens detail through a detail intent only for pie, donut and treemap without context", () => {
-  const intent = between("function pointIntent", "const onDataClick");
-  assertStringIncludes(intent, "clickOpensDetailPoint(label, series)");
-  assertStringIncludes(intent, "detailOnClickIntent(");
-  const helper = between(
-    "function clickOpensDetailPoint",
-    "function activatePoint",
+Deno.test("chart wiring - inspection and context rendering remain independent", () => {
+  const gestures = between(
+    "const onDataClick: ChartDataClick",
+    "const chartHandlers",
   );
-  assertStringIncludes(helper, "chartClickOpensDetail(");
-  assertStringIncludes(helper, "data.type");
+  assertStringIncludes(gestures, "focusDetailPoint(label, series, index)");
+  assertStringIncludes(
+    gestures,
+    'if (event.key === " " && activeContext.supported)',
+  );
+  assertStringIncludes(
+    source,
+    "activeContext.supported ? isPointInContext : undefined",
+  );
+  assertStringIncludes(source, "strokeWidth={shared ? 6 : 0}");
 });
 
 Deno.test("chart wiring - le dernier point activé alimente une barre d'action sous le graphe", () => {
@@ -257,7 +250,8 @@ Deno.test("chart wiring - le dernier point activé alimente une barre d'action s
   assertStringIncludes(content, "setDetailFocus((current)");
   assertStringIncludes(content, "<ChartDetailBar");
   // Le bouton passe par l'arbitre : même chemin qu'Entrée, jamais le contexte.
-  assertStringIncludes(content, "clickIntent.activateDetail(");
+  assertStringIncludes(content, "onToggle={() =>");
+  assertStringIncludes(content, "openPointDetail(");
   // Hors de la scène du graphe (hauteur fixe) : elle ne redimensionne rien.
   const stage = content.indexOf("resolveChartStageHeight(data.height, narrow)");
   assertEquals(stage > 0 && content.indexOf("<ChartDetailBar") > stage, true);
@@ -288,7 +282,7 @@ Deno.test("chart wiring - Cartesian column clicks share snapping and keep exact 
     "function HorizontalBarChart",
     "function LineChartView",
   );
-  assertStringIncludes(horizontal, "onDoubleClick={onDataClick");
+  assertStringIncludes(horizontal, "<SelectedBarShape");
   const bars = between(
     "function VerticalBarChart",
     "function HorizontalBarChart",
@@ -303,7 +297,10 @@ Deno.test("chart wiring - Cartesian column clicks share snapping and keep exact 
     "function columnPointerHandlers",
     "function activateCategoricalPoint",
   );
-  assertStringIncludes(handlers, "onDoubleClick:");
+  assertStringIncludes(
+    between("function activateColumnPoint", "function columnPointerHandlers"),
+    "activateNearestChartMark(",
+  );
   assertStringIncludes(handlers, "onContextMenu:");
   assertStringIncludes(
     handlers,
@@ -321,17 +318,23 @@ Deno.test("chart wiring - Cartesian column clicks share snapping and keep exact 
   assertStringIncludes(activate, "event.detail");
 });
 
-Deno.test("chart wiring - title, axis labels and frame use the whole-chart gesture", () => {
+Deno.test("chart wiring - rectangle and individual gestures use identical point identities", () => {
   const content = between(
     "function ChartContent",
     "export function ChartViewer",
   );
-  assertEquals(
-    (content.match(/onClick=\{onWholeChartClick\}/g) ?? []).length,
-    2,
-  );
+  assertEquals(content.includes("ContextPinButton"), false);
   assertStringIncludes(
     content,
-    "const onWholeChartClick = activeContext.supported",
+    "data-visual-selection-surface={activeContext.supported",
   );
+  assertStringIncludes(content, 'activeContext.supported && "touch-pan-y"');
+  assertStringIncludes(content, "onToggle: activeContext.supported");
+  assertStringIncludes(content, "onAdd: activeContext.supported");
+  assertStringIncludes(content, "visibleMarks.get(id)");
+  assertStringIncludes(
+    content,
+    "pointContext(point.label, point.series, point.index)",
+  );
+  assertStringIncludes(content, "void activeContext.activateMany(members)");
 });

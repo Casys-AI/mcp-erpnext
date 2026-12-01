@@ -4,6 +4,364 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-01
+
+- **Opt-in Code Mode (`--mode=code-mode` / `ERPNEXT_MODE=code-mode`) on stable**
+  while keeping **`standard` mode as the default** (full `erpnext_*` tool
+  catalog, zero breaking change from `3.5.0`, zero sandbox startup overhead when
+  not enabled):
+  - Opting into Code Mode exposes a single `execute` tool backed by the QuickJS
+    worker sandbox of `@mcpview/compose@0.15.1`, Compose multi-panel linked
+    dashboards (`erp.panel` / `erp.sync`), saved parameterized snippets
+    (`MCP_SNIPPETS_DIR`), explicit single-use write confirmations, and the
+    packaged `skills/erpnext-code-mode/SKILL.md`.
+  - Invalid `--mode` / `ERPNEXT_MODE` values fail startup immediately with exit
+    code 1 and a structured `INVALID_SERVER_MODE` diagnostic on stderr.
+  - Note for users migrating from the `4.0.0-beta.*` `@next` prereleases: Code
+    Mode programs now run in a worker thread on `@mcpview/compose`'s sandbox and
+    report the framework's coded errors below.
+- **Zero-latency interactions & Selection Mode across all viewers** (upgraded to
+  `@mcpview/components@0.16.0` and `@mcpview/compose@0.15.1`):
+  - Primary click/tap opens details or syncs sibling panels immediately at 0 ms
+    (removing the 500 ms double-click wait).
+  - Added a localized `Select` / `Done` (`Sélectionner` / `Terminer`) Selection
+    Mode switch in `ActiveContextChip` (`Escape` exits), alongside 0 ms
+    `Cmd/Ctrl+click`, marquee rectangle selection, `Shift+Space`, touch
+    long-press, and a single contextual `+ Context` / `✓ Context` button inside
+    inspected chart bars, Kanban card modals, and document/invoice headers.
+  - Localized `ActiveContextChip` labels and summaries across all 8 locales
+    (showing record ID + label on single-item groups without repeating counts or
+    hardcoded English fragments).
+  - Fixed Compose 50/50 split readability on `DoclistTable` (readable `NAME`
+    column width, container-query hiding of trailing columns below 760 px, and a
+    static lateral sync indicator instead of a downward accordion chevron when
+    following a sibling panel).
+  - Fixed Compose panel resize & move layout via `@mcpview/compose@0.15.1`
+    (fluid neighbors flex instead of wrapping prematurely, dragging back
+    restores the authored fluid `auto` width, and swapping a resized panel never
+    leaves an empty leading column).
+  - Fixed inline detail footer clearance above the sticky total row, localized
+    Kanban card dates to the active viewer locale, and restored Kanban
+    horizontal drag-scrolling outside Selection Mode.
+- **Code Mode worker sandbox & error codes (`--mode=code-mode`):** Code Mode
+  programs run in a worker thread on the sandbox of `@mcpview/compose` and
+  report structured error codes. A program that computes for a long time no
+  longer blocks the server. The limits are unchanged: 12 ERP calls, 1.5 s of CPU
+  (waiting for ERPNext is not counted), 60 s of wall time, 16 MiB of memory and
+  1 MiB of JSON per value. An agent or a saved snippet that reads the old codes
+  must read the new ones:
+
+  | Before                                                    | Now                                                                                                                        |
+  | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+  | `PROGRAM_FAILED` (the program threw, a syntax error)      | `GUEST_ERROR` ("The program threw <Name>: <message>")                                                                      |
+  | `PROGRAM_FAILED` (nothing returned, not JSON, over 1 MiB) | `RESULT_INVALID`                                                                                                           |
+  | `PROGRAM_FAILED` (memory, stack)                          | `RESOURCE_LIMIT`                                                                                                           |
+  | `PROGRAM_FAILED` (waits on a promise nothing resolves)    | `GUEST_STALLED`                                                                                                            |
+  | `PROGRAM_FAILED` (empty code, over 16384 characters)      | `INVALID_INPUT`                                                                                                            |
+  | `PROGRAM_TIMEOUT`                                         | `TIME_LIMIT` (the message says which ran out: CPU time, or the 60 s in all)                                                |
+  | `CALL_LIMIT`                                              | `OPERATION_LIMIT` ("A program can make at most 12 ERP calls (call and callWithInput)")                                     |
+  | `UNAWAITED_CALLS`                                         | `UNAWAITED_OPERATION` (for writes: "The program finished before awaiting <names>. These changes were not sent to ERPNext") |
+
+  `UNKNOWN_OPERATION`, `CHANGE_CANCELLED` and `WRITE_APPLIED_THEN_FAILED` are
+  unchanged. `PROGRAM_FAILED` remains, with a narrower meaning: a program that
+  asked for writes could not finish and no write reached ERPNext. New codes an
+  agent can read: `ARGUMENT_INVALID` (`erp.call` or `erp.callWithInput` used
+  with the wrong shape), `PANEL_INVALID` and `SYNC_INVALID` (`erp.panel` or
+  `erp.sync` used wrongly), `OPERATION_FAILED` (an ERP failure that carried no
+  code of its own; its text is kept on one line, up to 400 characters, and for a
+  write that may have reached ERPNext its recovery says to read the record
+  first), `RECEIPT_TOO_LARGE` (a read returned more than 1 MiB; the program can
+  catch it), `PARAMS_INVALID` (params that are not a JSON object, or over 1
+  MiB), `INTERRUPTED` (stopped before finishing), `SANDBOX_UNAVAILABLE` and
+  `SANDBOX_FAILED` (the sandbox itself could not run). ERP tool errors such as
+  `[erpnext_doc_list] INVALID_FILTER: …` keep their own tool name, code and
+  recovery.
+- What a program can notice in Code Mode:
+  - A caught error has the name `CodeModeError` (it was `ErpError`) and always
+    has a `code`; an ERP failure without a code has the code `OPERATION_FAILED`,
+    and its `message` is now the whole
+    `[execute] OPERATION_FAILED: …. Recovery:
+    …` text (it was the bare ERP
+    text). The text of an error the program throws is kept up to 300 characters
+    (400 before).
+  - Rethrowing a caught ERP error itself (`throw error`) keeps its code for the
+    agent. Throwing a copy (`throw new Error(error.message)`) is now reported as
+    `GUEST_ERROR`.
+  - The rule on calls the program does not await is unchanged: once the program
+    has finished nothing more is sent, a read left behind is ignored, and a
+    write left behind by a program that finished normally fails the run and is
+    named. ERP calls run one at a time, in the order the program started them,
+    so the loser of a `Promise.race` and the rest of a `Promise.all` that failed
+    are still waiting for their turn: they are no longer sent when the program
+    finishes right away. If the program goes on to await another call, they are
+    sent in their turn, as before. A program that fails reports its own error;
+    what it left behind is not sent either.
+  - `erp.panel` and `erp.sync` now return a promise (they returned `undefined`).
+    A selection the server refuses (not an original result, a bad title, a route
+    between results that are not both selected) ends the program with
+    `PANEL_INVALID` or `SYNC_INVALID` and cannot be caught with `try`/`catch`. A
+    value that is not JSON, and a call over the budget, are refused on the line
+    of the call like for `erp.call` (`ARGUMENT_INVALID`, `OPERATION_LIMIT`),
+    where the program can catch them. They still take effect in the order they
+    are written and need no `await`. A program may make at most 256 of them. A
+    route now names its panels as they are at the end: a panel renamed after
+    `erp.sync` carries its new title in the route.
+  - A call of the wrong shape (`erp.call(name)` without an argument object, a
+    name that is not a string, `erp.callWithInput` without `input`) fails when
+    it is awaited, with `ARGUMENT_INVALID`. It used to fail on the line where it
+    was written, before it counted: a call refused for its shape now counts as
+    one of the 12 calls. A call of the wrong shape that is never awaited is
+    never sent, like any other, so it does not fail for its shape. Arguments
+    that are not JSON, or over 1 MiB, are still refused on the line of the call;
+    this now includes an extra argument (it was ignored). Every argument crosses
+    as JSON: a `toJSON` is used, and properties that are not JSON (`undefined`,
+    functions) are dropped before `erp.panel` and `erp.sync` see them.
+  - `erp` is now the program's parameter: `const erp = ...` or `let erp` is a
+    SyntaxError, `globalThis.erp` is `undefined`, and `erp` itself is frozen.
+    `erp.catalog` and `erp.params` are the program's own copies and are no
+    longer frozen in depth. `this` is `undefined` (it was the global object),
+    and `arguments[0]` is `erp`.
+  - A value that cannot be serialized because the program's own `toJSON` threw
+    is reported as `RESULT_INVALID`, without quoting what was thrown.
+  - A program that returns nothing still fails, now with `RESULT_INVALID` "The
+    program returned nothing"; `return null` is a valid result. As before, a
+    program that selected views with `erp.panel` may end without `return`.
+  - A read whose result cannot be given to the program (not JSON, over 1 MiB, no
+    memory left for it) now fails that call with `OPERATION_FAILED`,
+    `RECEIPT_TOO_LARGE` or `RESOURCE_LIMIT`, which the program can catch; it
+    used to end the program. A write in the same case still ends the program,
+    and `execute` reports `WRITE_APPLIED_THEN_FAILED`. An operation that returns
+    no data gives the program `null`, a read and a write alike.
+  - A program that allocated many objects after an `await` and finished
+    correctly could fail with an engine assertion in its message. Its result now
+    stands.
+- For operators: the npm package now ships two more files next to the server in
+  `bin/`, `sandbox-worker.mjs` and `emscripten-module.wasm`. Keep them together
+  with `mcp-erpnext.mjs`. A Deno launch needs to be able to start a worker and
+  to read that `.wasm` file; every documented launch command already uses
+  `--allow-all`.
+- Submit and cancel can now refuse to act on a document that changed since you
+  read it. `erpnext_doc_submit`, `erpnext_doc_cancel`,
+  `erpnext_sales_order_submit`, `erpnext_sales_order_cancel` and
+  `erpnext_sales_invoice_submit` accept an optional `expected_modified`, the
+  `modified` value of the document as you saw it. If the document is different
+  when the action runs, including after a Code Mode confirmation, the call fails
+  with `DOCUMENT_CHANGED` and nothing is sent to ERPNext. For submit, ERPNext's
+  own lock also covers the instant that follows the check. Cancel cannot be
+  locked by ERPNext, so a change made between the check and the cancellation is
+  not caught. Without `expected_modified`, nothing changes.
+- In Code Mode, an approved write that is refused before anything reaches
+  ERPNext now keeps its own `[tool] CODE: … Recovery: …` message, followed by
+  what was not sent, instead of being wrapped in `PROGRAM_FAILED`.
+- The document, invoice and document-list viewers now use it: Submit and Cancel
+  send the version of the document you were looking at when you opened the
+  confirmation, in every viewer that offers them (including a followed invoice
+  and the detail of an open list row). If the document changed since it was
+  shown, the viewer says so ("nothing was sent"), reads the document again and
+  offers the action again. It is not reported as done and nothing stays locked.
+  A document shown without a `modified` value is still submitted as before.
+- All eight viewers (chart, document list, document, funnel, invoice, kanban,
+  KPI and stock) now update automatically every 15 seconds while they are
+  visible, and still on focus. The refresh button is unchanged. The update is
+  silent: no spinner and no "Refreshing…" label, the button stays as it is, and
+  nothing you did on screen is lost (selection, open row, drill-down path, page,
+  filter, sort, scroll, open dialog, typed text). A new answer is only applied
+  when it differs from what is shown. A failed automatic update keeps the values
+  on screen and says nothing; the next one applies. Only a refresh you ask for,
+  or the re-read after your own write, shows the usual short message. Everything
+  shown is kept up to date, not only the first screen: the open drill-down
+  level, the attachments of a document, the detail of an open row or card, the
+  item panels and the timesheet check of a task. Nothing is read while the tab
+  is hidden, during a submit, cancel, move, drag or upload, while a confirmation
+  is open, or while you are typing in a field.
+- HTTP mode accepts attachments up to the upload limit (10 MiB, or
+  `ERPNEXT_MAX_UPLOAD_BYTES`). Requests were capped at the framework default of
+  1,000,000 bytes, so files above about 750 kB failed with HTTP 413. The request
+  limit is now the base64 size of the largest file plus 1 MiB, and an invalid
+  `ERPNEXT_MAX_UPLOAD_BYTES` fails HTTP startup.
+- The funnel, stock, chart and KPI viewers re-read only the tools they accept
+  (the funnel, stock, chart and KPI tools of their own view). A new result
+  without a refresh request, or with a tool the view does not accept, now stops
+  the automatic refresh on focus, instead of re-reading the previous data over
+  it. An unreadable or failed result keeps the previous request, so focus and
+  Retry still re-read what is on screen.
+- The kanban viewer re-reads only `erpnext_kanban_get_board`, and a dragged card
+  now holds every re-read, so the board no longer changes under the pointer. The
+  re-read that follows a move is no longer lost when another drag starts before
+  the move is confirmed. A re-read asked during a move (detail save, assignment,
+  refresh button) now runs once the moves are done instead of being dropped.
+- The invoice viewer re-reads only `erpnext_sales_invoice_get`,
+  `erpnext_sales_order_get` and `erpnext_quotation_get`. As in the other
+  viewers, a new result about something else without one of these requests stops
+  the automatic refresh. A reread after a submit, cancel or upload that newer
+  data replaces no longer reports "Refresh failed": it is asked again. The
+  document viewer likewise no longer says "Submitted" before its reread has
+  shown the document, and a payload without `_availableTools` is not read again
+  on focus.
+- The document list and document viewers follow the same rule: they re-read only
+  the tools they accept, and a new result about something else without one stops
+  the automatic refresh. In the document list, no focus re-read can land between
+  a row action and its confirmation re-read.
+- In the document and invoice viewers, from the click on a submit or cancel
+  until a re-read the viewer started after the write has shown the document, a
+  result the host pushes for that same document is ignored: it is not shown, and
+  it changes neither the locked actions, the re-read, its request nor the tools
+  on offer. The viewer's own re-read decides, so a result captured before the
+  write can no longer put the old state back or leave the actions locked.
+  Errors, unreadable results and results about another document are handled as
+  before.
+- A viewer keeps the way to re-read the document on screen: a host result for
+  that same document without a usable refresh request no longer stops the
+  automatic refresh. A result for a different document does not inherit it.
+- A re-read owed after a write (submit, cancel, move, row action) that a host
+  result replaces is now asked again, a few times at most, instead of being
+  dropped. This also covers the document list and the kanban board, which could
+  keep showing a state older than the write.
+- The invoice viewer resumes the re-read that follows a submit, cancel or upload
+  when opening another invoice interrupted it and that invoice was not shown
+  (load failed, or you came back, including during the pause after an upload).
+  It no longer stays out of date and locked.
+- In every viewer, an unreadable or failed host result now also drops the
+  re-read already on its way, so an older answer no longer clears the error on
+  screen.
+- A re-read that waited for a drag or a pending change is no longer sent once
+  the tab is hidden, or when the newer data no longer offers its tool.
+- The document viewer says "Refresh failed" when the re-read after an upload, or
+  after a submit whose answer was lost, ends without showing the document.
+
+## [4.0.0-beta.6] - 2026-11-29
+
+- Code Mode errors carry a code and a recovery in the
+  `[execute] CODE: … Recovery: …` format: `CALL_LIMIT`, `PROGRAM_TIMEOUT`,
+  `UNKNOWN_OPERATION`, `PROGRAM_FAILED`, `UNAWAITED_CALLS`, `CHANGE_CANCELLED`
+  and `WRITE_APPLIED_THEN_FAILED`. Syntax errors and results that cannot be
+  serialized are coded too.
+- `erp.call` reaches ERPNext only when the program consumes its result with
+  `await`, `then` or `Promise.all`. A write the program never consumes is not
+  sent, even if the program awaits other calls afterwards, and the execution
+  fails with `UNAWAITED_CALLS` instead of reporting success. An unconsumed read
+  is dropped silently. A call's arguments are captured, and validated, where the
+  program creates it.
+- When the user cancels a write, the error lists the writes of the same program
+  already sent to ERPNext, and those that failed after being sent. If the
+  program fails after an approved write, including during a replay, the agent is
+  told not to repeat it.
+- On hosts that confirm writes in the app, the outcome (finished, cancelled or
+  failed) reaches the model context until the next execution, since the agent's
+  own call only saw the pending confirmation. This includes a decision answered
+  after a new result replaced the view. Overlapping decisions are all kept: one
+  outcome never replaces another.
+- Write journals report only what they know. A Kanban move ERPNext refused
+  without any update request (`ok: false`) is listed as rejected, not sent; the
+  program still receives the original result. Record IDs keep their exact
+  whitespace (quoted when it is not plain). Retrying a decision after a lost
+  reply publishes that the approval may have been applied instead of an "already
+  used" error, and a lost cancellation is reported as never sent.
+- Errors that carry their code and recovery as properties, such as Buy capture
+  errors, keep them in tool results and inside programs: a program's `catch`
+  receives an `Error` with `code` and `recovery`.
+- **Breaking (4.0 beta):** a tool failure inside a program now rejects with an
+  `Error`, where it used to reject with a string. A saved snippet that treats
+  the rejection as text, such as `catch (e) { return e.includes("x") }`, fails
+  with `PROGRAM_FAILED: not a function`. Read `e.message` for the text and
+  `e.code` / `e.recovery` for the code and the recovery instead. The contract is
+  not versioned: re-save snippets that read the rejection as a string.
+- A terminal error after approved writes lists every write of the program, with
+  the record the receipt names (`erpnext_doc_update (Task TASK-1)`), the writes
+  that failed after being sent and may have applied in part, and the approved
+  write that was never sent. This includes a replay that plans different
+  operations than the ones approved: the agent is told to check ERPNext before
+  proposing another run, not to restart. A write the handler rejected before any
+  request left for ERPNext is reported as rejected, not as sent.
+- When a new result replaces the app before a later write is decided, the writes
+  already approved are reported to the model, and the prompt of a follow-up
+  write lists them. Context updates keep to the formats the host advertises, so
+  a text-only or structured-only host still receives the outcome.
+- Argument serialization cannot exceed the call budget, and a blank program,
+  including an empty string, fails with `PROGRAM_FAILED` instead of an uncoded
+  schema rejection.
+- Every terminal error of a program with approved writes is built from the same
+  journal: a receipt too large for the program or the journal, a journal
+  retention or confirmation capacity failure, an approval that expired, and a
+  replay that fails before reaching the approved write all name which writes
+  were committed, may have applied in part, were rejected, or were never sent.
+  After a committed write, the capacity error no longer advises retrying the
+  program. An approval that expires keeps a bounded, owner-scoped summary (no
+  receipts, never executable) so the model still learns what committed.
+- Whether a write was sent is tracked per approved invocation. A failed
+  preflight read (a submit of a missing draft) or an unrelated concurrent
+  request no longer makes the error say the write was sent.
+- The follow-up approval prompt carries the journal status of each earlier write
+  (applied, failed after being sent, rejected), and the app reports those
+  statuses instead of inferring that a follow-up proves success. Replacing the
+  app while a decision is in flight no longer reports that write as unsent: the
+  answer reports itself, or the loss is reported as unknown. Context receipts
+  keep every journal entry and the recovery; only a program's free text is cut.
+- Flat write receipts (a delete) name their record, a bare "interrupted" in a
+  program's own error is no longer reported as `PROGRAM_TIMEOUT`, and the npm
+  job passes npm an absolute tarball path.
+- The npm job publishes the tarball that passed the smoke and notices checks
+  instead of rebuilding it.
+- CI runs the installed-package Code Mode smoke and the third-party notices
+  check on every pull request and before publishing to JSR or npm. The smoke
+  accepts a stable version on the `latest` channel.
+
+## [4.0.0-beta.5] - 2026-11-27
+
+- Update a saved dashboard's panel positions and widths through `execute`.
+  Replaying the snippet restores the arrangement with current ERP data. Context
+  selections stay in their conversation.
+- Composed KPI cards use their own labels. Selecting a monthly revenue bar
+  changes the margin for that month.
+
+## [4.0.0-beta.4] - 2026-11-27
+
+- A Code Mode program can display a sales invoice list and a detail view
+  together. When the user asks for linked views, clicking an invoice updates the
+  existing detail panel using the viewer's authorized read. If the detail panel
+  cannot follow, the list offers its usual inline preview.
+
+- Link a revenue KPI to a margin KPI in Compose so that choosing a period
+  updates the other panel.
+- Click or tap a record to inspect it. Double-click or long-press to add or
+  remove an item from conversation context. Drag across visible items to add a
+  group and keep earlier selections.
+- The invoice list uses its full width. Adjacent selected rows share one
+  outline. Repeating a selection that is already shared preserves its
+  acknowledged state.
+- Kanban accepts selections while the host confirms an earlier gesture. Touch
+  users can select cards in a column and swipe a column header to reach the rest
+  of a wide board.
+- Buy Evidence retries clearing a previous selection when the host refused the
+  first attempt.
+
+## [4.0.0-beta.3] - 2026-11-26
+
+- Save a successful Code Mode program on request and recall it in a later chat
+  with new parameters. The same `execute` tool checks current ERP permissions
+  and requests approval for writes.
+- Open **My snippets** to search by name or description and read a saved
+  script’s exact JavaScript with syntax highlighting. Saving displays a
+  confirmation. Browsing and inspecting a script do not query ERPNext.
+
+## [4.0.0-beta.2] - 2026-11-26
+
+### Fixed
+
+- Code Mode now includes the styles of the views it displays. All four sales
+  funnel bars are visible in the light theme.
+
+## [4.0.0-beta.1] - 2026-11-26
+
+- Installing this prerelease selects Code Mode on stdio and HTTP. The LLM
+  discovers one tool, `execute`, with a sandboxed JavaScript environment and a
+  catalogue of ERPNext operations. Each write requires approval of the exact
+  operation and arguments. Existing connection settings and operation filters
+  apply.
+- Returning an original operation result opens the interactive view from its
+  existing declaration. Lists, invoice details and computed answers can share
+  the same tool. The ERPNext Agent Skill ships with the package.
+
 ## [3.5.0] - 2026-11-05
 
 ### Added

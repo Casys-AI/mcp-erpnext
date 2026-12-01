@@ -58,7 +58,7 @@ Deno.test("doclist closes detail when the expanded row leaves the current page",
   assertStringIncludes(body, "list.setExpandedId(null)");
 });
 
-Deno.test("doclist wires every layout chevron to the real inline panel", async () => {
+Deno.test("doclist wires the shared disclosure to the real inline panel", async () => {
   const body = await Deno.readTextFile(
     new URL("./DoclistBody.tsx", import.meta.url),
   );
@@ -71,7 +71,7 @@ Deno.test("doclist wires every layout chevron to the real inline panel", async (
 
   assertStringIncludes(
     body,
-    "controls: isInspectable ? doclistDetailPanelId(rowId) : undefined",
+    "controls: doclistDetailPanelId(rowId)",
   );
   assertStringIncludes(body, "<div id={doclistDetailPanelId(expandedId)}>");
   assertStringIncludes(body, "reconcileView(listContextKey, candidates)");
@@ -81,11 +81,23 @@ Deno.test("doclist wires every layout chevron to the real inline panel", async (
     "const childRowsContextKey = documentChildRowsReconcileKey(envelope)",
   );
   assertStringIncludes(detail, "rowIndex,\n            childRowsContextKey,");
-  assertEquals(
-    [...table.matchAll(/<RowDetailToggle target=\{interactionTarget\}/g)]
-      .length,
-    3,
+  assertStringIncludes(
+    table,
+    "visualRowProps(id, target, pinned, pinned !== undefined, selectionMode)",
   );
+  assertStringIncludes(table, "useVisualItemGestures({");
+  assertStringIncludes(
+    detail,
+    "contextSupported={Boolean(context?.supported)}",
+  );
+  assertStringIncludes(body, "selectionMode={context?.selectionMode}");
+  assertStringIncludes(
+    body,
+    "onExitSelectionMode={context?.exitSelectionMode}",
+  );
+  assertStringIncludes(body, "context.addGroupMembers(groupConfig, members)");
+  assertStringIncludes(table, "<DisclosureChevron expanded={expanded} />");
+  assertStringIncludes(table, "<LateralIndicator active={followed} />");
 });
 
 Deno.test("generic doclist detail only exposes explicit relation asks", async () => {
@@ -125,7 +137,7 @@ Deno.test("non-financial narrow lists use real columns without a fake due field"
 
   assertStringIncludes(
     table,
-    "const mobileGrid = trailingKey ? MOBILE_GRID : MOBILE_GRID_WITHOUT_TRAILING;",
+    "(trailingKey ? MOBILE_GRID : MOBILE_GRID_WITHOUT_TRAILING)",
   );
   assertStringIncludes(table, ": columnLabel(columns, idKey)");
   assertStringIncludes(table, ": columnLabel(columns, labelKey)");
@@ -135,9 +147,11 @@ Deno.test("non-financial narrow lists use real columns without a fake due field"
     "const trailingIsAmount = trailingKey !== undefined &&",
   );
   assertStringIncludes(table, "{trailingKey && (");
+  assertStringIncludes(table, "{labelKey && (");
+  assertStringIncludes(table, ': "grid-cols-1"');
 });
 
-Deno.test("doclist checkbox selection uses the filtered sort before pagination and the group controller", async () => {
+Deno.test("doclist pin selection uses the filtered sort before pagination and the group controller", async () => {
   const body = await Deno.readTextFile(
     new URL("./DoclistBody.tsx", import.meta.url),
   );
@@ -146,54 +160,58 @@ Deno.test("doclist checkbox selection uses the filtered sort before pagination a
   assertStringIncludes(body, '"erpnext_doc_list"');
   assertStringIncludes(body, "context.toggleGroupMember(groupConfig, member)");
   assertStringIncludes(body, "context.addGroupMembers(");
-  assertStringIncludes(body, "context.removeGroupMembers(");
   assertStringIncludes(body, "extendDoclistRange(");
-  assertStringIncludes(body, "doclistFilteredSelectionOperation(");
   assertEquals(body.includes("if (context.pending) return"), false);
-  assertStringIncludes(body, "context.isSelected(item)");
-  assertEquals(body.includes("context.isGroupMemberSelected("), false);
+  assertStringIncludes(body, "context.recordPins(groupConfig.doctype)");
   assertStringIncludes(body, "hasExplicitAvailableTool(");
   assertStringIncludes(body, "complete: isDoclistResultComplete(data)");
-  // Les gestes de ligne restent ceux de la sélection unitaire et du détail.
-  assertStringIncludes(body, "context?.toggleReversible(item)");
-  assertStringIncludes(body, "context?.toggle(item)");
+  const row = body.slice(
+    body.indexOf("function rowInteractionTarget("),
+    body.indexOf("function notifyDocumentChanged("),
+  );
+  assertStringIncludes(row, 'clickAction: "detail"');
+  assertEquals(row.includes("context?.toggle"), false);
 });
 
-Deno.test("doclist exposes isolated native checkboxes in every layout", async () => {
+Deno.test("all list layouts keep the detail chevron or lateral sync cue with the identity and expose context on the row itself", async () => {
   const table = await Deno.readTextFile(
     new URL("./DoclistTable.tsx", import.meta.url),
   );
-  assertStringIncludes(table, 'type="checkbox"');
+  const globalCss = await Deno.readTextFile(
+    new URL("../../global.css", import.meta.url),
+  );
+  assertEquals(
+    table.includes('type="checkbox"') || table.includes("railOpen"),
+    false,
+  );
   assertStringIncludes(
     table,
-    'aria-checked={indeterminate ? "mixed" : checked}',
+    "? <LateralIndicator active={followed} />\n          : <DisclosureChevron expanded={expanded} />",
   );
-  assertStringIncludes(table, "input.indeterminate = indeterminate");
-  assertStringIncludes(table, "doclistCheckboxEvents(");
-  assertStringIncludes(table, "`Select ${name}`");
   assertStringIncludes(
     table,
-    "`Select all ${selection.totalCount} filtered rows`",
+    "const lateral = interactive &&\n              interactionTarget?.expanded === undefined;",
   );
-  assertEquals([...table.matchAll(/<RowSelectionCheckbox\s/g)].length, 3);
-  assertEquals([...table.matchAll(/<HeaderSelectionCheckbox\s/g)].length, 3);
   assertStringIncludes(
-    table.replace(/\s+/g, " "),
-    "columns.length + (hasDetailControls ? 1 : 0) + (selection ? 1 : 0)",
+    table,
+    'aria-current={followed ? "true" : undefined}',
   );
-});
-
-Deno.test("doclist checkbox hit areas cover the cell and remain active during ACK", async () => {
-  const table = await Deno.readTextFile(
-    new URL("./DoclistTable.tsx", import.meta.url),
+  assertStringIncludes(table, "min-w-[140px] max-w-[26ch]");
+  assertStringIncludes(table, '<div class="doclist-table-wrap">');
+  assertStringIncludes(
+    table,
+    'data-col-priority={index >= 4 ? "low" : undefined}',
   );
-  assertStringIncludes(table, "<label");
-  assertStringIncludes(table, "min-h-10 min-w-10");
-  assertStringIncludes(table, "[&>label]:absolute [&>label]:inset-0");
-  assertEquals(table.includes("disabled={selection.pending"), false);
-  assertEquals(table.includes("selection.pending ||"), false);
-  assertStringIncludes(table, "doclistCheckboxEvents(() => {})");
-  assertStringIncludes(table, "checked={selection.isSelected(row, index)}");
+  assertStringIncludes(globalCss, "@container (width < 760px)");
+  assertStringIncludes(table, "selection?.pressedFor(id)");
+  assertStringIncludes(table, "colSpan={columns.length}");
+  assertStringIncludes(table, "aria-pressed={pressed}");
+  assertStringIncludes(table, "data-visual-activate");
+  assertEquals(table.includes("ContextPinButton"), false);
+  for (const mode of ["CompactTable", "WideTable", "StackedList"]) {
+    const source = table.split(`function ${mode}(`)[1].split("function ")[0];
+    assertEquals([...source.matchAll(/<RowIdentity\s/g)].length, 1, mode);
+  }
 });
 
 Deno.test("all viewer context adapters expose relative group actions", async () => {
@@ -236,7 +254,7 @@ Deno.test("all viewer context adapters expose relative group actions", async () 
   }
 });
 
-Deno.test("doclist row modifiers share checkbox actions and platform detection in every layout", async () => {
+Deno.test("doclist row modifiers share pin actions and platform detection in every layout", async () => {
   const table = await Deno.readTextFile(
     new URL("./DoclistTable.tsx", import.meta.url),
   );
@@ -245,7 +263,7 @@ Deno.test("doclist row modifiers share checkbox actions and platform detection i
   );
   assertEquals(
     [...table.matchAll(
-      /\.\.\.rowInteractionProps\(\s*interactionTarget,\s*id,\s*raw,\s*index,\s*selection,\s*clickIntent,?\s*\)/g,
+      /rowInteractionProps\(\s*interactionTarget,\s*id,\s*raw,\s*index,\s*pinned,\s*selection,\s*selectionMode,\s*onMacControlMenu,?\s*\)/g,
     )].length,
     3,
   );

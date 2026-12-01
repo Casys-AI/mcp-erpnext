@@ -8,7 +8,7 @@ import type {
   KanbanTransition,
 } from "../types.ts";
 import {
-  formatShortDate,
+  buildDateMetric,
   isDateOverdue,
   parseFirstAssignee,
   priorityTone,
@@ -132,10 +132,10 @@ function buildTaskCard(row: Record<string, unknown>): KanbanCard {
   if (progress !== undefined) {
     metrics.push({ label: "Progress", value: `${progress}%` });
   }
-  const dueDateDisplay = formatShortDate(dueDateStr);
-  if (dueDateDisplay) metrics.push({ label: "Due", value: dueDateDisplay });
-  const startDisplay = formatShortDate(row.exp_start_date);
-  if (startDisplay) metrics.push({ label: "Start", value: startDisplay });
+  const dueMetric = buildDateMetric("Due", dueDateStr);
+  if (dueMetric) metrics.push(dueMetric);
+  const startMetric = buildDateMetric("Start", row.exp_start_date);
+  if (startMetric) metrics.push(startMetric);
   const expectedTime = Number(row.expected_time);
   if (Number.isFinite(expectedTime) && expectedTime > 0) {
     metrics.push({ label: "Est.", value: `${expectedTime}h` });

@@ -36,6 +36,16 @@ ERPNEXT_API_SECRET=xxx \
 npx -y @casys/mcp-erpnext --http --port=3012
 ```
 
+To opt into Code Mode (`execute` + Compose dashboards) over HTTP, add
+`--mode=code-mode` (or set `ERPNEXT_MODE=code-mode`):
+
+```bash
+ERPNEXT_URL=http://localhost:8000 \
+ERPNEXT_API_KEY=xxx \
+ERPNEXT_API_SECRET=xxx \
+npx -y @casys/mcp-erpnext --http --port=3012 --mode=code-mode
+```
+
 > **Note:** HTTP mode binds to `127.0.0.1` (loopback) by default as of v2.4.2.
 > For Docker or multi-host setups, add `--hostname=0.0.0.0`.
 

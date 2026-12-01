@@ -1,13 +1,14 @@
 /** @jsxImportSource preact */
 /**
  * Stock viewer — Direction B v2.
- * Handshake stays on ext-apps (refresh / callServerTool / sendMessage).
- * Presentation: Tailwind classes only, no @mcpview/view dependency.
+ * Handshake stays on ext-apps (callServerTool / sendMessage).
+ * Presentation: Tailwind classes only. The data refresh is the shared
+ * `useViewerRefresh`.
  *
- * Une ligne partage son contexte au clic simple / Espace. Son detail reste une
- * commande distincte : double-clic / Entree ou chevron explicite. Sans saut
- * type, le panneau local conserve les actions conversationnelles de repli.
+ * Un chevron dans le nom signale les lignes qui ouvrent un détail. L’épingle partage la paire
+ * article–entrepôt. Le panneau local propose les actions conversationnelles.
  */
+import { useViewerApp } from "~/shared/viewer-app";
 import {
   useEffect,
   useLayoutEffect,
@@ -22,7 +23,6 @@ import {
   canShareActiveContextResource,
   type ContextSelectionItem,
 } from "~/shared/active-context.ts";
-import { DetailToggleButton } from "~/shared/DetailToggleButton.tsx";
 import type { DocumentContextController } from "~/shared/document/context-interaction.ts";
 import {
   CasysCredit,
@@ -33,8 +33,10 @@ import {
   ViewerShell,
 } from "~/shared/ui";
 import { useViewerLayout } from "~/shared/useViewerLayout";
+import { DisclosureChevron } from "@mcpview/components/preact/controls";
 import { useActiveContext } from "~/shared/useActiveContext.ts";
-import { useClickIntent } from "~/shared/useClickIntent.ts";
+import { useVisualItemGestures } from "@mcpview/components/preact/controls";
+import { visualRowProps } from "~/shared/document/visual-row-props.ts";
 import { type Tone, TONE_RULE } from "~/shared/status";
 import {
   currentLocale,
@@ -43,21 +45,20 @@ import {
   formatNumber,
 } from "~/shared/format";
 import {
-  beginUiRefresh,
-  canRequestUiRefresh,
-  completeUiRefresh,
-  createUiRefreshSequence,
   extractToolResultText,
-  invalidateUiRefresh,
-  normalizeUiRefreshFailureMessage,
-  resolveUiRefreshRequest,
   type ToolResultPayload,
   type UiRefreshRequestData,
 } from "~/shared/refresh";
+import { useViewerRefresh } from "~/shared/useViewerRefresh";
+import { STOCK_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
 import { useT } from "~/shared/i18n-hook";
 import { useViewerNav } from "~/shared/useViewerNav";
 import { viewerRootKey } from "~/shared/nav-stack";
-import { canCallViewerTool, hasAvailableTool } from "~/shared/viewer-tools";
+import {
+  hasAvailableTool,
+  hasExplicitAvailableTool,
+  readAvailableTools,
+} from "~/shared/viewer-tools";
 import { PathBar } from "~/shared/PathBar";
 import { type Jump } from "~/shared/jumps";
 import { LevelBody } from "~/shared/levels/LevelBody";
@@ -72,13 +73,16 @@ import { isFixtureMode, STOCK_FIXTURE } from "./fixture.ts";
 import { buildStockRowJump } from "./stockJumps.ts";
 import {
   STOCK_CONTEXT_RECONCILE_KEY,
+  stockBinMember,
   stockRowContextItem,
   stockRowDetailId,
 } from "./stock-interactions.ts";
 import type { StockData, StockEntry } from "./types.ts";
 
-const app = new App({ name: "Stock Viewer", version: "2.0.0" });
-const STOCK_REFRESH_INTERVAL_MS = 15_000;
+const standaloneApp = /* @__PURE__ */ new App({
+  name: "Stock Viewer",
+  version: "2.0.0",
+});
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 
 type SortKey = keyof StockEntry;
@@ -127,6 +131,7 @@ const GRID_MOBILE = "1fr 52px 82px";
 /* ─── StockViewer state machine ──────────────────────────────────── */
 
 export function StockViewer() {
+  const app = useViewerApp(standaloneApp);
   const t = useT();
   const fixture = isFixtureMode();
   const [data, setData] = useState<StockData | null>(
@@ -134,143 +139,56 @@ export function StockViewer() {
   );
   const [loading, setLoading] = useState(!fixture);
   const [connectFailed, setConnectFailed] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [rootFreshEvent, setRootFreshEvent] = useState(0);
   const [rootMutationEvent, setRootMutationEvent] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const dataRef = useRef<StockData | null>(fixture ? STOCK_FIXTURE : null);
-  const refreshRequestRef = useRef<UiRefreshRequestData | null>(null);
-  const refreshSequenceRef = useRef(createUiRefreshSequence());
   const rootEventRef = useRef(0);
-  const lastRefreshStartedAtRef = useRef(0);
 
   function hydrateData(nextData: StockData) {
     dataRef.current = nextData;
-    refreshRequestRef.current = resolveUiRefreshRequest(
-      nextData,
-      refreshRequestRef.current,
-    );
     setData(nextData);
     setRootFreshEvent(++rootEventRef.current);
   }
 
-  function consumeToolResult(result: ToolResultPayload): boolean {
+  /** The applied payload, or `null` when the result holds none. */
+  function consumeToolResult(result: ToolResultPayload): StockData | null {
     if (result.isError) {
       const text = extractToolResultText(result);
       setError(text ?? t("stock.error.tool_error"));
       setLoading(false);
-      return false;
+      return null;
     }
     const text = extractToolResultText(result);
-    if (!text) return false;
+    if (!text) return null;
 
     try {
-      hydrateData(JSON.parse(text) as StockData);
+      const nextData = JSON.parse(text) as StockData;
+      hydrateData(nextData);
       setError(null);
       setLoading(false);
-      return true;
+      return nextData;
     } catch {
       setError(t("common.error.parse_failed"));
       setLoading(false);
-      return false;
+      return null;
     }
   }
 
-  async function requestRefresh(
-    options: { ignoreInterval?: boolean; force?: boolean } = {},
-  ) {
-    if (fixture) return false;
-    const request = resolveUiRefreshRequest(
-      dataRef.current,
-      refreshRequestRef.current,
-    );
-    if (
-      !request ||
-      !canCallViewerTool(
-        app.getHostCapabilities()?.serverTools,
-        dataRef.current?._availableTools,
-        request.toolName,
-      )
-    ) {
-      return false;
-    }
-
-    const sequence = refreshSequenceRef.current;
-    if (sequence.inFlight !== null) {
-      if (options.force) {
-        refreshSequenceRef.current = beginUiRefresh(sequence, {
-          force: true,
-        }).state;
-      }
-      return false;
-    }
-    const forced = Boolean(options.force || sequence.pendingForced);
-    if (
-      !canRequestUiRefresh(
-        {
-          request,
-          visibilityState: typeof document === "undefined"
-            ? "visible"
-            : document.visibilityState,
-          refreshInFlight: false,
-          now: Date.now(),
-          lastRefreshStartedAt: lastRefreshStartedAtRef.current,
-          minIntervalMs: STOCK_REFRESH_INTERVAL_MS,
-        },
-        { ignoreInterval: options.ignoreInterval || forced },
-      )
-    ) {
-      return false;
-    }
-
-    const started = beginUiRefresh(sequence, { force: forced });
-    if (started.generation === null) return false;
-    refreshSequenceRef.current = started.state;
-    lastRefreshStartedAtRef.current = Date.now();
-    setRefreshing(true);
-
-    let result: ToolResultPayload | null = null;
-    let failure: { cause: unknown } | null = null;
-    try {
-      result = await app.callServerTool(
-        { name: request.toolName, arguments: request.arguments },
-        { timeout: TOOL_CALL_TIMEOUT_MS },
-      );
-    } catch (cause) {
-      failure = { cause };
-    }
-
-    const completed = completeUiRefresh(
-      refreshSequenceRef.current,
-      started.generation,
-    );
-    refreshSequenceRef.current = completed.state;
-    let succeeded = false;
-    if (completed.accept) {
-      if (failure) {
-        setError(normalizeUiRefreshFailureMessage(failure.cause));
-      } else if (result?.isError) {
-        setError(t("common.error.refresh_failed"));
-      } else if (result && consumeToolResult(result)) {
-        succeeded = true;
-      } else {
-        setError(t("common.error.refresh_no_data"));
-      }
-    }
-    setRefreshing(false);
-    if (completed.runPending) {
-      void requestRefresh({ ignoreInterval: true, force: true });
-    }
-    return succeeded;
-  }
+  const refresher = useViewerRefresh({
+    app,
+    acceptedTools: STOCK_REFRESH_TOOLS,
+    availableTools: () => readAvailableTools(dataRef.current),
+    onResult: consumeToolResult,
+    onError: setError,
+    timeoutMs: TOOL_CALL_TIMEOUT_MS,
+    enabled: !fixture,
+  });
 
   useEffect(() => {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
-      refreshSequenceRef.current = invalidateUiRefresh(
-        refreshSequenceRef.current,
-      );
-      consumeToolResult(result);
+      refresher.hostResult(consumeToolResult(result), result);
     };
     app.ontoolinputpartial = () => {
       if (!dataRef.current) setLoading(true);
@@ -278,24 +196,6 @@ export function StockViewer() {
     app.connect().then(() => bindHostContext(app)).catch(() =>
       setConnectFailed(true)
     );
-  }, [fixture]);
-
-  useEffect(() => {
-    if (fixture) return;
-    function handleWindowFocus() {
-      void requestRefresh({ ignoreInterval: true });
-    }
-    function handleVisibilityChange() {
-      if (document.visibilityState === "visible") {
-        void requestRefresh({ ignoreInterval: true });
-      }
-    }
-    window.addEventListener("focus", handleWindowFocus);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      window.removeEventListener("focus", handleWindowFocus);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
   }, [fixture]);
 
   if (connectFailed && !data) {
@@ -324,37 +224,26 @@ export function StockViewer() {
     );
   }
 
-  const rootRefreshRequest = resolveUiRefreshRequest(
-    data,
-    refreshRequestRef.current,
-  );
-  const canRefreshRoot = Boolean(
-    !fixture &&
-      rootRefreshRequest &&
-      app.getHostCapabilities()?.serverTools &&
-      data._availableTools?.includes(rootRefreshRequest.toolName),
-  );
+  const rootRefreshRequest = refresher.target;
+  const canRefreshRoot = refresher.canRefresh;
 
   return (
     <StockContent
       data={data}
       error={error}
-      refreshing={refreshing}
+      refreshing={refresher.refreshing}
       fixture={fixture}
       rootRefreshRequest={rootRefreshRequest}
       rootFreshEvent={rootFreshEvent}
       rootMutationEvent={rootMutationEvent}
       canRefreshRoot={canRefreshRoot}
-      onRefresh={() =>
-        void requestRefresh({ ignoreInterval: true, force: true })}
+      onRefresh={() => void refresher.manual()}
       onMutationInvalidate={() => {
         setRootMutationEvent(++rootEventRef.current);
-        refreshSequenceRef.current = invalidateUiRefresh(
-          refreshSequenceRef.current,
-        );
+        refresher.invalidate();
       }}
       onMutationRefresh={canRefreshRoot
-        ? () => void requestRefresh({ ignoreInterval: true, force: true })
+        ? () => void refresher.afterWrite()
         : undefined}
       onError={setError}
     />
@@ -392,6 +281,7 @@ function StockContent(
     onError: (msg: string | null) => void;
   },
 ) {
+  const app = useViewerApp(standaloneApp);
   const t = useT();
   const { ref, layout } = useViewerLayout<HTMLDivElement>();
   // Both mobile and panel get the 3-column layout.
@@ -412,10 +302,8 @@ function StockContent(
     key: rootKey,
   }, { fixture });
   const activeContext = useActiveContext(app, rootKey);
-  const clickIntent = useClickIntent();
   const nav = viewerNav.nav;
   const { isRoot, current } = nav;
-  useLayoutEffect(() => () => clickIntent.cancelAll(), [clickIntent, rootKey]);
   useLayoutEffect(() => {
     const root = nav.stack.levels[0];
     if (rootFreshEvent > rootMutationEvent && root?.stale) {
@@ -441,13 +329,17 @@ function StockContent(
   const activeContextHostCapabilities = fixture ? undefined : hostCapabilities;
   const context: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
+    activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
     toggle: activeContext.toggle,
     toggleReversible: activeContext.toggleReversible,
     reconcileView: activeContext.reconcileView,
     pending: activeContext.pending,
     selection: activeContext.selection,
+    recordPins: activeContext.recordPins,
     toggleGroupMember: activeContext.toggleGroupMember,
     setGroupMembers: activeContext.setGroupMembers,
     addGroupMembers: activeContext.addGroupMembers,
@@ -475,12 +367,17 @@ function StockContent(
   const hasJumpHints = jumpsEnabled && Boolean(jumpHints[0]?.tool);
   const canInspect = detailCapabilities.canLoadItem ||
     detailCapabilities.canLoadMovements;
-  const canDrill = canInteractWithStockRow({
+  const hasDrillChannel = canInteractWithStockRow({
     fixture,
     hasJump: hasJumpHints,
     canInspect,
     messagesEnabled,
   });
+
+  const canDrillRow = (row: StockEntry) =>
+    hasDrillChannel || (isMobile &&
+      (row.reserved_qty != null || row.projected_qty != null ||
+        row.valuation_rate != null));
 
   const contextView = t("stock.title");
   const locale = currentLocale();
@@ -492,11 +389,47 @@ function StockContent(
       formatInteger(row.actual_qty),
     );
 
+  const binGroup = {
+    scopeKey: rootKey,
+    reconcileKey: STOCK_CONTEXT_RECONCILE_KEY,
+    doctype: "Bin",
+    view: contextView,
+    fields: [
+      "name",
+      "item_code",
+      "warehouse",
+      "actual_qty",
+      "reserved_qty",
+      "projected_qty",
+      "valuation_rate",
+      "stock_value",
+    ],
+    queryAvailable: hasExplicitAvailableTool(
+      data._availableTools,
+      "erpnext_doc_list",
+    ),
+  };
+  const membersByRow = useMemo(
+    () =>
+      new Map(
+        data.data.map((row) => [row, stockBinMember(row, contextItemFor(row))]),
+      ),
+    [data.data, rootKey, locale, contextView],
+  );
   useEffect(() => {
     if (!context.supported) return;
     void activeContext.reconcileView(
       STOCK_CONTEXT_RECONCILE_KEY,
       data.data.map(contextItemFor),
+    );
+    void activeContext.reconcileGroup(
+      STOCK_CONTEXT_RECONCILE_KEY,
+      [...membersByRow.values()].flatMap((member) => member ? [member] : []),
+      {
+        complete: data.refreshRequest?.toolName === "erpnext_stock_balance" &&
+          !data.refreshRequest.arguments.offset && !data.data.length &&
+          data.count === 0,
+      },
     );
   }, [
     data,
@@ -505,6 +438,8 @@ function StockContent(
     contextView,
     context.supported,
     activeContext.reconcileView,
+    activeContext.reconcileGroup,
+    membersByRow,
   ]);
 
   const filtered = useMemo(() => {
@@ -545,15 +480,6 @@ function StockContent(
     }
   }
 
-  function selectionEdge(selected: boolean, interactive: boolean): string {
-    return [
-      "border-r-2",
-      selected ? "border-r-accent" : "border-r-transparent",
-      // État pressé : accent sourd, distinct de la sélection posée.
-      interactive && !selected && "active:border-r-accent-edge",
-    ].filter(Boolean).join(" ");
-  }
-
   function rowJump(row: StockEntry): Jump | null {
     if (!hasJumpHints) return null;
     return buildStockRowJump(
@@ -573,12 +499,44 @@ function StockContent(
     setExpandedKey((cur) => (cur === key ? null : key));
   }
 
+  const rowsById = new Map(sorted.map((row) => [rowKey(row), row]));
+  function toggleStockContext(row: StockEntry) {
+    const member = membersByRow.get(row);
+    if (member) void context.toggleGroupMember(binGroup, member);
+    else void context.toggle(contextItemFor(row));
+  }
+  const visualItemsRef = useVisualItemGestures({
+    selectionMode: context.selectionMode,
+    onExitSelectionMode: context.exitSelectionMode,
+    onActivate: (id) => {
+      const row = rowsById.get(id);
+      if (row && canDrillRow(row)) toggleRowDetail(row, rowJump(row));
+    },
+    onToggle: (id) => {
+      const row = rowsById.get(id);
+      if (row && context.supported) toggleStockContext(row);
+    },
+    onAdd: (ids) => {
+      if (!context.supported) return;
+      const members = [];
+      const singles = [];
+      for (const id of ids) {
+        const row = rowsById.get(id);
+        if (!row) continue;
+        const member = membersByRow.get(row);
+        if (member) members.push(member);
+        else singles.push(contextItemFor(row));
+      }
+      if (members.length) {
+        void context.addGroupMembers(binGroup, members, singles);
+      } else if (singles.length) {
+        void context.activateMany(singles);
+      }
+    },
+  });
+
   const warehouse = deriveWarehouse(data);
   const grid = isMobile ? GRID_MOBILE : GRID_WIDE;
-  const detailColumn = hasTouchTargets ? "40px" : "32px";
-  const rowGrid = canDrill
-    ? `minmax(0, 1fr) ${detailColumn}`
-    : "minmax(0, 1fr)";
 
   return (
     <ViewerShell containerRef={ref}>
@@ -674,6 +632,10 @@ function StockContent(
             evictedLabel={activeContext.evictedLabel}
             onRemove={activeContext.remove}
             onClear={activeContext.clear}
+            selectionMode={context.selectionMode}
+            onToggleSelectionMode={context.supported
+              ? activeContext.toggleSelectionMode
+              : undefined}
             compact={isMobile}
           />
         </ContextChipRow>
@@ -704,18 +666,19 @@ function StockContent(
       )}
 
       {/* ── Scrollable body ─────────────────────────────── */}
-      <div class="min-h-0 flex-1 overflow-y-auto scroll-slim">
+      <div
+        ref={visualItemsRef}
+        data-visual-selection-surface={context.supported ? "" : undefined}
+        class="min-h-0 flex-1 touch-pan-y overflow-y-auto scroll-slim"
+      >
         {/* Column headers */}
-        <div
-          class="grid shrink-0 bg-sunken border-b border-line"
-          style={{
-            gridTemplateColumns: rowGrid,
-            padding: isMobile ? "6px 0 6px 12px" : "7px 0 7px 16px",
-          }}
-        >
+        <div class="grid shrink-0 items-center border-b border-l-2 border-line border-l-transparent bg-sunken">
           <div
             class="grid min-w-0"
-            style={{ gridTemplateColumns: grid, paddingRight: "4px" }}
+            style={{
+              gridTemplateColumns: grid,
+              padding: isMobile ? "6px 4px 6px 12px" : "7px 4px 7px 16px",
+            }}
           >
             {isMobile
               ? (
@@ -771,7 +734,6 @@ function StockContent(
                 </>
               )}
           </div>
-          {canDrill && <span aria-hidden="true" />}
         </div>
 
         {/* Data rows */}
@@ -781,109 +743,89 @@ function StockContent(
             const tone = qtyTone(row.actual_qty);
             const key = rowKey(row);
             const jump = rowJump(row);
+            const canDrill = canDrillRow(row);
+            const RowControl = canDrill ? "button" : "div";
             const canInlineExpand = canDrill && jump === null;
             const contextItem = contextItemFor(row);
             const detailId = stockRowDetailId(row);
-            const isContextSelected = context.supported &&
-              context.isSelected(contextItem);
+            const member = membersByRow.get(row);
+            const isContextSelected = context.supported && (member
+              ? context.isGroupMemberSelected(
+                STOCK_CONTEXT_RECONCILE_KEY,
+                member.name,
+              )
+              : context.isSelected(contextItem));
             const isJumpExpanded = !isRoot &&
               nav.stack.levels[1]?.rootTriggerKey === contextItem.id;
             const isInlineExpanded = canInlineExpand && expandedKey === key;
             const isExpanded = isJumpExpanded || isInlineExpanded;
             const isDanger = tone === "bad";
-            const interactionEnabled = context.supported || canDrill;
-            const interactionLabel = canDrill
-              ? t(
-                context.supported
-                  ? (isExpanded
-                    ? "document.row.close_detail"
-                    : "document.row.open_detail")
-                  : (isExpanded
-                    ? "document.row.close_detail_only"
-                    : "document.row.open_detail_only"),
-                { label: row.item_code },
-              )
-              : t("context.active.toggle", { label: row.item_code });
-            const intent = {
-              key: contextItem.id,
-              doublePolicy: "local" as const,
-              onSingle: () =>
-                context.supported
-                  ? context.toggleReversible(contextItem)
-                  : undefined,
-              onDouble: () => {
-                if (canDrill) toggleRowDetail(row, jump);
-              },
-            };
+            const rowLabel = `${row.item_code} · ${row.warehouse}`;
+            const detailLabel = t(
+              isExpanded
+                ? "interaction.detail.close"
+                : "interaction.detail.open",
+              { label: rowLabel },
+            );
 
             return (
-              <div key={key}>
+              <div
+                key={key}
+                data-mcp-view-context-row={isContextSelected
+                  ? "selected"
+                  : "idle"}
+                data-mcp-view-context-row-break={isExpanded ? "" : undefined}
+              >
                 {/* Main row */}
                 <div
                   class={cx(
                     "grid items-center border-l-2 border-b border-b-line-soft transition-colors",
                     TONE_RULE[tone],
-                    isDanger || isExpanded || isContextSelected
+                    isDanger || isExpanded
                       ? "bg-row-selected"
                       : "hover:bg-row-hover",
-                    selectionEdge(isContextSelected, interactionEnabled),
+                    isExpanded && "shadow-[inset_-2px_0_var(--color-accent)]",
                   )}
                   style={{
-                    gridTemplateColumns: rowGrid,
                     minHeight: hasTouchTargets ? "40px" : undefined,
                   }}
                 >
-                  <div
+                  <RowControl
+                    data-mcp-view-context-row-outline
                     class={cx(
-                      "grid min-w-0 items-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
-                      interactionEnabled && "cursor-pointer",
-                      interactionEnabled && !isExpanded &&
-                        !isContextSelected && "active:bg-row-selected",
+                      "grid min-w-0 items-center text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+                      (canDrill || context.supported) &&
+                        "min-h-9 cursor-pointer self-stretch active:bg-row-selected [@media(pointer:coarse)]:min-h-11",
                     )}
                     style={{
                       gridTemplateColumns: grid,
                       padding: isMobile ? "0 4px 0 12px" : "8px 4px 8px 16px",
-                      minHeight: hasTouchTargets ? "40px" : undefined,
                     }}
-                    {...(interactionEnabled
-                      ? {
-                        role: "button",
-                        tabIndex: 0,
-                        "aria-label": interactionLabel,
-                        "aria-pressed": context.supported
-                          ? isContextSelected
-                          : undefined,
-                        "aria-expanded": canDrill ? isExpanded : undefined,
-                        "aria-controls": canDrill ? detailId : undefined,
-                        "aria-keyshortcuts": context.supported && canDrill
-                          ? "Space Enter"
-                          : (context.supported ? "Space" : "Enter"),
-                        onClick: (event: MouseEvent) => {
-                          clickIntent.click(intent, event.detail);
-                        },
-                        onDblClick: canDrill
-                          ? () => clickIntent.doubleClick(intent)
-                          : undefined,
-                        onKeyDown: (event: KeyboardEvent) => {
-                          if (
-                            (event.key === " " && context.supported) ||
-                            (event.key === "Enter" && canDrill)
-                          ) {
-                            clickIntent.keyDown(intent, event);
-                          }
-                        },
-                      }
-                      : {})}
+                    {...visualRowProps(
+                      key,
+                      canDrill
+                        ? {
+                          label: detailLabel,
+                          expanded: isExpanded,
+                          controls: isExpanded ? detailId : undefined,
+                          onActivate: () => toggleRowDetail(row, jump),
+                        }
+                        : undefined,
+                      context.supported ? isContextSelected : undefined,
+                      context.supported,
+                      context.selectionMode,
+                    )}
+                    {...(canDrill && { type: "button" as const })}
                   >
                     {/* item_code */}
                     <span
                       class={cx(
-                        "font-mono truncate",
+                        "flex min-w-0 items-center gap-1 font-mono text-data",
                         ITEM_TONE[tone],
-                        "text-data",
                       )}
                     >
-                      {row.item_code}
+                      {canDrill && <DisclosureChevron expanded={isExpanded} />}
+                      <span class="truncate">{row.item_code}</span>
                     </span>
 
                     {/* actual_qty */}
@@ -930,19 +872,7 @@ function StockContent(
                     >
                       {formatCurrency(row.stock_value, data.currency)}
                     </span>
-                  </div>
-
-                  {canDrill && (
-                    <DetailToggleButton
-                      expanded={isExpanded}
-                      label={row.item_code}
-                      controls={detailId}
-                      touch={hasTouchTargets}
-                      onToggle={() => {
-                        toggleRowDetail(row, jump);
-                      }}
-                    />
-                  )}
+                  </RowControl>
                 </div>
 
                 {isJumpExpanded && (

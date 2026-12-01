@@ -8,7 +8,7 @@ import type {
   KanbanTransition,
 } from "../types.ts";
 import {
-  formatShortDate,
+  buildDateMetric,
   isDateOverdue,
   parseFirstAssignee,
   priorityTone,
@@ -118,14 +118,12 @@ function buildIssueCard(row: Record<string, unknown>): KanbanCard {
   if (typeof row.raised_by === "string" && row.raised_by.length > 0) {
     metrics.push({ label: "Raised By", value: row.raised_by });
   }
-  const slaDisplay = formatShortDate(slaDate);
-  if (slaDisplay) metrics.push({ label: "SLA", value: slaDisplay });
-  const openedDisplay = formatShortDate(row.opening_date);
-  if (openedDisplay) metrics.push({ label: "Opened", value: openedDisplay });
-  const resolvedDisplay = formatShortDate(row.resolution_date);
-  if (resolvedDisplay) {
-    metrics.push({ label: "Resolved", value: resolvedDisplay });
-  }
+  const slaMetric = buildDateMetric("SLA", slaDate);
+  if (slaMetric) metrics.push(slaMetric);
+  const openedMetric = buildDateMetric("Opened", row.opening_date);
+  if (openedMetric) metrics.push(openedMetric);
+  const resolvedMetric = buildDateMetric("Resolved", row.resolution_date);
+  if (resolvedMetric) metrics.push(resolvedMetric);
 
   const assignee = parseFirstAssignee(row._assign);
 

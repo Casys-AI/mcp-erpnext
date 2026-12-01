@@ -6,19 +6,28 @@
 
 import type { App } from "@modelcontextprotocol/ext-apps";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import {
+  type InvoiceSelection,
+  invoiceSelectionRef,
+  SALES_INVOICE_DOCTYPE,
+  SALES_INVOICE_GET,
+} from "../document-follow.ts";
 import type { DocumentChangeEvent } from "../document-events.ts";
 import type { DocumentEnvelope } from "../document/types.ts";
 import type {
   ContextInteractionTarget,
   DocumentContextController,
 } from "../document/context-interaction.ts";
+import { documentChangedRefusal } from "../document/expected-modified.ts";
 import type { LifecycleOutcome } from "../document/lifecycle-actions.ts";
 import { interpretHostPurchaseInvoiceSubmit } from "../document/purchase-invoice.ts";
 import { documentModelOf } from "../document/model.ts";
 import { useT } from "../i18n-hook";
 import type { Jump } from "../jumps";
 import { documentChangeForTool, recordOf } from "../levels/bodies.ts";
-import { extractToolResultText } from "../refresh";
+import { extractToolResultText, type ToolResultPayload } from "../refresh";
+import { usePolledRead } from "../usePolledRead";
+import { fingerprintOfResult } from "../viewer-poll";
 import { StateMessage, ToolButton, TotalRow } from "../ui";
 import type { ViewerLayout } from "../useViewerLayout";
 import { ChipFilters } from "./ChipFilters";
@@ -33,9 +42,7 @@ import { doclistDetailPanelId } from "./detail-panel.ts";
 import { nearestScrollDelta } from "./scroll-nearest.ts";
 import { doclistRowContextItem } from "./context-items.ts";
 import {
-  doclistFilteredSelectionOperation,
   doclistGroupMember,
-  doclistHeaderSelection,
   doclistQueryFields,
   doclistQueryParent,
   extendDoclistRange,
@@ -44,16 +51,17 @@ import {
 
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 const CANONICAL_READBACK_DELAY_MS = 1_500;
+const DETAIL_SCROLL_MARGIN_PX = 12;
 
 export function resolveRowId(
   row: Row,
   rowAction: DoclistData["_rowAction"],
   fallback: string,
 ): string {
-  if (rowAction) {
-    return String(getNestedValue(row, rowAction.idField) ?? fallback);
-  }
-  return String(row._id ?? row.name ?? fallback);
+  const declared = rowAction
+    ? getNestedValue(row, rowAction.idField)
+    : undefined;
+  return String(declared ?? row._id ?? row.name ?? fallback);
 }
 
 export function DoclistBody(
@@ -71,12 +79,14 @@ export function DoclistBody(
     stale,
     onRefresh,
     onMutationInvalidate,
+    onMutationHold,
     onMutationRefresh,
     onMutated,
     onDocumentChanged,
     context,
     contextView,
     contextKey,
+    invoiceSelection,
   }: {
     app: App;
     data: DoclistData;
@@ -95,6 +105,11 @@ export function DoclistBody(
     onRefresh?: () => void;
     /** Invalide immédiatement une relecture partie avant la mutation. */
     onMutationInvalidate?: () => void;
+    /**
+     * Bloque toute lecture racine tant que la relecture différée dure : aucune
+     * lecture passive ne s'intercale. Rend la libération.
+     */
+    onMutationHold?: () => () => void;
     /** Relecture racine obligatoire après mutation, coalescée par le viewer. */
     onMutationRefresh?: () => void;
     /** Une action d'ici (valider, annuler) vient de changer `subject`. */
@@ -105,6 +120,7 @@ export function DoclistBody(
     contextView?: string;
     /** Identité stable du niveau, distincte de son titre visible. */
     contextKey?: string;
+    invoiceSelection?: InvoiceSelection;
   },
 ) {
   const t = useT();
@@ -137,6 +153,7 @@ export function DoclistBody(
   activeRowIdRef.current = expandedId;
   const mountedRef = useRef(true);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const userInteractedRef = useRef(false);
   useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -144,8 +161,32 @@ export function DoclistBody(
       pendingRowIdRef.current = null;
     };
   }, []);
-  const hasLocalDetail = fixture && rows.some((row) => row._detail != null);
-  const isInspectable = !!rowAction || hasLocalDetail;
+  const [, setRouteRevision] = useState(0);
+  useLayoutEffect(() => {
+    if (!invoiceSelection) return;
+    const update = () => setRouteRevision((revision) => revision + 1);
+    const unsubscribe = invoiceSelection.subscribe(update);
+    update();
+    return unsubscribe;
+  }, [invoiceSelection]);
+  const cancelFollow = invoiceSelection?.cancelPending;
+  useLayoutEffect(() => cancelFollow, [
+    cancelFollow,
+    data.doctype,
+    data._availableTools,
+    serverTools,
+    rowAction,
+    list.sorted,
+    list.page,
+    contextKey,
+    contextView,
+    expandedId,
+  ]);
+  const following = Boolean(
+    invoiceSelection?.canFollow() && !fixture && serverTools &&
+      data.doctype === SALES_INVOICE_DOCTYPE &&
+      hasExplicitAvailableTool(data._availableTools, SALES_INVOICE_GET),
+  );
   const listContextView = contextView ?? data._title ?? data.doctype ??
     "Document";
   const listContextKey = contextKey ?? listContextView;
@@ -153,7 +194,7 @@ export function DoclistBody(
 
   function groupMemberForRow(row: Row, rowIndex: number) {
     if (!data.doctype) return null;
-    const name = resolveRowId(row, rowAction, String(rowIndex));
+    const name = resolveRowId(row, payloadRowAction, String(rowIndex));
     const envelope = recordOf(row, { doctype: data.doctype, name });
     return envelope
       ? doclistGroupMember(
@@ -186,24 +227,17 @@ export function DoclistBody(
       return member ? [member] : [];
     })
     : [];
-  const selectedMembers = groupConfig && context
-    ? list.sorted.flatMap((row, index) => {
-      const item = contextItemForRow(row, index);
-      const member = groupMemberForRow(row, index);
-      return item && member && context.isSelected(item) ? [member] : [];
-    })
-    : [];
-  const headerSelection = doclistHeaderSelection(
-    filteredMembers,
-    selectedMembers,
-  );
-  const selection = groupConfig && context
+  const pins = groupConfig && context
+    ? context.recordPins(groupConfig.doctype)
+    : undefined;
+  const selection = groupConfig && context && pins
     ? {
-      ...headerSelection,
-      isSelected: (row: Row, index: number) => {
-        const item = contextItemForRow(row, index);
-        return item ? context.isSelected(item) : false;
-      },
+      pressedFor: (name: string): boolean | "mixed" =>
+        !pins.selected.has(name)
+          ? false
+          : pins.shared.has(name)
+          ? true
+          : "mixed",
       onToggle: (row: Row, index: number, shiftKey: boolean) => {
         const member = groupMemberForRow(row, index);
         if (!member) return;
@@ -223,16 +257,12 @@ export function DoclistBody(
           void context.toggleGroupMember(groupConfig, member);
         }
       },
-      onToggleAll: () => {
-        const operation = doclistFilteredSelectionOperation(
-          headerSelection.checked,
-          filteredMembers,
-        );
-        if (operation.kind === "remove") {
-          void context.removeGroupMembers(groupConfig, operation.names);
-        } else {
-          void context.addGroupMembers(groupConfig, operation.members);
-        }
+      onAdd: (entries: readonly { row: Row; index: number }[]) => {
+        const members = entries.flatMap(({ row, index }) => {
+          const member = groupMemberForRow(row, index);
+          return member ? [member] : [];
+        });
+        if (members.length) void context.addGroupMembers(groupConfig, members);
       },
     }
     : undefined;
@@ -242,7 +272,7 @@ export function DoclistBody(
     rowIndex: number,
   ) {
     if (!context?.supported || !data.doctype) return null;
-    const rowId = resolveRowId(row, rowAction, String(rowIndex));
+    const rowId = resolveRowId(row, payloadRowAction, String(rowIndex));
     const envelope = recordOf(row, { doctype: data.doctype, name: rowId });
     return envelope
       ? doclistRowContextItem(
@@ -279,7 +309,7 @@ export function DoclistBody(
     list.tableColumns,
     reconcileView,
     reconcileGroup,
-    rowAction,
+    payloadRowAction,
     rows,
   ]);
 
@@ -292,7 +322,7 @@ export function DoclistBody(
       return;
     }
     const row = pageRows.find((r, i) =>
-      resolveRowId(r, rowAction, String(i)) === expandedId
+      resolveRowId(r, payloadRowAction, String(i)) === expandedId
     );
     if (!row) {
       // Le tableau ne rend que `pageRows`. Chercher dans `rows` laisserait
@@ -385,9 +415,47 @@ export function DoclistBody(
     // au rafraîchissement, c'est le signal qui nous concerne.
     rows,
     rowAction,
+    payloadRowAction,
     fixture,
     data.doctype,
   ]);
+
+  // Le détail ouvert se relit seul, sans rien montrer : ni squelette, ni
+  // changement de ligne, de page, de tri ou de défilement.
+  usePolledRead<ToolResultPayload>({
+    key: `${expandedId}`,
+    enabled: !fixture,
+    read: rowAction && expandedId !== null && expanded.id === expandedId &&
+        !expanded.loading && expanded.data
+      ? (signal) =>
+        app.callServerTool(
+          {
+            name: rowAction.toolName,
+            arguments: {
+              ...rowAction.extraArgs,
+              [rowAction.argName]: expandedId,
+            },
+          },
+          { timeout: TOOL_CALL_TIMEOUT_MS, signal },
+        )
+      : undefined,
+    fingerprint: fingerprintOfResult,
+    onResult: (result) => {
+      const text = extractToolResultText(result);
+      if (!text) throw new Error("detail answer holds no body");
+      const envelope = recordOf(JSON.parse(text), {
+        doctype: data.doctype,
+        name: expandedId ?? "",
+      });
+      if (!envelope) throw new Error("document envelope is invalid");
+      const shown = expandedRef.current;
+      if (
+        shown.id !== expandedId ||
+        JSON.stringify(shown.data) === JSON.stringify(envelope)
+      ) return;
+      setExpanded({ id: expandedId, data: envelope, loading: false });
+    },
+  });
 
   // Un détail sous le pli n'existe pas pour qui l'a demandé. On scrolle le
   // conteneur interne seulement : `scrollIntoView` remonterait jusqu'à
@@ -395,58 +463,90 @@ export function DoclistBody(
   // asynchrone le premier passage vise le squelette (144 px) ; quand
   // l'enveloppe arrive, `id` ne change pas, il faut un second scroll.
   useEffect(() => {
-    if (expanded.id === null) return;
+    if (expanded.id === null) {
+      userInteractedRef.current = false;
+      return;
+    }
+    userInteractedRef.current = false;
     const panel = document.getElementById(doclistDetailPanelId(expanded.id));
     const scroller = scrollerRef.current;
     if (!panel || !scroller) return;
     const still = typeof matchMedia === "function" &&
       matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const delta = nearestScrollDelta(
-      scroller.getBoundingClientRect(),
-      panel.getBoundingClientRect(),
-    );
-    if (delta === 0) return;
-    scroller.scrollTo({
-      top: scroller.scrollTop + delta,
-      behavior: still ? "auto" : "smooth",
-    });
+    const scrollNearest = () => {
+      if (userInteractedRef.current) return;
+      const delta = nearestScrollDelta(
+        scroller.getBoundingClientRect(),
+        panel.getBoundingClientRect(),
+        DETAIL_SCROLL_MARGIN_PX,
+      );
+      if (delta === 0) return;
+      scroller.scrollTo({
+        top: scroller.scrollTop + delta,
+        behavior: still ? "auto" : "smooth",
+      });
+    };
+    scrollNearest();
+    const markInteracted = () => {
+      userInteractedRef.current = true;
+    };
+    scroller.addEventListener("wheel", markInteracted, { passive: true });
+    scroller.addEventListener("touchstart", markInteracted, { passive: true });
+    scroller.addEventListener("pointerdown", markInteracted, { passive: true });
+    let lastHeight = panel.getBoundingClientRect().height;
+    const observer = typeof ResizeObserver === "function"
+      ? new ResizeObserver(() => {
+        const nextHeight = panel.getBoundingClientRect().height;
+        if (nextHeight <= lastHeight) {
+          lastHeight = nextHeight;
+          return;
+        }
+        lastHeight = nextHeight;
+        scrollNearest();
+      })
+      : undefined;
+    observer?.observe(panel);
+    return () => {
+      scroller.removeEventListener("wheel", markInteracted);
+      scroller.removeEventListener("touchstart", markInteracted);
+      scroller.removeEventListener("pointerdown", markInteracted);
+      observer?.disconnect();
+    };
   }, [expanded.id, expanded.loading]);
 
   function rowInteractionTarget(
     row: Row,
     rowIndex: number,
   ): ContextInteractionTarget | undefined {
-    const rowId = resolveRowId(row, rowAction, String(rowIndex));
-    const item = contextItemForRow(row, rowIndex);
-    if (!item && !isInspectable) return undefined;
-    const label = item?.label ?? rowId;
-    const selected = item ? context?.isSelected(item) ?? false : undefined;
+    const rowId = resolveRowId(row, payloadRowAction, String(rowIndex));
+    const isInspectable = Boolean(rowAction || row._detail != null);
+    const invoice = following ? invoiceSelectionRef(data.doctype, row) : null;
+    if (invoice && invoiceSelection) {
+      return {
+        label: t("document.row.open_follow", { label: invoice.name }),
+        clickAction: "detail",
+        onActivate: () =>
+          invoiceSelection.select(invoice, () => {
+            if (mountedRef.current && isInspectable) list.setExpandedId(rowId);
+          }),
+      };
+    }
+    if (!isInspectable) return;
+    const expanded = expandedId === rowId;
+    const toggle = () => {
+      cancelFollow?.();
+      list.setExpandedId(expanded ? null : rowId);
+    };
     return {
-      label: isInspectable
-        ? t(
-          item
-            ? (expandedId === rowId
-              ? "document.row.close_detail"
-              : "document.row.open_detail")
-            : (expandedId === rowId
-              ? "document.row.close_detail_only"
-              : "document.row.open_detail_only"),
-          { label },
-        )
-        : t("context.active.toggle", { label }),
-      selected,
-      expanded: isInspectable ? expandedId === rowId : undefined,
-      detailLabel: label,
-      controls: isInspectable ? doclistDetailPanelId(rowId) : undefined,
-      onActivate: () => {
-        if (!item) return;
-        if (isInspectable) return context?.toggleReversible(item);
-        void context?.toggle(item);
-      },
-      doublePolicy: "local",
-      onDoubleActivate: isInspectable
-        ? () => list.setExpandedId(expandedId === rowId ? null : rowId)
-        : undefined,
+      label: t(
+        expanded ? "interaction.detail.close" : "interaction.detail.open",
+        { label: rowId },
+      ),
+      clickAction: "detail",
+      detailLabel: rowId,
+      expanded,
+      controls: doclistDetailPanelId(rowId),
+      onActivate: toggle,
     };
   }
 
@@ -476,6 +576,9 @@ export function DoclistBody(
       return false;
     }
     const currentId = currentEnvelope.name;
+    // Held from the invalidation to the root reread: no passive read lands
+    // while the old row is still busy.
+    const release = onMutationHold?.();
     onMutationInvalidate?.();
     try {
       // Keep the old row busy until ERPNext can be read back reliably.
@@ -522,6 +625,46 @@ export function DoclistBody(
     } finally {
       // Root invalidation needs its refresh even after the child row closes.
       onMutationRefresh?.();
+      release?.();
+    }
+  }
+
+  /**
+   * A refused submit or cancel wrote nothing: the row is read again at once,
+   * with no pause, no hold and no write to read back, so the version that
+   * replaced the one shown is on screen and the action is offered again.
+   */
+  async function rereadRowAfterRefusal(
+    currentEnvelope: DocumentEnvelope,
+  ): Promise<void> {
+    if (!rowAction || !actionTargetIsCurrent(currentEnvelope)) return;
+    const currentId = currentEnvelope.name;
+    try {
+      const readBack = await app.callServerTool({
+        name: rowAction.toolName,
+        arguments: {
+          ...rowAction.extraArgs,
+          [rowAction.argName]: currentId,
+        },
+      }, { timeout: TOOL_CALL_TIMEOUT_MS });
+      if (!actionTargetIsCurrent(currentEnvelope)) return;
+      if (readBack.isError) throw new Error("document re-read failed");
+      const text = extractToolResultText(readBack);
+      if (!text) throw new Error("document re-read is empty");
+      const envelope = recordOf(JSON.parse(text), {
+        doctype: currentEnvelope.doctype,
+        name: currentId,
+      });
+      if (
+        !envelope || envelope.doctype !== currentEnvelope.doctype ||
+        envelope.name !== currentId
+      ) throw new Error("document envelope is invalid");
+      setExpanded({ id: currentId, data: envelope, loading: false });
+      onError(null);
+    } catch {
+      if (!actionTargetIsCurrent(currentEnvelope)) return;
+      // The refusal already said the shown version is old: say the read failed.
+      onError(t("doclist.error.load_details"));
     }
   }
 
@@ -556,6 +699,11 @@ export function DoclistBody(
         return { error: cause instanceof Error ? cause.message : null };
       }
       if (!actionTargetIsCurrent(actionEnvelope)) return false;
+      if (documentChangedRefusal(result)) {
+        // The message shows now; the new version follows when it is read.
+        void rereadRowAfterRefusal(actionEnvelope);
+        return { documentChanged: true };
+      }
       const decision = interpretHostPurchaseInvoiceSubmit(toolName, args, {
         result,
       });
@@ -610,7 +758,10 @@ export function DoclistBody(
           fixture={fixture}
           layout={layout}
           embedded
-          onClose={() => list.setExpandedId(null)}
+          onClose={() => {
+            cancelFollow?.();
+            list.setExpandedId(null);
+          }}
           onAction={handleDetailAction}
           onJump={onJump}
           onAsk={onAsk}
@@ -627,7 +778,10 @@ export function DoclistBody(
       {layout === "mobile" && list.searchOpen && (
         <SearchRow
           value={list.filter}
-          onInput={list.setFilter}
+          onInput={(filter) => {
+            cancelFollow?.();
+            list.setFilter(filter);
+          }}
           onClose={() => list.setSearchOpen(false)}
         />
       )}
@@ -638,7 +792,10 @@ export function DoclistBody(
           counts={list.chipCounts}
           total={rows.length}
           pill={layout === "mobile"}
-          onFilterChange={list.setChipFilter}
+          onFilterChange={(column, value) => {
+            cancelFollow?.();
+            list.setChipFilter(column, value);
+          }}
         />
       )}
       {stale && (
@@ -666,21 +823,35 @@ export function DoclistBody(
           ref={scrollerRef}
           class="scroll-slim min-h-0 flex-1 overflow-y-auto"
         >
-          <DoclistTable
-            columns={list.tableColumns}
-            rows={list.pageRows}
-            rowId={(row, index) => resolveRowId(row, rowAction, String(index))}
-            selectedId={expandedId}
-            struckId={stale?.subject ?? null}
-            sortKey={list.sortKey}
-            sortDir={list.sortDir}
-            onSort={list.handleSort}
-            interactionTarget={rowInteractionTarget}
-            selection={selection}
-            layout={layout}
-            amountKey={list.amountKey}
-            detail={inlineDetail}
-          />
+          <div class={inspecting ? "pb-3" : undefined}>
+            <DoclistTable
+              columns={list.tableColumns}
+              rows={list.pageRows}
+              rowId={(row, index) =>
+                resolveRowId(row, payloadRowAction, String(index))}
+              selectedId={expandedId}
+              isFollowed={following && invoiceSelection
+                ? (row) => {
+                  const invoice = invoiceSelectionRef(data.doctype, row);
+                  return invoice !== null && invoiceSelection.isOpen(invoice);
+                }
+                : undefined}
+              struckId={stale?.subject ?? null}
+              sortKey={list.sortKey}
+              sortDir={list.sortDir}
+              onSort={(key) => {
+                cancelFollow?.();
+                list.handleSort(key);
+              }}
+              interactionTarget={rowInteractionTarget}
+              selection={selection}
+              selectionMode={context?.selectionMode}
+              onExitSelectionMode={context?.exitSelectionMode}
+              layout={layout}
+              amountKey={list.amountKey}
+              detail={inlineDetail}
+            />
+          </div>
         </div>
         {list.amountTotal !== null && (
           <TotalRow
@@ -706,7 +877,10 @@ export function DoclistBody(
               <ToolButton
                 disabled={list.page === 0}
                 aria-label={t("common.pagination.prev")}
-                onClick={() => list.setPage(list.page - 1)}
+                onClick={() => {
+                  cancelFollow?.();
+                  list.setPage(list.page - 1);
+                }}
               >
                 ‹
               </ToolButton>
@@ -716,7 +890,10 @@ export function DoclistBody(
               <ToolButton
                 disabled={list.page >= list.totalPages - 1}
                 aria-label={t("common.pagination.next")}
-                onClick={() => list.setPage(list.page + 1)}
+                onClick={() => {
+                  cancelFollow?.();
+                  list.setPage(list.page + 1);
+                }}
               >
                 ›
               </ToolButton>

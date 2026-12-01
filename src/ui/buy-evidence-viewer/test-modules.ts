@@ -12,6 +12,7 @@ export async function viewerTestDenoConfig(): Promise<unknown> {
       "@mcpview/view",
       "@mcpview/contracts",
       "@mcpview/components",
+      "@mcpview/compose",
       "preact",
       "@modelcontextprotocol/ext-apps",
     ]
@@ -35,11 +36,14 @@ export async function viewerTestDenoConfig(): Promise<unknown> {
       }
     }
   }
+  // The viewers' Vite alias for `src/ui/`, for tests that mount a whole viewer.
+  imports["~/"] = pathToFileURL(join(VIEWER_ROOT, "..", "/")).href;
   // This test-only helper is deliberately absent from the runtime npm package.
   imports["@mcpview/components/testing"] =
     "https://raw.githubusercontent.com/mcpview/mcpview/50756aaf062794f08bf412cf0762a4aa8988b28d/packages/view-components/src/testing/surface-app-double.ts";
 
   return {
+    nodeModulesDir: "auto",
     // The @mcpview/* family is released in lockstep, so these exact versions
     // are too fresh for the one-day delay; the exemption mirrors the
     // `jsr:@mcpview/server` one in the root deno.json. Every other dependency
@@ -50,6 +54,8 @@ export async function viewerTestDenoConfig(): Promise<unknown> {
         "npm:@mcpview/view",
         "npm:@mcpview/contracts",
         "npm:@mcpview/components",
+        "npm:@mcpview/compose",
+        "npm:@mcpview/server",
       ],
     },
     unstable: ["sloppy-imports"],
@@ -77,6 +83,8 @@ export async function viewerTestDenoConfig(): Promise<unknown> {
         pathToFileURL(join(VIEWER_ROOT, "svg-url-shim.ts")).href,
     },
     scopes: {
+      // The root server uses JSR. Viewer imports use the npm builds from the UI lockfile.
+      [`${pathToFileURL(join(VIEWER_ROOT, "..")).href}/`]: imports,
       [`${pathToFileURL(SHARED_ROOT).href}/`]: {
         "./casys-logo.svg?url": pathToFileURL(
           join(VIEWER_ROOT, "svg-url-shim.ts"),

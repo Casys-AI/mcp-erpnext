@@ -8,6 +8,20 @@
 
 @import "./shared/tokens.css";
 
+[data-mcp-view-context-row],
+.mcp-view-context-row-outline {
+  --mcp-view-context-row-accent: var(--color-accent);
+}
+
+.mcp-view-context-pin,
+.mcp-view-disclosure-chevron {
+  --mcp-view-quiet: var(--color-ink-faint);
+  --mcp-view-accent: var(--color-accent);
+  --mcp-view-accent-text: var(--color-accent);
+  --mcp-view-subtle: var(--color-control);
+  --mcp-view-radius-control: var(--radius-chip);
+}
+
 @layer base {
   /**
    * Surtout ne pas poser de font-size ici : `rem` se rapporte à la racine, et
@@ -232,6 +246,31 @@
   }
   .drag-scroll::-webkit-scrollbar {
     display: none;
+  }
+
+  /* Tableau doclist : cache les colonnes secondaires sous 760 px (ex. panneau Compose 50/50). */
+  .doclist-table-wrap {
+    container-type: inline-size;
+  }
+
+  @container (width < 760px) {
+    .doclist-table-wrap [data-col-priority="low"] {
+      display: none;
+    }
+
+    .doclist-table-wrap td[data-narrow-last] {
+      border-right-width: 2px;
+      border-right-style: solid;
+      border-right-color: transparent;
+    }
+
+    .doclist-table-wrap td[data-narrow-last="selected"] {
+      border-right-color: var(--color-accent);
+    }
+
+    .doclist-table-wrap tr:active td[data-narrow-last="interactive"] {
+      border-right-color: var(--color-accent-edge);
+    }
   }
 }
 

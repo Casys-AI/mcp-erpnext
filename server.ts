@@ -32,13 +32,19 @@
  */
 
 import { launchInspector, MCP_APP_MIME_TYPE, McpApp } from "@mcpview/server";
+import { registerCodeModeTools } from "./src/code-mode/register.ts";
+import { registerCodeModeView } from "./src/code-mode/view.ts";
 import { ErpNextToolsClient } from "./src/client.ts";
+import {
+  configuredUploadLimit,
+  uploadRequestBytes,
+} from "./src/api/frappe-client.ts";
 import {
   assertNonEmptySelection,
   isToolFilterError,
 } from "./src/tools/selection.ts";
 import { readSelectionConfig } from "./src/tools/selection-config.ts";
-import { FrappeAPIError } from "./src/api/frappe-client.ts";
+import { renderErrorText } from "./src/tools/errors.ts";
 import { UI_VIEWERS, withViewerResourceMeta } from "./src/ui/viewers.ts";
 import {
   BUY_VIEW_APP_MANIFEST,
@@ -64,7 +70,8 @@ import { buildAuthProvider, loadAuthConfig } from "./src/auth/config.ts";
 import { warmCache } from "./src/cache/warm.ts";
 import { resourceMetadataRoute } from "./src/auth/resource-metadata-route.ts";
 import { loadMrtrConfig } from "./src/mrtr/config.ts";
-import { ACTIVE_CONTEXT_INSTRUCTIONS } from "./src/server-instructions.ts";
+import { serverInstructions } from "./src/server-instructions.ts";
+import { isServerModeError, readServerMode } from "./src/server-mode.ts";
 
 const DEFAULT_HTTP_PORT = 3012;
 
@@ -98,17 +105,22 @@ async function main() {
 
   // Inspector mode — launch MCP Inspector for interactive debugging
   if (args.includes("--inspect")) {
+    const forwarded = args.filter((arg) => arg !== "--inspect");
     await launchInspector("deno", [
       "run",
       "--allow-all",
       import.meta.filename!,
+      ...forwarded,
     ]);
     return;
   }
 
-  // Tool filtering (--categories, --exclude-categories, --exclude-tools and the
-  // ERPNEXT_* equivalents). Read once at startup; invalid input fails here,
-  // before anything is registered.
+  // Server execution mode (--mode=standard|code-mode or ERPNEXT_MODE; default
+  // standard) and tool filtering (--categories, --exclude-categories,
+  // --exclude-tools and the ERPNEXT_* equivalents). Read once at startup;
+  // invalid input fails here, before anything is registered.
+  const serverMode = readServerMode(args);
+  const isCodeMode = serverMode.mode === "code-mode";
   const selectionConfig = readSelectionConfig(args);
   for (const warning of selectionConfig.warnings) {
     console.error(warning.message);
@@ -134,7 +146,17 @@ async function main() {
   const authMetadataRoute = authProvider
     ? resourceMetadataRoute(authProvider)
     : undefined;
-  const mrtrConfig = loadMrtrConfig();
+  const mrtrConfig = loadMrtrConfig() ?? (isCodeMode
+    ? {
+      // Pending Code Mode confirmations live in this process. An ephemeral
+      // signing key protects a single-instance installation without an
+      // additional flag.
+      signingKey: Array.from(
+        crypto.getRandomValues(new Uint8Array(32)),
+        (n) => n.toString(16).padStart(2, "0"),
+      ).join(""),
+    }
+    : undefined);
 
   // Initialize tools client
   const toolsClient = new ErpNextToolsClient(
@@ -159,9 +181,10 @@ async function main() {
   // Build MCP server
   const server = new McpApp({
     name: "mcp-erpnext",
-    version: "3.5.0",
-    instructions: ACTIVE_CONTEXT_INSTRUCTIONS,
+    version: "3.6.0",
+    instructions: serverInstructions(serverMode.mode),
     transport: "stateless",
+    advertiseAppOnlyTools: isCodeMode,
     cache: {
       ttlMs: 3_600_000,
       scope: "public",
@@ -172,17 +195,11 @@ async function main() {
     validateSchema: true,
     auth: authProvider ? { provider: authProvider } : undefined,
     logger: (msg: string) => console.error(`[mcp-erpnext] ${msg}`),
-    toolErrorMapper: (error: unknown) => {
-      if (error instanceof FrappeAPIError) return error.message;
-      if (error instanceof Error) return error.message;
-      return String(error);
-    },
+    // Only the message reaches the client: render typed errors (code and
+    // recovery as properties) in the `[tool] CODE:` contract on the way out.
+    toolErrorMapper: (error: unknown, toolName: string) =>
+      renderErrorText(error, toolName),
   });
-
-  // Register all tools with their handlers
-  const mcpTools = toolsClient.toMCPFormat();
-  const handlers = toolsClient.buildHandlersMap();
-  server.registerTools(mcpTools, handlers);
 
   registerBuyViewAppManifest(server);
 
@@ -243,6 +260,22 @@ async function main() {
     }
   }
 
+  let modeSummary: string;
+  if (isCodeMode) {
+    const codeModeView = registerCodeModeView(server, import.meta.url);
+    const operationCount = registerCodeModeTools(
+      server,
+      toolsClient,
+      codeModeView,
+    );
+    modeSummary = `Code Mode — execute with ${operationCount} operations`;
+  } else {
+    const mcpTools = toolsClient.toMCPFormat();
+    const handlers = toolsClient.buildHandlersMap();
+    server.registerTools(mcpTools, handlers);
+    modeSummary = `Standard Mode — ${mcpTools.length} tools`;
+  }
+
   if (skippedRemoteViewers.length > 0) {
     console.error(
       `[mcp-erpnext] ${
@@ -274,8 +307,11 @@ async function main() {
       selectionConfig.excludeTools.join(", ")
     } [${sources.excludeTools}]`,
   ].filter(Boolean).join("; ");
+  const modeSource = serverMode.source === "default"
+    ? ""
+    : ` [${serverMode.source}]`;
   console.error(
-    `[mcp-erpnext] Initialized — ${toolsClient.count} tools${
+    `[mcp-erpnext] Initialized ${modeSummary}${modeSource}${
       filterSummary ? ` (${filterSummary})` : ""
     }`,
   );
@@ -317,6 +353,8 @@ async function main() {
       port: httpPort,
       hostname,
       cors: true,
+      // An attachment upload must fit: the framework default stops near 750 kB.
+      maxBodyBytes: uploadRequestBytes(configuredUploadLimit()),
       customRoutes: authMetadataRoute ? [authMetadataRoute] : undefined,
       onListen: (info: { hostname: string; port: number }) => {
         console.error(
@@ -343,7 +381,7 @@ async function main() {
 }
 
 main().catch((err) => {
-  if (isToolFilterError(err)) {
+  if (isToolFilterError(err) || isServerModeError(err)) {
     // One compact diagnostic, with the same fields as viewer resource errors.
     // stderr only — stdout carries the MCP protocol in stdio mode.
     console.error(

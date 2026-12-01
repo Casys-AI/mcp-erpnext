@@ -11,7 +11,7 @@ Deno.test("buy evidence app composes DocumentSurface without live DocViewer hook
     new URL("./src/main.tsx", import.meta.url),
   );
   assertStringIncludes(components, "DocumentSurface");
-  assertStringIncludes(components, "live={false}");
+  assertStringIncludes(components, "live: false");
   assertEquals(components.includes("DocViewer"), false);
   assertEquals(components.includes("callServerTool"), false);
   assertEquals(components.includes("erpnext_file_"), false);
@@ -29,7 +29,7 @@ Deno.test("live DocViewer keeps refresh and mutation hooks", async () => {
     new URL("../doc-viewer/src/DocViewer.tsx", import.meta.url),
   );
   assertStringIncludes(viewer, "callServerTool");
-  assertStringIncludes(viewer, "REFRESH_INTERVAL_MS");
+  assertStringIncludes(viewer, "useViewerRefresh");
   assertStringIncludes(viewer, "useAttachments");
   assert(viewer.includes("erpnext_doc_submit") || viewer.includes("canSubmit"));
 });

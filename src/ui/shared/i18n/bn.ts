@@ -13,6 +13,27 @@ export const bn: Record<string, string> = {
   "common.refreshing": "রিফ্রেশ হচ্ছে…",
   "common.refresh": "রিফ্রেশ করুন",
   "common.close": "বন্ধ করুন",
+  "code_mode.confirm_change": "ERPNext-এ পরিবর্তন নিশ্চিত করুন",
+  "code_mode.approve": "অনুমোদন দিন",
+  "code_mode.waiting": "ERPNext-এর উত্তরের অপেক্ষায়…",
+  "code_mode.applied_before": "এই প্রোগ্রামে ইতিমধ্যে প্রয়োগ হয়েছে:",
+  "code_mode.failed_before": "পাঠানো হয়েছে কিন্তু ব্যর্থ, সম্ভবত আংশিক প্রয়োগ:",
+  "code_mode.rejected_before": "প্রত্যাখ্যাত, ERPNext-এ কখনও পাঠানো হয়নি:",
+  "code_mode.snippet_updated": "স্নিপেট আপডেট হয়েছে",
+  "code_mode.move_panel": "{name} সরান",
+  "code_mode.layout_pending": "পরের বার্তার জন্য বিন্যাস প্রস্তুত হচ্ছে…",
+  "code_mode.layout_failed": "নতুন বিন্যাসটি এই কথোপকথনে যোগ করা যায়নি।",
+  "code_mode.layout_local": "এই হোস্টে বিন্যাসের পরিবর্তন শুধু এই দৃশ্যেই থাকে।",
+  "code_mode.layout_restore_failed":
+    "সংরক্ষিত বিন্যাস পুনরুদ্ধার করা যায়নি। ডিফল্ট বিন্যাস দেখানো হচ্ছে।",
+  "code_mode.snippet_saved": "স্নিপেট সংরক্ষিত হয়েছে",
+  "code_mode.snippet_library": "আমার স্নিপেট",
+  "code_mode.snippet_view": "স্ক্রিপ্ট দেখুন",
+  "code_mode.snippet_view_named": "{name}-এর স্ক্রিপ্ট দেখুন",
+  "code_mode.snippet_search": "নাম বা বিবরণ দিয়ে খুঁজুন",
+  "code_mode.snippet_no_match": "অনুসন্ধানের সঙ্গে কোনো স্নিপেট মেলেনি।",
+  "code_mode.snippet_empty": "কোনো স্নিপেট সংরক্ষিত নেই।",
+  "code_mode.snippet_failed": "স্নিপেটের অনুরোধটি সম্পন্ন করা যায়নি।",
   "common.cancel": "বাতিল করুন",
   "common.submit": "সাবমিট করুন",
   "common.back": "পেছনে",
@@ -51,6 +72,8 @@ export const bn: Record<string, string> = {
   "document.table.no_columns": "দেখানোর মতো কোনো কলাম নেই",
   "document.json": "মূল নথির JSON",
   "document.action.refresh_pending": "পরিবর্তন সংরক্ষিত — রিফ্রেশ এখনও বাকি",
+  "document.action.changed":
+    "দেখানোর পর নথিটি বদলে গেছে — কিছুই পাঠানো হয়নি। বর্তমান মানগুলো যাচাই করে আবার চেষ্টা করুন।",
   "document.company.general": "কোম্পানির পরিচিতি",
   "document.company.advanced": "উন্নত সেটিংস",
   "document.company.field.company_name": "নাম",
@@ -215,9 +238,6 @@ export const bn: Record<string, string> = {
   "kpi.coverage.lines": "সারি: {count}",
   "kpi.coverage.omitted": "না দেখানো অতিরিক্ত আইটেম/গুদাম জোড়া: {count}",
   "kpi.coverage.unknown": "কভারেজ উপলব্ধ নয়",
-  "kpi.drilldown.title_message": "কথোপকথনে জিজ্ঞাসা করতে ডাবল-ক্লিক করুন বা এন্টার চাপুন",
-  "kpi.drilldown.title_context":
-    "প্রসঙ্গে যোগ/সরাতে ক্লিক বা স্পেস চাপুন · বিবরণের জন্য ডাবল-ক্লিক বা এন্টার চাপুন",
   // ── /KPI ভিউয়ার ───────────────────────────────────────────────────────────
 
   // ── চালান ভিউয়ার ────────────────────────────────────────────────────────
@@ -323,19 +343,30 @@ export const bn: Record<string, string> = {
   "drill.sent": "কথোপকথনে পাঠানো হয়েছে",
   "message.sending": "পাঠানো হচ্ছে…",
   "message.send_error": "কথোপকথনে পাঠানো যায়নি",
+  "context.active.partly_shared":
+    "আংশিক শেয়ার করা হয়েছে ({total}টির মধ্যে {shared}টি)",
+  "context.active.details_shared": "বিবরণ শেয়ার করা হয়েছে",
+  "context.active.rows_selected": "{count}টি সারি · {doctype}",
+  "context.active.truncated_selection":
+    "নির্বাচিত প্রথম {included}টি (মোট {total}টি)",
   "context.active.label": "প্রসঙ্গ",
   "context.active.items": "সক্রিয় প্রসঙ্গ নির্বাচন",
   "context.active.attachment": "{name} · {size} · এই ফাইলটি মডেলে পাঠানো হবে",
   "context.active.select": "{label} সক্রিয় প্রসঙ্গে যোগ করুন",
   "context.active.clear": "{label} সক্রিয় প্রসঙ্গ থেকে সরান",
   "context.active.clear_all": "সব মুছুন",
+  "context.active.pinned_status": "সক্রিয় প্রসঙ্গে আছে",
+  "context.active.select_mode": "নির্বাচন",
+  "context.active.select_done": "সম্পন্ন",
+  "context.active.select_mode_hint":
+    "প্রসঙ্গের জন্য আইটেম নির্বাচন করুন (অথবা Cmd/Ctrl+ক্লিক)",
   "context.active.error": "প্রসঙ্গ হালনাগাদ হয়নি",
   "context.active.pending": "প্রসঙ্গ হালনাগাদ হচ্ছে…",
   "context.active.evicted": "সর্বোচ্চ ৮ · {label} সরানো হয়েছে",
   "interaction.detail.open": "{label}-এর বিবরণ খুলুন",
   "interaction.detail.close": "{label}-এর বিবরণ বন্ধ করুন",
-  "interaction.detail.open_hint": "বিবরণ · ডাবল-ক্লিক",
-  "interaction.detail.close_hint": "বন্ধ · ডাবল-ক্লিক",
+  "interaction.detail.open_hint": "বিবরণ",
+  "interaction.detail.close_hint": "বন্ধ",
   // ── détail sans double-clic : boutons visibles (tactile) ──
   "interaction.detail.button_hint": "বিবরণ",
   "interaction.detail.ask": "{label} নিয়ে জিজ্ঞাসা করুন",
@@ -343,25 +374,8 @@ export const bn: Record<string, string> = {
   "chart.detail_bar.open": "বিবরণ খুলুন: {label}",
   "chart.detail_bar.close": "বিবরণ বন্ধ করুন: {label}",
   "chart.detail_bar.ask": "জিজ্ঞাসা করুন: {label}",
-  "document.row.open_actions":
-    "{label} প্রসঙ্গে যোগ বা সরাতে ক্লিক বা স্পেস চাপুন · কাজ দেখতে ডাবল-ক্লিক বা এন্টার চাপুন",
-  "document.row.close_actions":
-    "{label} প্রসঙ্গে যোগ বা সরাতে ক্লিক বা স্পেস চাপুন · কাজ বন্ধ করতে ডাবল-ক্লিক বা এন্টার চাপুন",
-  "document.row.open_actions_only":
-    "{label}-এর কাজ দেখতে ডাবল-ক্লিক করুন বা এন্টার চাপুন",
-  "document.row.close_actions_only":
-    "{label}-এর কাজ বন্ধ করতে ডাবল-ক্লিক করুন বা এন্টার চাপুন",
-  "document.row.open_detail":
-    "{label} প্রসঙ্গে যোগ বা সরাতে ক্লিক বা স্পেস চাপুন · বিবরণ খুলতে ডাবল-ক্লিক বা এন্টার চাপুন",
-  "document.row.close_detail":
-    "{label} প্রসঙ্গে যোগ বা সরাতে ক্লিক বা স্পেস চাপুন · বিবরণ বন্ধ করতে ডাবল-ক্লিক বা এন্টার চাপুন",
-  "document.row.open_detail_only":
-    "{label}-এর বিবরণ খুলতে ডাবল-ক্লিক করুন বা এন্টার চাপুন",
-  "document.row.close_detail_only":
-    "{label}-এর বিবরণ বন্ধ করতে ডাবল-ক্লিক করুন বা এন্টার চাপুন",
-  "chart.tooltip.click_action_context": "ক্লিক: প্রসঙ্গ যোগ/সরান · ২× বিবরণ",
-  "chart.tooltip.click_action_context_only": "ক্লিক: প্রসঙ্গ যোগ/সরান",
-  "chart.tooltip.click_action_fallback": "২× বিবরণ",
+  "document.row.open_follow": "{label}-এর বিবরণ খুলুন",
+  "chart.tooltip.click_action_fallback": "ক্লিক: বিবরণ",
   "chart.tooltip.click_action_detail": "ক্লিক: বিবরণ",
   // ── নেভিগেশন স্ট্যাক (পথ, স্তর, লাফ) ──
   "nav.back": "পেছনে",

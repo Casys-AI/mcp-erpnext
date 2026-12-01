@@ -5,7 +5,14 @@
  * corps vit dans `shared/doclist` pour que toute vue puisse rendre une liste.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useViewerApp, ViewerInteractionsContext } from "~/shared/viewer-app";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "preact/hooks";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { bindHostContext } from "~/shared/host-context-hook";
 import {
@@ -18,17 +25,11 @@ import {
 import { useViewerLayout } from "~/shared/useViewerLayout";
 import { useT } from "~/shared/i18n-hook";
 import {
-  beginUiRefresh,
-  canRequestUiRefresh,
-  completeUiRefresh,
-  createUiRefreshSequence,
   extractToolResultText,
-  invalidateUiRefresh,
-  normalizeUiRefreshFailureMessage,
-  resolveUiRefreshRequest,
   type ToolResultPayload,
-  type UiRefreshRequestData,
 } from "~/shared/refresh";
+import { useViewerRefresh } from "~/shared/useViewerRefresh";
+import { DOCLIST_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
 import type { DoclistData } from "~/shared/doclist/types";
 import { exportCsv } from "~/shared/doclist/helpers";
 import { LoadingSkeleton } from "~/shared/doclist/LoadingSkeleton";
@@ -46,11 +47,14 @@ import { canShareActiveContextResource } from "~/shared/active-context.ts";
 import type { DocumentContextController } from "~/shared/document/context-interaction.ts";
 import { useActiveContext } from "~/shared/useActiveContext.ts";
 
-const app = new App({ name: "Doclist Viewer", version: "2.0.0" });
-const DOCLIST_REFRESH_INTERVAL_MS = 15_000;
+const standaloneApp = /* @__PURE__ */ new App({
+  name: "Doclist Viewer",
+  version: "2.0.0",
+});
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 
 export function DoclistViewer() {
+  const app = useViewerApp(standaloneApp);
   const t = useT();
   const fixture = isFixtureMode();
   const fixtureData = fixture ? doclistFixtureFromSearch() : null;
@@ -59,145 +63,64 @@ export function DoclistViewer() {
   );
   const [loading, setLoading] = useState(!fixture);
   const [connectFailed, setConnectFailed] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rootFreshEvent, setRootFreshEvent] = useState(0);
   const [rootMutationEvent, setRootMutationEvent] = useState(0);
   const rootEventRef = useRef(0);
   const dataRef = useRef<DoclistData | null>(fixtureData);
-  const refreshRequestRef = useRef<UiRefreshRequestData | null>(null);
-  const refreshSequenceRef = useRef(createUiRefreshSequence());
-  const lastRefreshStartedAtRef = useRef(0);
 
   function hydrateData(nextData: DoclistData) {
     dataRef.current = nextData;
-    refreshRequestRef.current = resolveUiRefreshRequest(
-      nextData,
-      refreshRequestRef.current,
-    );
     setData(nextData);
     const event = ++rootEventRef.current;
     setRootFreshEvent(event);
   }
 
-  function consumeToolResult(result: ToolResultPayload): boolean {
+  /** The applied payload, or `null` when the result holds none. */
+  function consumeToolResult(result: ToolResultPayload): DoclistData | null {
     if (result.isError) {
       const text = extractToolResultText(result);
       setError(text ?? t("doclist.error.tool_error"));
       setLoading(false);
-      return false;
+      return null;
     }
     const text = extractToolResultText(result);
-    if (!text) return false;
+    if (!text) return null;
     try {
       const parsed = JSON.parse(text);
-      if (!parsed) return false;
+      if (!parsed) return null;
       if (!Array.isArray(parsed.data)) {
         if (parsed._title || parsed._rowAction || parsed.count != null) {
           parsed.data = [];
         } else {
-          return false;
+          return null;
         }
       }
       hydrateData(parsed as DoclistData);
       setError(null);
       setLoading(false);
-      return true;
+      return parsed as DoclistData;
     } catch {
       setError(t("doclist.error.parse_payload"));
       setLoading(false);
-      return false;
+      return null;
     }
   }
 
-  async function requestRefresh(
-    options: { ignoreInterval?: boolean; force?: boolean } = {},
-  ): Promise<boolean> {
-    if (fixture) return false;
-    const request = resolveUiRefreshRequest(
-      dataRef.current,
-      refreshRequestRef.current,
-    );
-    if (
-      !request ||
-      !canRefreshDoclistRoot(
-        app.getHostCapabilities()?.serverTools,
-        dataRef.current?._availableTools,
-        request,
-      )
-    ) return false;
-
-    const sequence = refreshSequenceRef.current;
-    if (sequence.inFlight !== null) {
-      if (options.force) {
-        refreshSequenceRef.current = beginUiRefresh(sequence, {
-          force: true,
-        }).state;
-      }
-      return false;
-    }
-    const forced = Boolean(options.force || sequence.pendingForced);
-    if (
-      !canRequestUiRefresh({
-        request,
-        visibilityState: typeof document === "undefined"
-          ? "visible"
-          : document.visibilityState,
-        refreshInFlight: false,
-        now: Date.now(),
-        lastRefreshStartedAt: lastRefreshStartedAtRef.current,
-        minIntervalMs: DOCLIST_REFRESH_INTERVAL_MS,
-      }, { ignoreInterval: options.ignoreInterval || forced })
-    ) return false;
-
-    const started = beginUiRefresh(sequence, { force: forced });
-    if (started.generation === null) return false;
-    refreshSequenceRef.current = started.state;
-    lastRefreshStartedAtRef.current = Date.now();
-    setRefreshing(true);
-
-    let result: ToolResultPayload | null = null;
-    let failure: { cause: unknown } | null = null;
-    try {
-      result = await app.callServerTool(
-        { name: request.toolName, arguments: request.arguments },
-        { timeout: TOOL_CALL_TIMEOUT_MS },
-      );
-    } catch (cause) {
-      failure = { cause };
-    }
-
-    const completed = completeUiRefresh(
-      refreshSequenceRef.current,
-      started.generation,
-    );
-    refreshSequenceRef.current = completed.state;
-    let succeeded = false;
-    if (completed.accept) {
-      if (failure) {
-        setError(normalizeUiRefreshFailureMessage(failure.cause));
-      } else if (result?.isError) {
-        setError(t("common.error.refresh_failed"));
-      } else if (result && consumeToolResult(result)) {
-        succeeded = true;
-      } else {
-        setError(t("common.error.refresh_no_data"));
-      }
-    }
-    setRefreshing(false);
-    if (completed.runPending) {
-      void requestRefresh({ ignoreInterval: true, force: true });
-    }
-    return succeeded;
-  }
+  const refresher = useViewerRefresh({
+    app,
+    acceptedTools: DOCLIST_REFRESH_TOOLS,
+    availableTools: () => dataRef.current?._availableTools,
+    onResult: consumeToolResult,
+    onError: setError,
+    timeoutMs: TOOL_CALL_TIMEOUT_MS,
+    enabled: !fixture,
+  });
 
   useEffect(() => {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
-      refreshSequenceRef.current = invalidateUiRefresh(
-        refreshSequenceRef.current,
-      );
-      consumeToolResult(result);
+      refresher.hostResult(consumeToolResult(result), result);
     };
     app.ontoolinputpartial = () => {
       if (!dataRef.current) setLoading(true);
@@ -205,22 +128,6 @@ export function DoclistViewer() {
     app.connect().then(() => bindHostContext(app)).catch(() =>
       setConnectFailed(true)
     );
-  }, [fixture]);
-
-  useEffect(() => {
-    if (fixture) return;
-    const onFocus = () => void requestRefresh({ ignoreInterval: true });
-    const onVis = () => {
-      if (document.visibilityState === "visible") {
-        void requestRefresh({ ignoreInterval: true });
-      }
-    };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVis);
-    };
   }, [fixture]);
 
   if (connectFailed && !data) {
@@ -237,35 +144,30 @@ export function DoclistViewer() {
     return <DoclistEmptyState />;
   }
 
-  const refreshRequest = resolveUiRefreshRequest(
-    data,
-    refreshRequestRef.current,
-  );
+  // Same gate as the read: a payload without a manifest stays refreshable.
   const refreshAvailable = !fixture && canRefreshDoclistRoot(
     app.getHostCapabilities()?.serverTools,
     data._availableTools,
-    refreshRequest,
+    refresher.target,
   );
 
   return (
     <DoclistContent
       data={data}
       error={error}
-      refreshing={refreshing}
+      refreshing={refresher.refreshing}
       fixture={fixture}
       refreshAvailable={refreshAvailable}
       rootFreshEvent={rootFreshEvent}
       rootMutationEvent={rootMutationEvent}
-      onRefresh={() => void requestRefresh({ ignoreInterval: true })}
+      onRefresh={() => void refresher.manual()}
       onMutationInvalidate={() => {
         const event = ++rootEventRef.current;
         setRootMutationEvent(event);
-        refreshSequenceRef.current = invalidateUiRefresh(
-          refreshSequenceRef.current,
-        );
+        refresher.invalidate();
       }}
-      onMutationRefresh={() =>
-        void requestRefresh({ ignoreInterval: true, force: true })}
+      onMutationHold={refresher.hold}
+      onMutationRefresh={() => void refresher.afterWrite()}
       onError={setError}
     />
   );
@@ -281,6 +183,7 @@ function DoclistContent({
   rootMutationEvent,
   onRefresh,
   onMutationInvalidate,
+  onMutationHold,
   onMutationRefresh,
   onError,
 }: {
@@ -293,13 +196,16 @@ function DoclistContent({
   rootMutationEvent: number;
   onRefresh: () => void;
   onMutationInvalidate: () => void;
+  onMutationHold: () => () => void;
   onMutationRefresh: () => void;
   onError: (msg: string | null) => void;
 }) {
+  const app = useViewerApp(standaloneApp);
   const t = useT();
   const { ref: shellRef, layout, boundsStyle } = useViewerLayout<
     HTMLDivElement
   >();
+  const interactions = useContext(ViewerInteractionsContext);
   const rootTitle = data._title ?? data.doctype ?? t("doclist.title.default");
   const rootKey = viewerRootKey("doclist", data.refreshRequest, {
     doctype: data.doctype ?? null,
@@ -327,13 +233,17 @@ function DoclistContent({
   const hostCapabilities = fixture ? undefined : app.getHostCapabilities();
   const context: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
+    activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
     toggle: activeContext.toggle,
     toggleReversible: activeContext.toggleReversible,
     reconcileView: activeContext.reconcileView,
     pending: activeContext.pending,
     selection: activeContext.selection,
+    recordPins: activeContext.recordPins,
     toggleGroupMember: activeContext.toggleGroupMember,
     setGroupMembers: activeContext.setGroupMembers,
     addGroupMembers: activeContext.addGroupMembers,
@@ -355,6 +265,10 @@ function DoclistContent({
       evictedLabel={activeContext.evictedLabel}
       onRemove={activeContext.remove}
       onClear={activeContext.clear}
+      selectionMode={context.selectionMode}
+      onToggleSelectionMode={context.supported
+        ? activeContext.toggleSelectionMode
+        : undefined}
       compact={layout !== "wide"}
     />
   );
@@ -434,6 +348,7 @@ function DoclistContent({
         onMutationInvalidate={refreshAvailable
           ? onMutationInvalidate
           : undefined}
+        onMutationHold={refreshAvailable ? onMutationHold : undefined}
         onMutationRefresh={refreshAvailable ? onMutationRefresh : undefined}
         onRefresh={() => void nav.refreshLevel()}
         context={context}
@@ -456,6 +371,7 @@ function DoclistContent({
           onMutationInvalidate={refreshAvailable
             ? onMutationInvalidate
             : undefined}
+          onMutationHold={refreshAvailable ? onMutationHold : undefined}
           onMutationRefresh={refreshAvailable ? onMutationRefresh : undefined}
           onMutated={nav.markStale}
           onDocumentChanged={nav.reportDocumentChange}
@@ -465,6 +381,7 @@ function DoclistContent({
           context={context}
           contextView={rootTitle}
           contextKey={rootKey}
+          invoiceSelection={interactions?.invoiceSelection}
         />
       </LevelBody>
       <ViewerFooter layout={layout} />

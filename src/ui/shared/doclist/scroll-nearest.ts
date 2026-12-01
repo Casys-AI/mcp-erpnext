@@ -11,14 +11,20 @@
 export function nearestScrollDelta(
   scroller: { top: number; bottom: number },
   child: { top: number; bottom: number },
+  margin = 0,
 ): number {
-  if (child.top >= scroller.top && child.bottom <= scroller.bottom) {
-    return 0;
-  }
+  const safeMargin = Math.max(0, margin);
   const childHeight = child.bottom - child.top;
   const frameHeight = scroller.bottom - scroller.top;
-  if (childHeight >= frameHeight || child.top < scroller.top) {
+  const maxBottom = scroller.bottom - safeMargin;
+  if (child.top >= scroller.top && child.bottom <= maxBottom) {
+    return 0;
+  }
+  if (childHeight + safeMargin >= frameHeight || child.top < scroller.top) {
+    if (child.top >= scroller.top && child.bottom <= scroller.bottom) {
+      return 0;
+    }
     return child.top - scroller.top;
   }
-  return child.bottom - scroller.bottom;
+  return child.bottom - maxBottom;
 }

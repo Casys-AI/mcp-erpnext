@@ -13,6 +13,27 @@ export const hi: Record<string, string> = {
   "common.refreshing": "रीफ़्रेश हो रहा है…",
   "common.refresh": "रीफ़्रेश करें",
   "common.close": "बंद करें",
+  "code_mode.confirm_change": "ERPNext में बदलाव की पुष्टि करें",
+  "code_mode.approve": "मंज़ूरी दें",
+  "code_mode.waiting": "ERPNext के जवाब का इंतज़ार है…",
+  "code_mode.applied_before": "इस प्रोग्राम में पहले ही लागू हो चुका है:",
+  "code_mode.failed_before": "भेजा गया लेकिन विफल, संभवतः आंशिक रूप से लागू:",
+  "code_mode.rejected_before": "अस्वीकृत, ERPNext को कभी नहीं भेजा गया:",
+  "code_mode.snippet_updated": "स्निपेट अपडेट हो गया",
+  "code_mode.move_panel": "{name} को खिसकाएँ",
+  "code_mode.layout_pending": "अगले संदेश के लिए लेआउट तैयार हो रहा है…",
+  "code_mode.layout_failed": "नया लेआउट इस बातचीत से नहीं जोड़ा जा सका।",
+  "code_mode.layout_local": "इस होस्ट में लेआउट के बदलाव इसी दृश्य तक सीमित हैं।",
+  "code_mode.layout_restore_failed":
+    "सहेजा गया लेआउट बहाल नहीं हो सका। डिफ़ॉल्ट लेआउट दिखाया जा रहा है।",
+  "code_mode.snippet_saved": "स्निपेट सहेजा गया",
+  "code_mode.snippet_library": "मेरे स्निपेट",
+  "code_mode.snippet_view": "स्क्रिप्ट देखें",
+  "code_mode.snippet_view_named": "{name} की स्क्रिप्ट देखें",
+  "code_mode.snippet_search": "नाम या विवरण से खोजें",
+  "code_mode.snippet_no_match": "खोज से कोई स्निपेट मेल नहीं खाता।",
+  "code_mode.snippet_empty": "कोई स्निपेट सहेजा नहीं गया है।",
+  "code_mode.snippet_failed": "स्निपेट का अनुरोध पूरा नहीं हो सका।",
   "common.cancel": "रद्द करें",
   "common.submit": "सबमिट करें",
   "common.back": "वापस",
@@ -51,6 +72,8 @@ export const hi: Record<string, string> = {
   "document.table.no_columns": "कोई दिखाने योग्य कॉलम नहीं",
   "document.json": "मूल दस्तावेज़ JSON",
   "document.action.refresh_pending": "बदलाव सहेजा गया — रीफ़्रेश अभी बाकी है",
+  "document.action.changed":
+    "दिखाए जाने के बाद दस्तावेज़ बदल गया — कुछ भी नहीं भेजा गया। मौजूदा मान जाँचें, फिर दोबारा कोशिश करें।",
   "document.company.general": "कंपनी का परिचय",
   "document.company.advanced": "उन्नत सेटिंग्स",
   "document.company.field.company_name": "नाम",
@@ -219,9 +242,6 @@ export const hi: Record<string, string> = {
   "kpi.coverage.lines": "पंक्तियाँ: {count}",
   "kpi.coverage.omitted": "न दिखाए गए अतिरिक्त आइटम/गोदाम जोड़े: {count}",
   "kpi.coverage.unknown": "कवरेज उपलब्ध नहीं",
-  "kpi.drilldown.title_message": "बातचीत में पूछने के लिए दोहरा क्लिक करें या एंटर दबाएँ",
-  "kpi.drilldown.title_context":
-    "संदर्भ में जोड़ने/हटाने के लिए क्लिक या स्पेस दबाएँ · विवरण के लिए दोहरा क्लिक या एंटर दबाएँ",
   // ── /KPI व्यूअर ───────────────────────────────────────────────────────────
 
   // ── चालान व्यूअर ────────────────────────────────────────────────────────
@@ -328,19 +348,27 @@ export const hi: Record<string, string> = {
   "drill.sent": "बातचीत में भेजा गया",
   "message.sending": "भेजा जा रहा है…",
   "message.send_error": "बातचीत में नहीं भेजा जा सका",
+  "context.active.partly_shared": "आंशिक रूप से साझा ({total} में से {shared})",
+  "context.active.details_shared": "विवरण साझा",
+  "context.active.rows_selected": "{count} पंक्तियाँ · {doctype}",
+  "context.active.truncated_selection": "चयनित में से पहले {included} (कुल {total})",
   "context.active.label": "संदर्भ",
   "context.active.items": "सक्रिय संदर्भ चयन",
   "context.active.attachment": "{name} · {size} · यह फ़ाइल मॉडल को भेजी जाएगी",
   "context.active.select": "{label} को सक्रिय संदर्भ में जोड़ें",
   "context.active.clear": "{label} को सक्रिय संदर्भ से हटाएँ",
   "context.active.clear_all": "सभी हटाएँ",
+  "context.active.pinned_status": "सक्रिय संदर्भ में है",
+  "context.active.select_mode": "चुनें",
+  "context.active.select_done": "पूर्ण",
+  "context.active.select_mode_hint": "संदर्भ के लिए आइटम चुनें (या Cmd/Ctrl+क्लिक)",
   "context.active.error": "संदर्भ अद्यतन नहीं हुआ",
   "context.active.pending": "संदर्भ अद्यतन हो रहा है…",
   "context.active.evicted": "अधिकतम 8 · {label} हटाया गया",
   "interaction.detail.open": "{label} का विवरण खोलें",
   "interaction.detail.close": "{label} का विवरण बंद करें",
-  "interaction.detail.open_hint": "विवरण · दोहरा क्लिक",
-  "interaction.detail.close_hint": "बंद करें · दोहरा क्लिक",
+  "interaction.detail.open_hint": "विवरण",
+  "interaction.detail.close_hint": "बंद करें",
   // ── détail sans double-clic : boutons visibles (tactile) ──
   "interaction.detail.button_hint": "विवरण",
   "interaction.detail.ask": "{label} के बारे में पूछें",
@@ -348,25 +376,8 @@ export const hi: Record<string, string> = {
   "chart.detail_bar.open": "विवरण खोलें: {label}",
   "chart.detail_bar.close": "विवरण बंद करें: {label}",
   "chart.detail_bar.ask": "पूछें: {label}",
-  "document.row.open_actions":
-    "{label} को संदर्भ में जोड़ने या हटाने के लिए क्लिक या स्पेस दबाएँ · कार्रवाइयाँ देखने के लिए दोहरा क्लिक या एंटर दबाएँ",
-  "document.row.close_actions":
-    "{label} को संदर्भ में जोड़ने या हटाने के लिए क्लिक या स्पेस दबाएँ · कार्रवाइयाँ बंद करने के लिए दोहरा क्लिक या एंटर दबाएँ",
-  "document.row.open_actions_only":
-    "{label} की कार्रवाइयाँ देखने के लिए दोहरा क्लिक करें या एंटर दबाएँ",
-  "document.row.close_actions_only":
-    "{label} की कार्रवाइयाँ बंद करने के लिए दोहरा क्लिक करें या एंटर दबाएँ",
-  "document.row.open_detail":
-    "{label} को संदर्भ में जोड़ने या हटाने के लिए क्लिक या स्पेस दबाएँ · विवरण खोलने के लिए दोहरा क्लिक या एंटर दबाएँ",
-  "document.row.close_detail":
-    "{label} को संदर्भ में जोड़ने या हटाने के लिए क्लिक या स्पेस दबाएँ · विवरण बंद करने के लिए दोहरा क्लिक या एंटर दबाएँ",
-  "document.row.open_detail_only":
-    "{label} का विवरण खोलने के लिए दोहरा क्लिक करें या एंटर दबाएँ",
-  "document.row.close_detail_only":
-    "{label} का विवरण बंद करने के लिए दोहरा क्लिक करें या एंटर दबाएँ",
-  "chart.tooltip.click_action_context": "क्लिक: संदर्भ जोड़ें/हटाएँ · 2× विवरण",
-  "chart.tooltip.click_action_context_only": "क्लिक: संदर्भ जोड़ें/हटाएँ",
-  "chart.tooltip.click_action_fallback": "2× विवरण",
+  "document.row.open_follow": "{label} का विवरण खोलें",
+  "chart.tooltip.click_action_fallback": "क्लिक: विवरण",
   "chart.tooltip.click_action_detail": "क्लिक: विवरण",
   // ── नेविगेशन स्टैक (पथ, स्तर, छलाँग) ──
   "nav.back": "वापस",

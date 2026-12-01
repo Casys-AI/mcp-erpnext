@@ -4,12 +4,16 @@
  */
 
 import type { JSX } from "preact";
-import { useState } from "preact/hooks";
-import type { ClickIntentSingleResult } from "../click-intent.ts";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import {
+  activateNearestChartMark,
+  useChartGestures,
+} from "./use-chart-gestures.ts";
+import { ContextToggleButton } from "../ContextToggleButton.tsx";
 import { DetailToggleButton } from "../DetailToggleButton.tsx";
+import { CONTEXT_PINNED_STATUS_ID } from "../document/visual-row-props.ts";
 import { formatCurrency, formatNumber, formatPercent } from "../format";
 import { useT } from "../i18n-hook";
-import { useClickIntent } from "../useClickIntent.ts";
 import { type BarsBody, type BarsSeries, chartSeriesFormat } from "./bodies";
 import { nestedChartModel, type NestedPoint } from "./nested-chart-model.ts";
 
@@ -46,10 +50,12 @@ export function BarsLevel(
     chart,
     activeIndex,
     contextEnabled,
-    pointKey,
+    selectionMode,
+    onExitSelectionMode,
     isPointSelected,
     isPointDetailEnabled,
     onPointContext,
+    onPointRange,
     onPointDetail,
     caption,
     narrow,
@@ -57,7 +63,8 @@ export function BarsLevel(
     chart: BarsBody;
     activeIndex?: number;
     contextEnabled?: boolean;
-    pointKey?: (labelIndex: number, seriesIndex: number) => string;
+    selectionMode?: boolean;
+    onExitSelectionMode?: () => void;
     isPointSelected?: (labelIndex: number, seriesIndex: number) => boolean;
     isPointDetailEnabled?: (
       labelIndex: number,
@@ -66,14 +73,14 @@ export function BarsLevel(
     onPointContext?: (
       labelIndex: number,
       seriesIndex: number,
-    ) => ClickIntentSingleResult;
+    ) => void;
+    onPointRange?: (points: readonly [number, number][]) => void;
     onPointDetail?: (labelIndex: number, seriesIndex: number) => void;
     caption?: string;
     narrow?: boolean;
   },
 ) {
   const t = useT();
-  const clickIntent = useClickIntent();
   const { labels, datasets } = chart;
   const model = nestedChartModel(chart);
   const [preview, setPreview] = useState<
@@ -86,6 +93,8 @@ export function BarsLevel(
     {
       labelIndex: number;
       seriesIndex: number;
+      label: string;
+      series: string;
     } | null
   >(null);
   const totals = labels.map((_, index) =>
@@ -100,7 +109,16 @@ export function BarsLevel(
     Math.max(0, requestedActive),
     Math.max(0, labels.length - 1),
   );
-  const activePoint = preview ?? currentPoint ?? {
+  const inspected =
+    currentPoint && labels[currentPoint.labelIndex] === currentPoint.label &&
+      datasets[currentPoint.seriesIndex]?.label === currentPoint.series
+      ? currentPoint
+      : null;
+  const visiblePreview = preview && labels[preview.labelIndex] !== undefined &&
+      datasets[preview.seriesIndex]
+    ? preview
+    : null;
+  const activePoint = inspected ?? visiblePreview ?? {
     labelIndex: defaultActive,
     seriesIndex: 0,
   };
@@ -126,19 +144,15 @@ export function BarsLevel(
     } · ${value}`;
   };
 
-  const canSharePoint = (labelIndex: number, seriesIndex: number) =>
-    Boolean(contextEnabled && onPointContext) &&
-    labels[labelIndex] !== undefined && datasets[seriesIndex] !== undefined;
   const canOpenPoint = (labelIndex: number, seriesIndex: number) =>
     Boolean(
       onPointDetail &&
         isPointDetailEnabled?.(labelIndex, seriesIndex),
     );
   const canUsePoint = (labelIndex: number, seriesIndex: number) =>
-    canSharePoint(labelIndex, seriesIndex) ||
-    canOpenPoint(labelIndex, seriesIndex);
+    labels[labelIndex] !== undefined && datasets[seriesIndex] !== undefined;
 
-  // Voie tactile du double-clic et d'Entrée : un bouton visible sous l'étiquette
+  // Un bouton visible sous l’étiquette complète l’activation directe
   // de chaque barre qui a un détail. Chaque série garde son emplacement sous
   // l'étiquette (un vide quand elle n'a pas de détail) pour que le bouton reste
   // aligné sur sa barre ; la largeur du graphe, défilable, s'y ajuste.
@@ -156,79 +170,85 @@ export function BarsLevel(
     ),
   );
 
-  const pointIntent = (labelIndex: number, seriesIndex: number) => ({
-    key: pointKey?.(labelIndex, seriesIndex) ??
-      `nested-chart:${labelIndex}:${seriesIndex}`,
-    onSingle: () => onPointContext?.(labelIndex, seriesIndex),
-    onDouble: () => onPointDetail?.(labelIndex, seriesIndex),
-    doublePolicy: "local" as const,
-  });
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const [overflowsHorizontally, setOverflowsHorizontally] = useState(false);
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const measure = () =>
+      setOverflowsHorizontally(chartWidth > viewport.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [chartWidth]);
 
-  const previewPoint = (labelIndex: number, seriesIndex: number) => {
-    const point = { labelIndex, seriesIndex };
-    // Le footer vit hors de la zone du graphe : il conserve la dernière cible
-    // explorée après que le pointeur ou le focus a quitté le point.
-    setCurrentPoint(point);
-    setPreview(point);
-  };
-
-  const focusPoint = (labelIndex: number, seriesIndex: number) => {
-    previewPoint(labelIndex, seriesIndex);
-  };
-
-  const clickPoint = (
-    labelIndex: number,
-    seriesIndex: number,
-    clickCount: number,
-  ) => {
+  const inspectPoint = (labelIndex: number, seriesIndex: number) => {
     if (!canUsePoint(labelIndex, seriesIndex)) return;
-    focusPoint(labelIndex, seriesIndex);
-    if (canSharePoint(labelIndex, seriesIndex)) {
-      clickIntent.click(pointIntent(labelIndex, seriesIndex), clickCount);
-      return;
-    }
+    setPreview(null);
+    setCurrentPoint({
+      labelIndex,
+      seriesIndex,
+      label: labels[labelIndex],
+      series: datasets[seriesIndex].label,
+    });
   };
-
-  const doubleClickPoint = (labelIndex: number, seriesIndex: number) => {
-    if (!canOpenPoint(labelIndex, seriesIndex)) return;
-    focusPoint(labelIndex, seriesIndex);
-    if (canSharePoint(labelIndex, seriesIndex)) {
-      clickIntent.doubleClick(pointIntent(labelIndex, seriesIndex));
-    } else {
+  const previewPoint = (labelIndex: number, seriesIndex: number) =>
+    setPreview({ labelIndex, seriesIndex });
+  const openPointDetail = (labelIndex: number, seriesIndex: number) => {
+    inspectPoint(labelIndex, seriesIndex);
+    if (canOpenPoint(labelIndex, seriesIndex)) {
       onPointDetail?.(labelIndex, seriesIndex);
     }
   };
-
+  const chartRoot = useChartGestures<HTMLDivElement>({
+    selectionMode,
+    onExitSelectionMode,
+    onActivate(id) {
+      const [label, series] = id.split(":").map(Number);
+      openPointDetail(label, series);
+    },
+    onToggle: onPointContext && ((id) => {
+      const [label, series] = id.split(":").map(Number);
+      onPointContext(label, series);
+    }),
+    onAdd: onPointRange && ((ids) => {
+      onPointRange(ids.map((id) => {
+        const [label, series] = id.split(":").map(Number);
+        return [label, series];
+      }));
+    }),
+  });
   const keyDownPoint = (
     labelIndex: number,
     seriesIndex: number,
     event: JSX.TargetedKeyboardEvent<HTMLButtonElement>,
   ) => {
-    if (event.repeat) return;
-    focusPoint(labelIndex, seriesIndex);
-    if (
-      canSharePoint(labelIndex, seriesIndex) &&
-      canOpenPoint(labelIndex, seriesIndex)
-    ) {
-      clickIntent.keyDown(pointIntent(labelIndex, seriesIndex), event);
-      return;
+    let label = labelIndex;
+    let series = seriesIndex;
+    switch (event.key) {
+      case "ArrowLeft":
+        label--;
+        break;
+      case "ArrowRight":
+        label++;
+        break;
+      case "ArrowUp":
+        series--;
+        break;
+      case "ArrowDown":
+        series++;
+        break;
+      default:
+        return;
     }
-    if (event.key === " " && canSharePoint(labelIndex, seriesIndex)) {
-      event.preventDefault();
-      void onPointContext?.(labelIndex, seriesIndex);
-      return;
-    }
-    if (event.key === "Enter" && canOpenPoint(labelIndex, seriesIndex)) {
-      event.preventDefault();
-      onPointDetail?.(labelIndex, seriesIndex);
-    }
-  };
-
-  // Même chemin qu'Entrée : jamais le contexte, jamais un second geste.
-  const openPointDetail = (labelIndex: number, seriesIndex: number) => {
-    setPreview(null);
-    setCurrentPoint({ labelIndex, seriesIndex });
-    clickIntent.activateDetail(pointIntent(labelIndex, seriesIndex));
+    event.preventDefault();
+    label = (label + labels.length) % labels.length;
+    series = (series + datasets.length) % datasets.length;
+    const graph = event.currentTarget.closest("[data-nested-chart]");
+    graph?.querySelector<HTMLButtonElement>(`[data-point="${label}:${series}"]`)
+      ?.focus();
+    inspectPoint(label, series);
   };
 
   const pointStyle = (point: NestedPoint) => ({
@@ -237,7 +257,7 @@ export function BarsLevel(
   });
 
   return (
-    <div class="flex min-h-0 flex-1 flex-col">
+    <div ref={chartRoot} class="flex min-h-0 flex-1 flex-col">
       <div class={narrow ? "px-3.5 pb-3 pt-4" : "px-4 pb-3 pt-[18px]"}>
         {(chart.yAxisLabel || chart.rightAxisLabel) && (
           <div class="mb-2 flex justify-between font-mono text-nano text-ink-faint">
@@ -277,10 +297,13 @@ export function BarsLevel(
             })}
           </div>
         )}
-        <div class="overflow-x-auto pb-1">
+        <div ref={viewportRef} class="overflow-x-auto pb-1" data-nested-chart>
           <div style={{ minWidth: `${chartWidth}px` }}>
             <div
-              class="relative h-[132px]"
+              class={`relative h-[132px] select-none ${
+                onPointRange && !overflowsHorizontally ? "touch-pan-y" : ""
+              }`}
+              data-visual-selection-surface={onPointRange ? "" : undefined}
               onMouseLeave={() => setPreview(null)}
             >
               <span
@@ -302,11 +325,12 @@ export function BarsLevel(
                       point.labelIndex,
                       point.seriesIndex,
                     );
-                    const selected = Boolean(
-                      isPointSelected?.(
-                        point.labelIndex,
-                        point.seriesIndex,
-                      ),
+                    const selected =
+                      inspected?.labelIndex === point.labelIndex &&
+                      inspected.seriesIndex === point.seriesIndex;
+                    const shared = isPointSelected?.(
+                      point.labelIndex,
+                      point.seriesIndex,
                     );
                     const bottom = Math.min(point.y, point.baseY);
                     const height = Math.abs(point.y - point.baseY);
@@ -315,45 +339,24 @@ export function BarsLevel(
                         key={`${point.seriesIndex}-${point.labelIndex}`}
                         type="button"
                         disabled={!interactive}
-                        aria-pressed={contextEnabled ? selected : undefined}
-                        aria-keyshortcuts={canSharePoint(
-                            point.labelIndex,
-                            point.seriesIndex,
-                          ) && canOpenPoint(
-                            point.labelIndex,
-                            point.seriesIndex,
-                          )
-                          ? "Space Enter"
-                          : canSharePoint(
-                              point.labelIndex,
-                              point.seriesIndex,
-                            )
-                          ? "Space"
-                          : canOpenPoint(
-                              point.labelIndex,
-                              point.seriesIndex,
-                            )
-                          ? "Enter"
+                        aria-current={selected}
+                        aria-pressed={selectionMode && contextEnabled
+                          ? Boolean(shared)
                           : undefined}
+                        aria-describedby={shared
+                          ? CONTEXT_PINNED_STATUS_ID
+                          : undefined}
+                        data-point={`${point.labelIndex}:${point.seriesIndex}`}
+                        data-visual-item={`${point.labelIndex}:${point.seriesIndex}`}
+                        data-visual-pinned={shared ? "true" : undefined}
+                        data-visual-selection-start
+                        aria-keyshortcuts={contextEnabled
+                          ? "ArrowLeft ArrowRight ArrowUp ArrowDown Shift+Space"
+                          : "ArrowLeft ArrowRight ArrowUp ArrowDown"}
                         aria-label={pointLabel(
                           point.labelIndex,
                           point.seriesIndex,
                         )}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          clickPoint(
-                            point.labelIndex,
-                            point.seriesIndex,
-                            event.detail,
-                          );
-                        }}
-                        onDblClick={(event) => {
-                          event.stopPropagation();
-                          doubleClickPoint(
-                            point.labelIndex,
-                            point.seriesIndex,
-                          );
-                        }}
                         onKeyDown={(event) =>
                           keyDownPoint(
                             point.labelIndex,
@@ -362,8 +365,11 @@ export function BarsLevel(
                           )}
                         onMouseEnter={() =>
                           previewPoint(point.labelIndex, point.seriesIndex)}
-                        onFocus={() =>
-                          previewPoint(point.labelIndex, point.seriesIndex)}
+                        onFocus={(event) => {
+                          if (event.currentTarget.matches(":focus-visible")) {
+                            inspectPoint(point.labelIndex, point.seriesIndex);
+                          }
+                        }}
                         onBlur={() => setPreview(null)}
                         class={`absolute min-h-px rounded-[2px] border-0 p-0 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${
                           interactive ? "cursor-pointer" : "cursor-default"
@@ -383,7 +389,7 @@ export function BarsLevel(
                             : point.labelIndex === active
                             ? 0.9
                             : 0.65,
-                          boxShadow: selected
+                          boxShadow: shared
                             ? "0 0 0 1px var(--color-accent)"
                             : undefined,
                         }}
@@ -400,7 +406,7 @@ export function BarsLevel(
                 ) => {
                   event.stopPropagation();
                   const svg = event.currentTarget.ownerSVGElement;
-                  if (!svg) return;
+                  if (!svg?.parentElement) return;
                   const rect = svg.getBoundingClientRect();
                   const labelIndex = nearestLabelIndex(
                     event.clientX,
@@ -408,26 +414,11 @@ export function BarsLevel(
                     rect.width,
                     labels.length,
                   );
-                  clickPoint(
-                    labelIndex,
-                    seriesModel.seriesIndex,
-                    event.detail,
+                  activateNearestChartMark(
+                    svg.parentElement,
+                    `${labelIndex}:${seriesModel.seriesIndex}`,
+                    event,
                   );
-                };
-                const doubleActivateFromPath = (
-                  event: MouseEvent & { currentTarget: SVGPathElement },
-                ) => {
-                  event.stopPropagation();
-                  const svg = event.currentTarget.ownerSVGElement;
-                  if (!svg) return;
-                  const rect = svg.getBoundingClientRect();
-                  const labelIndex = nearestLabelIndex(
-                    event.clientX,
-                    rect.left,
-                    rect.width,
-                    labels.length,
-                  );
-                  doubleClickPoint(labelIndex, seriesModel.seriesIndex);
                 };
                 return (
                   <svg
@@ -449,9 +440,6 @@ export function BarsLevel(
                         onClick={hasInteractivePoint
                           ? activateFromPath
                           : undefined}
-                        onDblClick={hasInteractivePoint
-                          ? doubleActivateFromPath
-                          : undefined}
                       />
                     )}
                     <path
@@ -468,9 +456,6 @@ export function BarsLevel(
                         : undefined}
                       onClick={hasInteractivePoint
                         ? activateFromPath
-                        : undefined}
-                      onDblClick={hasInteractivePoint
-                        ? doubleActivateFromPath
                         : undefined}
                     />
                   </svg>
@@ -490,56 +475,35 @@ export function BarsLevel(
                     point.labelIndex,
                     point.seriesIndex,
                   );
-                  const selected = Boolean(
-                    isPointSelected?.(
-                      point.labelIndex,
-                      point.seriesIndex,
-                    ),
+                  const selected = inspected?.labelIndex === point.labelIndex &&
+                    inspected.seriesIndex === point.seriesIndex;
+                  const shared = isPointSelected?.(
+                    point.labelIndex,
+                    point.seriesIndex,
                   );
                   return (
                     <button
                       key={`point-${point.seriesIndex}-${point.labelIndex}`}
                       type="button"
                       disabled={!interactive}
-                      aria-pressed={contextEnabled ? selected : undefined}
-                      aria-keyshortcuts={canSharePoint(
-                          point.labelIndex,
-                          point.seriesIndex,
-                        ) && canOpenPoint(
-                          point.labelIndex,
-                          point.seriesIndex,
-                        )
-                        ? "Space Enter"
-                        : canSharePoint(
-                            point.labelIndex,
-                            point.seriesIndex,
-                          )
-                        ? "Space"
-                        : canOpenPoint(
-                            point.labelIndex,
-                            point.seriesIndex,
-                          )
-                        ? "Enter"
+                      aria-current={selected}
+                      aria-pressed={selectionMode && contextEnabled
+                        ? Boolean(shared)
                         : undefined}
+                      aria-describedby={shared
+                        ? CONTEXT_PINNED_STATUS_ID
+                        : undefined}
+                      data-point={`${point.labelIndex}:${point.seriesIndex}`}
+                      data-visual-item={`${point.labelIndex}:${point.seriesIndex}`}
+                      data-visual-pinned={shared ? "true" : undefined}
+                      data-visual-selection-start
+                      aria-keyshortcuts={contextEnabled
+                        ? "ArrowLeft ArrowRight ArrowUp ArrowDown Shift+Space"
+                        : "ArrowLeft ArrowRight ArrowUp ArrowDown"}
                       aria-label={pointLabel(
                         point.labelIndex,
                         point.seriesIndex,
                       )}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        clickPoint(
-                          point.labelIndex,
-                          point.seriesIndex,
-                          event.detail,
-                        );
-                      }}
-                      onDblClick={(event) => {
-                        event.stopPropagation();
-                        doubleClickPoint(
-                          point.labelIndex,
-                          point.seriesIndex,
-                        );
-                      }}
                       onKeyDown={(event) =>
                         keyDownPoint(
                           point.labelIndex,
@@ -548,8 +512,11 @@ export function BarsLevel(
                         )}
                       onMouseEnter={() =>
                         previewPoint(point.labelIndex, point.seriesIndex)}
-                      onFocus={() =>
-                        previewPoint(point.labelIndex, point.seriesIndex)}
+                      onFocus={(event) => {
+                        if (event.currentTarget.matches(":focus-visible")) {
+                          inspectPoint(point.labelIndex, point.seriesIndex);
+                        }
+                      }}
                       onBlur={() => setPreview(null)}
                       class={`absolute grid -translate-x-1/2 translate-y-1/2 place-items-center rounded-full border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-accent ${
                         narrow ? "size-10" : "size-6"
@@ -558,8 +525,12 @@ export function BarsLevel(
                     >
                       <span
                         aria-hidden="true"
-                        class={dataset.showDots === false
+                        data-chart-geometry
+                        class={dataset.showDots === false && !shared &&
+                            !selected
                           ? "size-1.5 rounded-full opacity-0"
+                          : shared
+                          ? "size-2 rounded-full ring-2 ring-accent ring-offset-1 ring-offset-surface"
                           : selected
                           ? "size-2 rounded-full ring-1 ring-accent ring-offset-1 ring-offset-surface"
                           : "size-1.5 rounded-full"}
@@ -631,9 +602,7 @@ export function BarsLevel(
           </div>
         </div>
       </div>
-      {(caption || multiSeries ||
-        canOpenPoint(activePoint.labelIndex, activePoint.seriesIndex)) &&
-        labels.length > 0 && datasets.length > 0 && (
+      {labels.length > 0 && datasets.length > 0 && (
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line bg-sunken px-4 py-2.5">
           <span class="font-mono text-[11px] font-medium text-accent">
             {labels[active]}
@@ -653,6 +622,21 @@ export function BarsLevel(
           ))}
           {caption && (
             <span class="font-sans text-note text-ink-dim">{caption}</span>
+          )}
+          {contextEnabled && inspected && onPointContext && (
+            <ContextToggleButton
+              compact
+              class="ml-auto"
+              label={`${labels[inspected.labelIndex]} · ${
+                datasets[inspected.seriesIndex]?.label ||
+                `#${inspected.seriesIndex + 1}`
+              }`}
+              pinned={Boolean(
+                isPointSelected?.(inspected.labelIndex, inspected.seriesIndex),
+              )}
+              onToggle={() =>
+                onPointContext(inspected.labelIndex, inspected.seriesIndex)}
+            />
           )}
         </div>
       )}

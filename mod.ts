@@ -41,6 +41,23 @@ export type {
 } from "./src/client.ts";
 
 export {
+  DEFAULT_SERVER_MODE,
+  isServerModeError,
+  readServerMode,
+  SERVER_MODE_ENV,
+  SERVER_MODE_ERROR_CODE,
+  SERVER_MODE_FLAG,
+  SERVER_MODES,
+  ServerModeError,
+} from "./src/server-mode.ts";
+export type {
+  ServerMode,
+  ServerModeConfig,
+  ServerModeErrorReason,
+  ServerModeSource,
+} from "./src/server-mode.ts";
+
+export {
   assertNonEmptySelection,
   isToolFilterError,
   resolveToolSelection,

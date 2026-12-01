@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
 import type { ToolHost } from "../jumps";
+import { usePolledRead } from "../usePolledRead";
 import {
   canCheckTaskTimesheets,
+  loadTaskTimesheetAvailability,
   startTaskTimesheetAvailabilityCheck,
   type TaskTimesheetAvailability,
 } from "./task-timesheet-availability";
@@ -61,6 +63,33 @@ export function useTaskTimesheetAvailability({
     );
     return check.cancel;
   }, [host, taskId, enabled, revalidationKey, retry]);
+
+  // Once known, the answer is read again without a word: the screen goes from
+  // "loading" to a result only the first time. A read that fails keeps it.
+  usePolledRead<TaskTimesheetAvailability>({
+    key: `${taskId}|${retry}`,
+    enabled,
+    read: taskId && read.taskId === taskId && read.retry === retry &&
+        Object.is(read.revalidationKey, revalidationKey) &&
+        (read.availability.status === "present" ||
+          read.availability.status === "empty")
+      ? async () => {
+        const availability = await loadTaskTimesheetAvailability(host, taskId);
+        if (
+          availability.status !== "present" && availability.status !== "empty"
+        ) throw new Error("timesheet poll gave no answer");
+        return availability;
+      }
+      : undefined,
+    onResult: (availability) =>
+      setRead((current) =>
+        current.taskId === taskId && current.retry === retry &&
+          Object.is(current.revalidationKey, revalidationKey) &&
+          JSON.stringify(current.availability) === JSON.stringify(availability)
+          ? current
+          : { ...current, availability }
+      ),
+  });
 
   const recheck = useCallback(() => setRetry((value) => value + 1), []);
   // A newly opened task must not display the preceding task's empty state.

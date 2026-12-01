@@ -11,20 +11,43 @@
  *  - InvoiceViewer : état, connexion, refresh, actions — sans hooks d'UI.
  *  - InvoiceContent : rendu, pile de navigation, boutons — data toujours dispo.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useViewerApp, ViewerInteractionsContext } from "~/shared/viewer-app";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "preact/hooks";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { ActiveContextChip } from "~/shared/ActiveContextChip";
+import { ContextToggleButton } from "~/shared/ContextToggleButton.tsx";
 import { canShareActiveContextResource } from "~/shared/active-context";
-import { DetailToggleButton } from "~/shared/DetailToggleButton.tsx";
+import { DisclosureChevron } from "@mcpview/components/preact/controls";
 import { bindHostContext } from "~/shared/host-context-hook";
+import {
+  type InvoiceDocumentRef,
+  invoiceDocumentRef,
+  matchesInvoiceDocument,
+  SALES_INVOICE_GET,
+} from "~/shared/document-follow";
 import type { DocumentChangeEvent } from "~/shared/document-events";
 import { AttachmentsSection } from "~/shared/document/AttachmentsSection";
 import { documentCapabilities } from "~/shared/document/capabilities";
+import {
+  documentChangedRefusal,
+  documentModifiedOf,
+  withExpectedModified,
+} from "~/shared/document/expected-modified";
 import type {
   ContextInteractionTarget,
   DocumentContextController,
 } from "~/shared/document/context-interaction";
-import { contextInteractionProps } from "~/shared/document/context-interaction";
+import {
+  CONTEXT_ROW_OUTLINE,
+  useVisualItemGestures,
+} from "@mcpview/components/preact/controls";
+import { visualRowProps } from "~/shared/document/visual-row-props.ts";
 import {
   childRowContextItem,
   documentContextItem,
@@ -55,27 +78,25 @@ import {
 import { useViewerLayout, type ViewerLayout } from "~/shared/useViewerLayout";
 import { formatCurrency, formatNumber } from "~/shared/format";
 import {
-  beginUiRefresh,
-  canRequestUiRefresh,
-  completeUiRefresh,
-  createUiRefreshSequence,
   extractToolResultText,
-  invalidateUiRefresh,
   normalizeUiRefreshFailureMessage,
-  resolveUiRefreshRequest,
   type ToolResultPayload,
-  type UiRefreshRequestData,
 } from "~/shared/refresh";
+import { usePollPause } from "~/shared/usePolledRead";
+import { useViewerRefresh } from "~/shared/useViewerRefresh";
+import { INVOICE_REFRESH_TOOLS } from "~/shared/viewer-refresh-tools";
 import { useT } from "~/shared/i18n-hook";
 import { ConfirmSheet, type ConfirmState, useConfirm } from "~/shared/confirm";
 import { useViewerNav } from "~/shared/useViewerNav";
 import { useActiveContext } from "~/shared/useActiveContext";
-import { useClickIntent } from "~/shared/useClickIntent";
 import { viewerRootKey } from "~/shared/nav-stack";
 import { PathBar } from "~/shared/PathBar";
 import { LevelBody } from "~/shared/levels/LevelBody";
 import { canSendTextMessage, sendTextMessage } from "~/shared/host-message";
-import { hasAvailableTool } from "~/shared/viewer-tools";
+import {
+  hasAvailableTool,
+  hasExplicitAvailableTool,
+} from "~/shared/viewer-tools";
 import { StatusBadge } from "./components/StatusBadge";
 import { ItemDetailPanel } from "./components/ItemDetailPanel";
 import {
@@ -85,7 +106,9 @@ import {
 } from "./fixture.ts";
 import {
   canOfferNavigation,
+  invoiceActionScope,
   invoiceMutationActions,
+  invoiceRereadMissed,
   invoiceRootDocumentChange,
   type InvoiceRootMutation,
   type InvoiceRootNavigationAction,
@@ -100,8 +123,10 @@ import {
   type InvoicePayload,
 } from "./types.ts";
 
-const app = new App({ name: "Invoice Viewer", version: "3.0.0" });
-const REFRESH_INTERVAL_MS = 15_000;
+const standaloneApp = /* @__PURE__ */ new App({
+  name: "Invoice Viewer",
+  version: "3.0.0",
+});
 const TOOL_CALL_TIMEOUT_MS = 10_000;
 const CANONICAL_READBACK_DELAY_MS = 1_500;
 const ATTACHMENT_SIDEBAR_MIN_WIDTH = 960;
@@ -126,6 +151,7 @@ interface InvoiceContentProps {
   actionIsError: boolean;
   rootFreshEvent: number;
   rootMutationEvent: number;
+  focusRevision: number;
   callAction: (
     mutation: InvoiceRootMutation,
     toolName: string,
@@ -134,8 +160,14 @@ interface InvoiceContentProps {
     target: { doctype: string; name: string },
     onDocumentChanged: (event: DocumentChangeEvent) => void,
   ) => Promise<void>;
+  /** Blocks every read until the canonical reread of a write. */
   onBeginCanonicalReadback: () => void;
+  /** That reread: resolves `true` when no read after the write is on screen. */
   onCanonicalRefresh: () => Promise<boolean>;
+  /** Frees the block of a write whose delayed reread will not run. */
+  onReleaseMutationHold: () => void;
+  /** The delayed reread of this invoice was dropped by a remount. */
+  onReadbackAbandoned: (document: { doctype: string; name: string }) => void;
   onNavigate: (key: string, message: string) => Promise<boolean>;
   setError: (msg: string | null) => void;
 }
@@ -145,6 +177,9 @@ interface InvoiceContentProps {
 ══════════════════════════════════════════════════════════════════════════════ */
 
 export function InvoiceViewer() {
+  const app = useViewerApp(standaloneApp);
+  const setInvoiceFocus = useContext(ViewerInteractionsContext)
+    ?.setInvoiceFocus;
   const t = useT();
   const fixture = isFixtureMode();
   const initialEnvelope = fixture
@@ -158,33 +193,45 @@ export function InvoiceViewer() {
   );
   const [loading, setLoading] = useState(!fixture);
   const [connectFailed, setConnectFailed] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
+  const [following, setFollowing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  // Nothing is read again while an action is under way.
+  usePollPause(actionLoading !== null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionIsError, setActionIsError] = useState(false);
   const [mutationCommitted, setMutationCommitted] = useState(false);
   const [rootFreshEvent, setRootFreshEvent] = useState(0);
   const [rootMutationEvent, setRootMutationEvent] = useState(0);
+  const [focusRevision, setFocusRevision] = useState(0);
   const confirm = useConfirm();
 
   /* ── Refs ─────────────────────────────────────────────────────────────── */
 
   const loadingRef = useRef<HTMLDivElement>(null);
+  /** The read of another invoice, with the hold that spans it. */
+  const followReadRef = useRef<
+    { name: string; request: AbortController; release: () => void } | null
+  >(null);
+  /** Held from a write until its canonical reread: nothing reads in between. */
+  const mutationHoldRef = useRef<(() => void) | null>(null);
   const envelopeRef = useRef<InvoiceDocumentEnvelope | null>(initialEnvelope);
-  const refreshRequestRef = useRef<UiRefreshRequestData | null>(
-    initialEnvelope?.refreshRequest ?? null,
+  const followIdentityRef = useRef<InvoiceDocumentRef | null>(null);
+  const actionScope = useRef(
+    initialEnvelope ? invoiceActionScope(null, initialEnvelope) : null,
   );
-  const refreshSequenceRef = useRef(createUiRefreshSequence());
-  const refreshPromiseRef = useRef<Promise<boolean> | null>(null);
-  const lastRefreshStartedAtRef = useRef(0);
   const availableToolsRef = useRef<readonly string[] | undefined>(
     initialEnvelope?.availableTools,
   );
   const actionInFlightRef = useRef(false);
   const mutationCommittedRef = useRef(false);
-  const canonicalRefreshBlockedRef = useRef(false);
   const rootEventRef = useRef(0);
+  /** Counts the invoices accepted on screen, whatever their source. */
+  const hydrationRef = useRef(0);
+  /** Counts the reads of another invoice, which replace this one on arrival. */
+  const followStartsRef = useRef(0);
+  /** A canonical reread was asked and nothing has shown it yet. */
+  const readbackOwedRef = useRef(false);
   const mountedRef = useRef(true);
   useLayoutEffect(() => {
     mountedRef.current = true;
@@ -196,169 +243,159 @@ export function InvoiceViewer() {
   /* ── Hydratation ──────────────────────────────────────────────────────── */
 
   function hydrateData(nextEnvelope: InvoiceDocumentEnvelope) {
+    const scope = invoiceActionScope(actionScope.current, nextEnvelope);
+    if (scope !== actionScope.current) {
+      actionScope.current = scope;
+      setActionMessage(null);
+      setActionIsError(false);
+    }
     envelopeRef.current = nextEnvelope;
     setEnvelope(nextEnvelope);
-    canonicalRefreshBlockedRef.current = false;
+    readbackOwedRef.current = false;
+    releaseMutationHold();
     mutationCommittedRef.current = false;
     setMutationCommitted((current) =>
       nextInvoiceMutationCommitted(current, "canonical-hydrated")
     );
+    hydrationRef.current += 1;
     setRootFreshEvent(++rootEventRef.current);
   }
 
-  function consumeToolResult(result: ToolResultPayload): boolean {
+  /** The applied envelope, or `null` when the result holds none. */
+  function consumeToolResult(
+    result: ToolResultPayload,
+    expected?: InvoiceDocumentRef,
+  ): InvoiceDocumentEnvelope | null {
+    if (!expected) followIdentityRef.current = null;
     if (result.isError) {
       const text = extractToolResultText(result);
       setError(text ?? t("invoice.error.tool_error"));
       setLoading(false);
-      return false;
+      return null;
     }
     const text = extractToolResultText(result);
-    if (!text) return false;
+    if (!text && !expected) return null;
     try {
+      if (!text) throw new Error("Empty invoice response");
       const parsed = JSON.parse(text) as InvoicePayload;
       const parsedEnvelope = invoiceDocumentEnvelope(parsed);
-      if (!parsedEnvelope) {
+      if (
+        !parsedEnvelope ||
+        (expected && !matchesInvoiceDocument(parsed, expected))
+      ) {
         throw new Error("Missing explicit document identity");
       }
-      availableToolsRef.current = parsedEnvelope.availableTools;
-      const refreshRequest = resolveUiRefreshRequest(
-        parsed,
-        refreshRequestRef.current,
+      const identity = invoiceDocumentRef(
+        parsedEnvelope.doctype,
+        parsedEnvelope.name,
       );
-      refreshRequestRef.current = refreshRequest;
-      hydrateData({
-        ...parsedEnvelope,
-        ...(refreshRequest ? { refreshRequest } : {}),
-      });
+      followIdentityRef.current =
+        identity && matchesInvoiceDocument(parsed, identity) ? identity : null;
+      availableToolsRef.current = parsedEnvelope.availableTools;
+      // A followed invoice is read again by its own name, whatever it names.
+      const applied = expected
+        ? {
+          ...parsedEnvelope,
+          refreshRequest: {
+            toolName: SALES_INVOICE_GET,
+            arguments: { name: expected.name },
+          },
+        }
+        : parsedEnvelope;
+      hydrateData(applied);
       setError(null);
       setLoading(false);
-      return true;
+      return applied;
     } catch {
       setError(t("invoice.error.parse_failed"));
       setLoading(false);
-      return false;
+      return null;
     }
   }
 
   /* ── Refresh ──────────────────────────────────────────────────────────── */
 
-  async function requestRefresh(
-    options: { ignoreInterval?: boolean; force?: boolean } = {},
-  ): Promise<boolean> {
-    if (fixture || canonicalRefreshBlockedRef.current) return false;
-
-    const current = refreshSequenceRef.current;
-    if (options.force) {
-      if (current.inFlight !== null) {
-        // Invalide immédiatement le read antérieur et coalesce toutes les
-        // mutations derrière son unique drain canonique.
-        refreshSequenceRef.current = beginUiRefresh(current, {
-          force: true,
-        }).state;
-        return refreshPromiseRef.current ?? false;
-      }
-
-      // Conserve la relecture obligatoire si elle ne peut pas partir tout de
-      // suite (vue masquée ou capacité momentanément absente).
-      refreshSequenceRef.current = {
-        ...invalidateUiRefresh(current),
-        pendingForced: true,
-      };
-    } else if (current.inFlight !== null) {
-      return false;
-    }
-
-    const operation = (async (): Promise<boolean> => {
-      try {
-        while (true) {
-          const sequence = refreshSequenceRef.current;
-          const request = refreshRequestRef.current;
-          const forced = sequence.pendingForced;
-
-          if (
-            !request ||
-            !app.getHostCapabilities()?.serverTools ||
-            !hasAvailableTool(availableToolsRef.current, request.toolName) ||
-            !canRequestUiRefresh({
-              request,
-              visibilityState: typeof document === "undefined"
-                ? "visible"
-                : document.visibilityState,
-              refreshInFlight: false,
-              now: Date.now(),
-              lastRefreshStartedAt: lastRefreshStartedAtRef.current,
-              minIntervalMs: REFRESH_INTERVAL_MS,
-            }, { ignoreInterval: options.ignoreInterval || forced })
-          ) return false;
-
-          const started = beginUiRefresh(sequence, { force: forced });
-          if (started.generation === null) return false;
-          refreshSequenceRef.current = started.state;
-          lastRefreshStartedAtRef.current = Date.now();
-          setRefreshing(true);
-
-          let result: ToolResultPayload | null = null;
-          let failure: { cause: unknown } | null = null;
-          try {
-            result = await app.callServerTool({
-              name: request.toolName,
-              arguments: request.arguments,
-            }, { timeout: TOOL_CALL_TIMEOUT_MS });
-          } catch (cause) {
-            failure = { cause };
-          }
-
-          const completed = completeUiRefresh(
-            refreshSequenceRef.current,
-            started.generation,
-          );
-          refreshSequenceRef.current = completed.state;
-          let succeeded = false;
-          if (completed.accept) {
-            if (failure) {
-              setError(normalizeUiRefreshFailureMessage(failure.cause));
-            } else if (result?.isError) {
-              setError(t("invoice.error.refresh_failed"));
-            } else if (result) {
-              succeeded = consumeToolResult(result);
-            }
-          }
-
-          if (!completed.runPending) return succeeded;
-          // La boucle revalide requête, visibilité et capacité. Tant qu'elle
-          // ne peut pas repartir, pendingForced reste posé pour le focus futur.
-        }
-      } finally {
-        setRefreshing(false);
-      }
-    })();
-    refreshPromiseRef.current = operation;
-    void operation.finally(() => {
-      if (refreshPromiseRef.current === operation) {
-        refreshPromiseRef.current = null;
-      }
-    });
-    return operation;
-  }
+  const refresher = useViewerRefresh({
+    app,
+    acceptedTools: INVOICE_REFRESH_TOOLS,
+    availableTools: () => availableToolsRef.current,
+    onResult: (result) => consumeToolResult(result),
+    documentOf: (parsed) => invoiceDocumentEnvelope(parsed as InvoicePayload),
+    onError: setError,
+    timeoutMs: TOOL_CALL_TIMEOUT_MS,
+    enabled: !fixture,
+  });
 
   /* ── Actions ──────────────────────────────────────────────────────────── */
 
-  function invalidateRefresh() {
-    refreshSequenceRef.current = invalidateUiRefresh(
-      refreshSequenceRef.current,
-    );
+  function releaseMutationHold() {
+    mutationHoldRef.current?.();
+    mutationHoldRef.current = null;
   }
 
   function beginCanonicalReadback() {
-    canonicalRefreshBlockedRef.current = true;
-    invalidateRefresh();
+    mutationHoldRef.current ??= refresher.hold();
     setRootMutationEvent(++rootEventRef.current);
   }
 
-  function requestCanonicalRefresh(): Promise<boolean> {
-    canonicalRefreshBlockedRef.current = false;
-    return requestRefresh({ ignoreInterval: true, force: true });
+  /** Resolves `true` when no read made after the write is on screen. */
+  async function requestCanonicalRefresh(): Promise<boolean> {
+    readbackOwedRef.current = true;
+    // Another invoice is on its way. Not missed yet: `resumeOwedReadback` asks
+    // again if it does not arrive.
+    if (followReadRef.current) {
+      releaseMutationHold();
+      return false;
+    }
+    const hydrated = hydrationRef.current;
+    const follows = followStartsRef.current;
+    // Asked while still held, so the read starts on the release.
+    const reread = refresher.afterWrite();
+    releaseMutationHold();
+    const result = await reread;
+    // A follow drops the reread because another invoice replaces this one.
+    const replaced = hydrationRef.current > hydrated ||
+      followStartsRef.current > follows;
+    return invoiceRereadMissed(result, replaced);
+  }
+
+  /**
+   * A follow ended without another invoice: the reread it dropped or put off is
+   * still owed. A write still waiting reads for itself.
+   */
+  function resumeOwedReadback() {
+    if (
+      !readbackOwedRef.current || mutationHoldRef.current ||
+      followReadRef.current || !mountedRef.current
+    ) return;
+    void requestCanonicalRefresh().then((rereadMissed) => {
+      // A failed read already said why.
+      if (rereadMissed && mountedRef.current) {
+        setError((current) => current ?? t("invoice.error.refresh_failed"));
+      }
+    });
+  }
+
+  /**
+   * The pause of a reread ended with its view: the read is still owed when the
+   * same invoice stays on screen (coming back before another one arrived).
+   */
+  function abandonReadback(document: { doctype: string; name: string }) {
+    const current = envelopeRef.current;
+    if (
+      current?.doctype === document.doctype && current.name === document.name
+    ) readbackOwedRef.current = true;
+    releaseMutationHold();
+    resumeOwedReadback();
+  }
+
+  /** Drops the follow read on its way and frees its hold. */
+  function cancelFollow() {
+    const follow = followReadRef.current;
+    if (!follow) return;
+    followReadRef.current = null;
+    follow.request.abort();
+    follow.release();
   }
 
   async function callAction(
@@ -369,23 +406,29 @@ export function InvoiceViewer() {
     target: { doctype: string; name: string },
     onDocumentChanged: (event: DocumentChangeEvent) => void,
   ) {
+    const scope = actionScope.current;
     if (
+      !scope || scope.doctype !== target.doctype ||
+      scope.name !== target.name ||
       fixture ||
-      actionInFlightRef.current ||
+      actionInFlightRef.current || followReadRef.current ||
       mutationCommittedRef.current ||
       !mountedRef.current ||
       !app.getHostCapabilities()?.serverTools ||
       !hasAvailableTool(availableToolsRef.current, toolName)
     ) return;
+    // From the click on, the host may not overwrite this invoice: the read
+    // that follows the write decides.
+    const write = refresher.beginWrite({
+      doctype: target.doctype,
+      name: target.name,
+    });
     actionInFlightRef.current = true;
     setActionLoading(mutation);
     setActionMessage(null);
     setActionIsError(false);
-    const targetIsCurrent = () => {
-      const current = envelopeRef.current;
-      return mountedRef.current && current?.doctype === target.doctype &&
-        current.name === target.name;
-    };
+    const targetIsCurrent = () =>
+      mountedRef.current && actionScope.current === scope;
     try {
       let result: ToolResultPayload;
       try {
@@ -394,6 +437,7 @@ export function InvoiceViewer() {
           arguments: args,
         }, { timeout: TOOL_CALL_TIMEOUT_MS });
       } catch (cause) {
+        write.callEnded();
         const decision = interpretHostPurchaseInvoiceSubmit(toolName, args, {
           transportFailure: cause,
         });
@@ -413,12 +457,24 @@ export function InvoiceViewer() {
         }
         throw cause;
       }
+      write.callEnded();
       if (!targetIsCurrent()) return;
+      if (documentChangedRefusal(result)) {
+        // Nothing was sent: no lock, no pending state, no write to read back.
+        write.cancel();
+        setActionIsError(true);
+        setActionMessage(t("document.action.changed"));
+        // A poll started before the click would answer with the old version.
+        refresher.invalidate();
+        void refresher.manual();
+        return;
+      }
       const decision = interpretHostPurchaseInvoiceSubmit(toolName, args, {
         result,
       });
       if (decision.applies) {
         if (decision.kind === "error") {
+          write.cancel();
           const text = extractToolResultText(result);
           setActionIsError(true);
           setActionMessage(text ?? t("invoice.error.action_failed"));
@@ -450,10 +506,11 @@ export function InvoiceViewer() {
           setTimeout(resolve, CANONICAL_READBACK_DELAY_MS)
         );
         if (!targetIsCurrent()) return;
-        const refreshed = await requestCanonicalRefresh();
+        const rereadMissed = await requestCanonicalRefresh();
         if (!targetIsCurrent()) return;
         if (
-          !refreshed && decision.claimSubmitted && mutationCommittedRef.current
+          rereadMissed && decision.claimSubmitted &&
+          mutationCommittedRef.current
         ) {
           setActionIsError(true);
           setActionMessage(t("invoice.error.refresh_failed"));
@@ -461,6 +518,7 @@ export function InvoiceViewer() {
         return;
       }
       if (result.isError) {
+        write.cancel();
         const text = extractToolResultText(result);
         setActionIsError(true);
         setActionMessage(text ?? t("invoice.error.action_failed"));
@@ -482,21 +540,36 @@ export function InvoiceViewer() {
           setTimeout(resolve, CANONICAL_READBACK_DELAY_MS)
         );
         if (!targetIsCurrent()) return;
-        const refreshed = await requestCanonicalRefresh();
+        const rereadMissed = await requestCanonicalRefresh();
         if (!targetIsCurrent()) return;
-        if (!refreshed && mutationCommittedRef.current) {
+        if (rereadMissed && mutationCommittedRef.current) {
           setActionIsError(true);
           setActionMessage(t("invoice.error.refresh_failed"));
         }
       }
     } catch {
+      // Nothing is read back: nothing is left to hide from the host.
+      write.cancel();
       if (targetIsCurrent()) {
         setActionIsError(true);
         setActionMessage(t("invoice.error.action_failed"));
       }
     } finally {
       actionInFlightRef.current = false;
-      if (mountedRef.current) setActionLoading(null);
+      if (mountedRef.current) {
+        setActionLoading(null);
+        const current = actionScope.current;
+        // Reopening the same invoice while a write was pending may have read
+        // it before the write completed. Refresh the reopened invoice only.
+        if (
+          current !== scope && current?.doctype === target.doctype &&
+          current.name === target.name
+        ) {
+          // A follow on its way puts it off: asked again if it shows nothing.
+          readbackOwedRef.current = true;
+          if (!followReadRef.current) void refresher.afterWrite();
+        }
+      }
     }
   }
 
@@ -506,11 +579,13 @@ export function InvoiceViewer() {
    */
   async function navigate(key: string, message: string) {
     if (fixture) return false;
+    const scope = actionScope.current;
     setActionLoading(key);
     setActionMessage(null);
     setActionIsError(false);
     const sent = await sendTextMessage(app, message);
-    if (!sent) {
+    if (!mountedRef.current) return sent;
+    if (!sent && actionScope.current === scope) {
       setActionIsError(true);
       setActionMessage(t("invoice.error.action_failed"));
     }
@@ -523,32 +598,103 @@ export function InvoiceViewer() {
   useEffect(() => {
     if (fixture) return;
     app.ontoolresult = (result: ToolResultPayload) => {
-      invalidateRefresh();
-      consumeToolResult(result);
+      // This view's write on the invoice is pending: ignored, a follow
+      // included. Our own read decides.
+      if (refresher.ignoresHostResult(result)) return;
+      const followed = followReadRef.current !== null;
+      if (followed) {
+        cancelFollow();
+        setFollowing(false);
+      }
+      const applied = consumeToolResult(result);
+      refresher.hostResult(applied, result);
+      if (!applied) setInvoiceFocus?.(null);
+      // The follow this result replaced may have left this invoice on screen.
+      if (followed) resumeOwedReadback();
     };
     app.ontoolinputpartial = () => {
       if (!envelopeRef.current) setLoading(true);
     };
-    app.connect().then(() => bindHostContext(app)).catch(() =>
-      setConnectFailed(true)
-    );
+    app.connect().then(() => bindHostContext(app)).catch(() => {
+      setInvoiceFocus?.(null);
+      setConnectFailed(true);
+    });
   }, [fixture]);
 
-  useEffect(() => {
-    if (fixture) return;
-    const onFocus = () => void requestRefresh({ ignoreInterval: true });
-    const onVis = () => {
-      if (document.visibilityState === "visible") {
-        void requestRefresh({ ignoreInterval: true });
+  function canReceiveInvoiceFocus() {
+    return !fixture && !connectFailed && Boolean(
+      followIdentityRef.current &&
+        app.getHostCapabilities()?.serverTools &&
+        hasExplicitAvailableTool(availableToolsRef.current, SALES_INVOICE_GET),
+    );
+  }
+
+  function receiveInvoiceFocus(requested: InvoiceDocumentRef): boolean {
+    const target = invoiceDocumentRef(requested.doctype, requested.name);
+    const current = followIdentityRef.current;
+    if (!target || !current || !canReceiveInvoiceFocus()) return false;
+    const previous = followReadRef.current;
+    if (previous?.name === target.name) return true;
+    cancelFollow();
+    if (current.name === target.name) {
+      if (previous) setFollowing(false);
+      confirm.dismiss();
+      setFocusRevision((revision) => revision + 1);
+      if (previous) resumeOwedReadback();
+      return true;
+    }
+
+    const request = new AbortController();
+    // Drop the read on its way before holding: nothing is left queued behind it.
+    refresher.invalidate();
+    const release = refresher.hold();
+    followReadRef.current = { name: target.name, request, release };
+    followStartsRef.current += 1;
+    confirm.dismiss();
+    setActionMessage(null);
+    setActionIsError(false);
+    setFollowing(true);
+    void (async () => {
+      try {
+        const result = await app.callServerTool(
+          { name: SALES_INVOICE_GET, arguments: { name: target.name } },
+          { timeout: TOOL_CALL_TIMEOUT_MS, signal: request.signal },
+        );
+        if (!request.signal.aborted) {
+          // A failed follow keeps the invoice on screen and its target.
+          const applied = consumeToolResult(result, target);
+          if (applied) refresher.hostResult(applied, result);
+        }
+      } catch (cause) {
+        if (!request.signal.aborted) {
+          setError(normalizeUiRefreshFailureMessage(cause));
+        }
+      } finally {
+        if (!request.signal.aborted) {
+          followReadRef.current = null;
+          release();
+          setFollowing(false);
+          // Nothing is owed once the other invoice arrived.
+          resumeOwedReadback();
+        }
       }
-    };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVis);
+    })();
+    return true;
+  }
+
+  useLayoutEffect(() => {
+    if (canReceiveInvoiceFocus()) {
+      setInvoiceFocus?.(receiveInvoiceFocus, followIdentityRef.current);
+    } else if (fixture || connectFailed || !loading) setInvoiceFocus?.(null);
+  });
+
+  useLayoutEffect(() => {
+    if (!setInvoiceFocus) return;
     return () => {
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVis);
+      setInvoiceFocus(null);
+      cancelFollow();
     };
-  }, [fixture]);
+  }, [setInvoiceFocus]);
 
   /* ── Early returns ────────────────────────────────────────────────────── */
 
@@ -578,7 +724,7 @@ export function InvoiceViewer() {
       envelope={envelope}
       mutationCommitted={mutationCommitted}
       error={error}
-      refreshing={refreshing}
+      refreshing={refresher.refreshing || following}
       fixture={fixture}
       confirm={confirm}
       actionLoading={actionLoading}
@@ -586,9 +732,12 @@ export function InvoiceViewer() {
       actionIsError={actionIsError}
       rootFreshEvent={rootFreshEvent}
       rootMutationEvent={rootMutationEvent}
+      focusRevision={focusRevision}
       callAction={callAction}
       onBeginCanonicalReadback={beginCanonicalReadback}
       onCanonicalRefresh={requestCanonicalRefresh}
+      onReleaseMutationHold={releaseMutationHold}
+      onReadbackAbandoned={abandonReadback}
       onNavigate={navigate}
       setError={setError}
     />
@@ -608,6 +757,7 @@ type InvoiceContextBoundaryProps = Omit<
 >;
 
 function InvoiceContextBoundary(props: InvoiceContextBoundaryProps) {
+  const app = useViewerApp(standaloneApp);
   const rootKey = viewerRootKey("invoice", undefined, {
     doctype: props.data.doctype,
     name: props.data.name,
@@ -616,7 +766,11 @@ function InvoiceContextBoundary(props: InvoiceContextBoundaryProps) {
   return (
     <InvoiceContent
       {...props}
-      key={`${props.data.doctype}:${props.data.name}`}
+      key={JSON.stringify([
+        props.data.doctype,
+        props.data.name,
+        props.focusRevision,
+      ])}
       rootKey={rootKey}
       activeContext={activeContext}
     />
@@ -641,9 +795,12 @@ function InvoiceContent({
   callAction,
   onBeginCanonicalReadback,
   onCanonicalRefresh,
+  onReleaseMutationHold,
+  onReadbackAbandoned,
   onNavigate,
   setError,
 }: InvoiceContentProps) {
+  const app = useViewerApp(standaloneApp);
   /* ── Hooks d'UI (inconditionnels) ────────────────────────────────────── */
 
   const { ref, width, layout } = useViewerLayout<HTMLDivElement>();
@@ -656,7 +813,6 @@ function InvoiceContent({
     origin: "record",
     key: rootKey,
   }, { fixture });
-  const clickIntent = useClickIntent();
   const nav = viewerNav.nav;
 
   const rootLevelId = nav.stack.levels[0].id;
@@ -669,7 +825,9 @@ function InvoiceContent({
 
   const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
   const [canonicalRefreshPending, setCanonicalRefreshPending] = useState(false);
-  const delayedRefreshRef = useRef<number | null>(null);
+  const delayedRefreshRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const delayedRefreshGenerationRef = useRef(0);
   const contentMountedRef = useRef(true);
   useLayoutEffect(() => {
@@ -683,19 +841,27 @@ function InvoiceContent({
     delayedRefreshGenerationRef.current += 1;
     if (delayedRefreshRef.current !== null) {
       clearTimeout(delayedRefreshRef.current);
+      delayedRefreshRef.current = null;
+      // The delayed reread will not run: its block must not outlive it, and
+      // the read it owed is asked again if this invoice stays on screen.
+      onReadbackAbandoned({ doctype: data.doctype, name: data.name });
     }
   }, []);
 
   const hostCapabilities = fixture ? undefined : app.getHostCapabilities();
   const context: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
+    activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
     toggle: activeContext.toggle,
     toggleReversible: activeContext.toggleReversible,
     reconcileView: activeContext.reconcileView,
     pending: activeContext.pending,
     selection: activeContext.selection,
+    recordPins: activeContext.recordPins,
     toggleGroupMember: activeContext.toggleGroupMember,
     setGroupMembers: activeContext.setGroupMembers,
     addGroupMembers: activeContext.addGroupMembers,
@@ -724,14 +890,18 @@ function InvoiceContent({
   };
 
   function scheduleCanonicalRefresh(invalidate = true) {
-    if (!contentMountedRef.current) return;
+    if (!contentMountedRef.current) {
+      // The level's write took the block before this view went away.
+      if (!invalidate) onReleaseMutationHold();
+      return;
+    }
     if (invalidate) onBeginCanonicalReadback();
     setCanonicalRefreshPending(true);
     const generation = ++delayedRefreshGenerationRef.current;
     if (delayedRefreshRef.current !== null) {
       clearTimeout(delayedRefreshRef.current);
     }
-    delayedRefreshRef.current = window.setTimeout(() => {
+    delayedRefreshRef.current = globalThis.setTimeout(() => {
       delayedRefreshRef.current = null;
       if (!contentMountedRef.current) return;
       const finish = () => {
@@ -740,12 +910,10 @@ function InvoiceContent({
         setCanonicalRefreshPending(false);
         return true;
       };
-      void onCanonicalRefresh().then((refreshed) => {
-        if (finish() && !refreshed) {
+      void onCanonicalRefresh().then((rereadMissed) => {
+        if (finish() && rereadMissed) {
           setError(t("invoice.error.refresh_failed"));
         }
-      }, () => {
-        if (finish()) setError(t("invoice.error.refresh_failed"));
       });
     }, CANONICAL_READBACK_DELAY_MS);
   }
@@ -822,9 +990,7 @@ function InvoiceContent({
   const rootContextTarget: ContextInteractionTarget | undefined =
     nav.isRoot && context.supported
       ? {
-        label: t("context.active.toggle", {
-          label: contextDocumentItem.label,
-        }),
+        label: contextDocumentItem.label,
         selected: context.isSelected(contextDocumentItem),
         onActivate: async () => {
           await context.toggle(contextDocumentItem);
@@ -853,50 +1019,81 @@ function InvoiceContent({
     void reconcileInvoiceDocument(contextDocumentItem.id, contextCandidates);
   }, [contextView, envelope, reconcileInvoiceDocument]);
   const lineDetailId = (rowIndex: number) => `invoice-line-${rowIndex}-detail`;
-  const lineInteractionTarget = (
-    row: LineRow,
-    rowIndex: number,
-  ): ContextInteractionTarget | undefined => {
+  function linePresentation(row: LineRow, rowIndex: number) {
     const contextRow = itemContextTable?.rows[rowIndex];
     const item = context.supported && itemContextTable && contextRow
-      ? childRowContextItem(
-        envelope,
-        itemContextTable,
-        contextRow,
-        rowIndex,
-      )
+      ? childRowContextItem(envelope, itemContextTable, contextRow, rowIndex)
       : null;
-    if (!item && !canExpand) return undefined;
     const label = item?.label ?? row.item_code;
-    const selected = item ? context.isSelected(item) : undefined;
-    return {
-      label: canExpand
-        ? t(
-          item
-            ? (expandedIdx === row.idx
-              ? "document.row.close_detail"
-              : "document.row.open_detail")
-            : (expandedIdx === row.idx
-              ? "document.row.close_detail_only"
-              : "document.row.open_detail_only"),
+    const isExpanded = canExpand && expandedIdx === row.idx;
+    const toggle = () => setExpandedIdx(isExpanded ? null : row.idx);
+    const detail: ContextInteractionTarget | undefined = canExpand
+      ? {
+        label: t(
+          isExpanded ? "interaction.detail.close" : "interaction.detail.open",
           { label },
-        )
-        : t("context.active.toggle", { label }),
-      selected,
-      expanded: canExpand ? expandedIdx === row.idx : undefined,
-      detailLabel: label,
-      controls: canExpand ? lineDetailId(rowIndex) : undefined,
-      onActivate: () => {
-        if (!item) return;
-        if (canExpand) return context.toggleReversible(item);
-        void context.toggle(item);
-      },
-      doublePolicy: "local",
-      onDoubleActivate: canExpand
-        ? () => setExpandedIdx(expandedIdx === row.idx ? null : row.idx)
-        : undefined,
+        ),
+        expanded: isExpanded,
+        controls: lineDetailId(rowIndex),
+        clickAction: "detail",
+        onActivate: toggle,
+      }
+      : undefined;
+    const pin: ContextInteractionTarget | undefined = item
+      ? {
+        label: item.label,
+        selected: context.isSelected(item),
+        onActivate: () => void context.toggle(item),
+      }
+      : undefined;
+    return {
+      visualId: item?.id ?? lineDetailId(rowIndex),
+      detail,
+      pin,
+      item,
+      isExpanded,
     };
-  };
+  }
+  const linePresentations = rows.map(linePresentation);
+  const linesById = new Map(
+    linePresentations.map((line) => [line.visualId, line]),
+  );
+  const lineItemsRef = useVisualItemGestures({
+    selectionMode: context.selectionMode,
+    onExitSelectionMode: context.exitSelectionMode,
+    onActivate: (id) => linesById.get(id)?.detail?.onActivate(),
+    onToggle: (id) => linesById.get(id)?.pin?.onActivate(),
+    onAdd: (ids) => {
+      const items = ids.flatMap((id) => {
+        const item = linesById.get(id)?.item;
+        return item ? [item] : [];
+      });
+      if (items.length) void context.activateMany(items);
+    },
+  });
+  const rootItemRef = useVisualItemGestures({
+    selectionMode: context.selectionMode,
+    onExitSelectionMode: context.exitSelectionMode,
+    onToggle: () => rootContextTarget?.onActivate(),
+  });
+  const rootItemProps = visualRowProps(
+    contextDocumentItem.id,
+    undefined,
+    rootContextTarget?.selected,
+    false,
+    context.selectionMode,
+  );
+  const rootContextToggle = rootContextTarget
+    ? (
+      <ContextToggleButton
+        compact
+        label={rootContextTarget.label}
+        pinned={Boolean(rootContextTarget.selected)}
+        onToggle={() => rootContextTarget.onActivate()}
+      />
+    )
+    : null;
+
   const previewTitle = fixture ? t("invoice.preview.title") : undefined;
   const isWide = layout === "wide";
   const isMobile = layout === "mobile";
@@ -925,6 +1122,10 @@ function InvoiceContent({
       evictedLabel={activeContext.evictedLabel}
       onRemove={activeContext.remove}
       onClear={activeContext.clear}
+      selectionMode={context.selectionMode}
+      onToggleSelectionMode={context.supported
+        ? activeContext.toggleSelectionMode
+        : undefined}
       compact={!isWide}
       popoverAlign={isWide ? "start" : "end"}
     />
@@ -1020,12 +1221,9 @@ function InvoiceContent({
       <Button
         key={action.key}
         variant={action.key === "payments" ? "accent" : "secondary"}
-        class={cx(
-          "group",
-          isMobile
-            ? "min-h-[44px] w-full rounded-touch text-body"
-            : "text-cell",
-        )}
+        class={isMobile
+          ? "min-h-[44px] w-full rounded-touch text-body"
+          : "text-cell"}
         disabled={fixture || actionLoading === actionKey}
         title={fixture
           ? previewTitle
@@ -1038,19 +1236,8 @@ function InvoiceContent({
           }
         }}
       >
+        {action.jump && <DisclosureChevron expanded={false} />}
         {actionLoading === actionKey ? "…" : action.label}
-        {action.jump && (
-          <span
-            aria-hidden="true"
-            class={cx(
-              "ml-1 text-accent",
-              !isMobile &&
-                "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100",
-            )}
-          >
-            ›
-          </span>
-        )}
       </Button>
     );
   }
@@ -1065,7 +1252,9 @@ function InvoiceContent({
         canonicalRefreshPending ||
         attachmentMutationBusy}
       title={fixture ? previewTitle : t("invoice.btn.submit.title")}
-      onClick={() =>
+      onClick={() => {
+        // The version the user is looking at as the sheet opens.
+        const seen = documentModifiedOf(data);
         confirm.request({
           subject: lifecycleConfirmSubject(doctype, data.name),
           key: "submit",
@@ -1095,13 +1284,14 @@ function InvoiceContent({
             void callAction(
               "submit",
               mutations.submit.toolName,
-              mutations.submit.args,
+              withExpectedModified(mutations.submit.args, seen),
               t("invoice.action.submitted"),
               { doctype, name: data.name },
               nav.reportDocumentChange,
             );
           },
-        })}
+        });
+      }}
     >
       {actionLoading === "submit" ? "…" : t("invoice.btn.submit.label")}
     </Button>
@@ -1120,7 +1310,9 @@ function InvoiceContent({
         canonicalRefreshPending ||
         attachmentMutationBusy}
       title={fixture ? previewTitle : t("invoice.btn.cancel.title")}
-      onClick={() =>
+      onClick={() => {
+        // The version the user is looking at as the sheet opens.
+        const seen = documentModifiedOf(data);
         confirm.request({
           subject: lifecycleConfirmSubject(doctype, data.name),
           key: "cancel",
@@ -1136,13 +1328,14 @@ function InvoiceContent({
             void callAction(
               "cancel",
               mutations.cancel.toolName,
-              mutations.cancel.args,
+              withExpectedModified(mutations.cancel.args, seen),
               t("invoice.action.cancelled"),
               { doctype, name: data.name },
               nav.reportDocumentChange,
             );
           },
-        })}
+        });
+      }}
     >
       {actionLoading === "cancel" ? "…" : t("invoice.btn.cancel.label")}
     </Button>
@@ -1193,12 +1386,21 @@ function InvoiceContent({
     return (
       <ViewerShell containerRef={ref}>
         {/* Header 2 colonnes — toujours visible */}
-        <div class="flex min-w-0 flex-col border-b border-line p-4">
+        <div
+          ref={rootItemRef}
+          class="flex min-w-0 flex-col border-b border-line p-4"
+        >
           <div
             class="grid gap-5"
             style={{ gridTemplateColumns: "1fr auto" }}
           >
-            <div class="flex min-w-0 flex-col gap-1.5">
+            <div
+              {...rootItemProps}
+              class={cx(
+                "flex min-w-0 flex-col gap-1.5 focus-visible:outline-2 focus-visible:outline-accent",
+                CONTEXT_ROW_OUTLINE,
+              )}
+            >
               <span class="font-mono text-micro uppercase tracking-eyebrow text-ink-faint">
                 {doctype}
               </span>
@@ -1206,20 +1408,7 @@ function InvoiceContent({
                 class="m-0 font-display font-semibold text-doc text-ink"
                 style={{ letterSpacing: "-0.015em" }}
               >
-                {nav.isRoot
-                  ? (
-                    <button
-                      type="button"
-                      {...contextInteractionProps(rootContextTarget)}
-                      class={cx(
-                        "rounded-[4px] transition-colors hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-accent",
-                        rootContextTarget?.selected && "bg-row-selected",
-                      )}
-                    >
-                      {data.name}
-                    </button>
-                  )
-                  : nav.current.title}
+                {nav.isRoot ? data.name : nav.current.title}
               </h2>
               <div class="flex items-center gap-2">
                 {nav.isRoot && <StatusBadge status={data.status} />}
@@ -1240,9 +1429,12 @@ function InvoiceContent({
 
             {nav.isRoot && (
               <div class="flex flex-col items-end gap-1 border-l border-line pl-6">
-                <span class="font-mono text-micro uppercase tracking-label text-ink-faint">
-                  {t("invoice.header.outstanding")}
-                </span>
+                <div class="flex items-center gap-2">
+                  {rootContextToggle}
+                  <span class="font-mono text-micro uppercase tracking-label text-ink-faint">
+                    {t("invoice.header.outstanding")}
+                  </span>
+                </div>
                 <span
                   class={cx(
                     "font-display font-semibold tabular-nums leading-[1.05]",
@@ -1297,7 +1489,13 @@ function InvoiceContent({
           {messages}
 
           <div
-            class={showAttachmentSidebar ? "grid min-w-0" : "min-w-0"}
+            ref={lineItemsRef}
+            data-visual-selection-surface={context.supported && itemContextTable
+              ? ""
+              : undefined}
+            class={showAttachmentSidebar
+              ? "grid min-w-0 touch-pan-y"
+              : "min-w-0 touch-pan-y"}
             style={showAttachmentSidebar
               ? { gridTemplateColumns: "minmax(0, 1fr) 268px" }
               : undefined}
@@ -1325,51 +1523,56 @@ function InvoiceContent({
                     {t("invoice.table.col.amount")}
                   </span>
                 </div>
-                {canExpand && <span aria-hidden="true" class="w-10" />}
               </div>
 
               {/* Lignes article */}
               {rows.map((row, rowIndex) => {
-                const interactionTarget = lineInteractionTarget(row, rowIndex);
-                const isExpanded = canExpand && expandedIdx === row.idx;
-                const isContextSelected = Boolean(interactionTarget?.selected);
+                const { visualId, detail, pin, isExpanded } =
+                  linePresentations[rowIndex];
                 return (
-                  <div key={`${row.idx}-${row.item_code}`}>
+                  <div
+                    key={`${row.idx}-${row.item_code}`}
+                    data-mcp-view-context-row={pin?.selected
+                      ? "selected"
+                      : "idle"}
+                    data-mcp-view-context-row-break={isExpanded
+                      ? ""
+                      : undefined}
+                  >
                     <div
                       class={cx(
                         "flex min-w-0 items-stretch border-b border-line-soft transition-colors",
-                        isExpanded || isContextSelected
-                          ? "bg-row-selected"
-                          : "hover:bg-row-hover",
+                        isExpanded ? "bg-row-selected" : "hover:bg-row-hover",
                       )}
                       style={{
                         borderLeft: `2px solid ${
                           isExpanded ? "var(--color-accent)" : "transparent"
-                        }`,
-                        borderRight: `2px solid ${
-                          isContextSelected
-                            ? "var(--color-accent)"
-                            : "transparent"
                         }`,
                       }}
                     >
                       <div
                         class={cx(
                           "grid min-w-0 flex-1 items-center focus-visible:outline-2 focus-visible:outline-accent",
-                          interactionTarget && "cursor-pointer",
+                          (detail || pin) && "cursor-pointer",
                         )}
                         style={{
                           gridTemplateColumns: "2.6fr 0.5fr 0.9fr 1fr",
                           padding: "10px 16px",
                         }}
-                        {...contextInteractionProps(interactionTarget, {
-                          arbiter: clickIntent,
-                          key: `invoice-line:${data.name}:${rowIndex}`,
-                        })}
+                        data-mcp-view-context-row-outline
+                        {...visualRowProps(
+                          visualId,
+                          detail,
+                          pin?.selected,
+                          pin?.selected !== undefined,
+                          context.selectionMode,
+                        )}
                       >
                         <div class="flex flex-col gap-0.5">
                           <span class="text-body text-ink">
-                            {row.item_name ?? row.item_code}
+                            {detail && (
+                              <DisclosureChevron expanded={isExpanded} />
+                            )} {row.item_name ?? row.item_code}
                           </span>
                           <span class="font-mono text-chip text-ink-faint">
                             {row.item_code}
@@ -1385,16 +1588,6 @@ function InvoiceContent({
                           {formatNumber(row.amount)}
                         </span>
                       </div>
-                      {canExpand && (
-                        <DetailToggleButton
-                          expanded={isExpanded}
-                          label={interactionTarget?.detailLabel ??
-                            row.item_code}
-                          controls={lineDetailId(rowIndex)}
-                          onToggle={() =>
-                            interactionTarget?.onDoubleActivate?.()}
-                        />
-                      )}
                     </div>
 
                     {isExpanded && (
@@ -1457,27 +1650,28 @@ function InvoiceContent({
   return (
     <ViewerShell containerRef={ref}>
       {/* Header flex-col — toujours visible */}
-      <div class="flex flex-col gap-[10px] border-b border-line px-3 py-[13px]">
+      <div
+        ref={rootItemRef}
+        class="flex flex-col gap-[10px] border-b border-line px-3 py-[13px]"
+      >
         <div class="flex flex-col gap-[3px]">
-          <span class="font-mono text-nano uppercase tracking-eyebrow text-ink-faint">
-            {doctype}
-          </span>
-          <h3 class="m-0 font-display font-semibold text-title text-ink tracking-title">
-            {nav.isRoot
-              ? (
-                <button
-                  type="button"
-                  {...contextInteractionProps(rootContextTarget)}
-                  class={cx(
-                    "rounded-[4px] transition-colors hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-accent",
-                    rootContextTarget?.selected && "bg-row-selected",
-                  )}
-                >
-                  {data.name}
-                </button>
-              )
-              : nav.current.title}
-          </h3>
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-nano uppercase tracking-eyebrow text-ink-faint">
+              {doctype}
+            </span>
+            {rootContextToggle}
+          </div>
+          <div
+            {...rootItemProps}
+            class={cx(
+              "focus-visible:outline-2 focus-visible:outline-accent",
+              CONTEXT_ROW_OUTLINE,
+            )}
+          >
+            <h3 class="m-0 font-display font-semibold text-title text-ink tracking-title">
+              {nav.isRoot ? data.name : nav.current.title}
+            </h3>
+          </div>
           {nav.isRoot && (
             <span class="text-data text-ink-muted">{partyName}</span>
           )}
@@ -1545,7 +1739,13 @@ function InvoiceContent({
         {messages}
 
         {/* Section lignes — cartes */}
-        <div class="flex flex-col gap-[7px] border-b border-line px-3 py-[11px]">
+        <div
+          ref={lineItemsRef}
+          data-visual-selection-surface={context.supported && itemContextTable
+            ? ""
+            : undefined}
+          class="flex touch-pan-y flex-col gap-[7px] border-b border-line px-3 py-[11px]"
+        >
           <span class="font-mono text-nano uppercase tracking-label text-ink-faint">
             {t("invoice.lines.count", {
               n: rows.length,
@@ -1553,45 +1753,43 @@ function InvoiceContent({
             })}
           </span>
           {rows.map((row, rowIndex) => {
-            const interactionTarget = lineInteractionTarget(row, rowIndex);
-            const isExpanded = canExpand && expandedIdx === row.idx;
-            const isContextSelected = Boolean(interactionTarget?.selected);
+            const { visualId, detail, pin, isExpanded } =
+              linePresentations[rowIndex];
             return (
               <div key={`${row.idx}-${row.item_code}`}>
                 <div
                   class={cx(
                     "flex min-h-11 items-stretch rounded-chip border border-line transition-colors",
-                    isExpanded || isContextSelected
-                      ? "bg-row-selected"
-                      : "bg-row-hover",
+                    isExpanded ? "bg-row-selected" : "bg-row-hover",
                   )}
                   style={{
                     borderLeft: `2px solid ${
                       isExpanded ? "var(--color-accent)" : "transparent"
-                    }`,
-                    borderRight: `2px solid ${
-                      isContextSelected ? "var(--color-accent)" : "transparent"
                     }`,
                   }}
                 >
                   <div
                     class={cx(
                       "flex min-w-0 flex-1 flex-col gap-[5px] px-[11px] py-[10px] focus-visible:outline-2 focus-visible:outline-accent",
-                      interactionTarget && "cursor-pointer",
+                      CONTEXT_ROW_OUTLINE,
+                      (detail || pin) && "cursor-pointer",
                     )}
-                    {...contextInteractionProps(interactionTarget, {
-                      arbiter: clickIntent,
-                      key: `invoice-line:${data.name}:${rowIndex}`,
-                    })}
+                    {...visualRowProps(
+                      visualId,
+                      detail,
+                      pin?.selected,
+                      pin?.selected !== undefined,
+                      context.selectionMode,
+                    )}
                   >
                     <span
                       class={cx(
                         "text-cell",
-                        isExpanded || isContextSelected
-                          ? "text-ink"
-                          : "text-ink-2",
+                        isExpanded ? "text-ink" : "text-ink-2",
                       )}
                     >
+                      {detail && <DisclosureChevron expanded={isExpanded} />}
+                      {" "}
                       {row.item_name ?? row.item_code}
                     </span>
                     <div class="flex items-baseline justify-between gap-[10px]">
@@ -1601,22 +1799,13 @@ function InvoiceContent({
                       <span
                         class={cx(
                           "font-mono text-cell tabular-nums text-ink",
-                          isExpanded || isContextSelected ? "font-medium" : "",
+                          isExpanded ? "font-medium" : "",
                         )}
                       >
                         {formatNumber(row.amount)}
                       </span>
                     </div>
                   </div>
-                  {canExpand && (
-                    <DetailToggleButton
-                      expanded={isExpanded}
-                      label={interactionTarget?.detailLabel ?? row.item_code}
-                      controls={lineDetailId(rowIndex)}
-                      onToggle={() => interactionTarget?.onDoubleActivate?.()}
-                      touch
-                    />
-                  )}
                 </div>
                 {isExpanded && (
                   <div id={lineDetailId(rowIndex)}>

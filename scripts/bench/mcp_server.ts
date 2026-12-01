@@ -7,10 +7,13 @@
  *   the caller's environment, flags or .env reaches it;
  * - the ERP URL and the keys are the bench's own; the keys are made up;
  * - the child can only open sockets to the fake ERP (`--allow-net`);
- * - it can only read the sources it runs, and write only its snippet folder;
+ * - it can only read the sources it runs, the engine file and (for a local
+ *   Compose checkout) the Compose source that Code Mode programs need
+ *   (`sandboxReadGrants`), and write only its snippet folder;
  * - `--no-prompt`: a missing permission fails, it never asks.
  */
 import { BenchError } from "./errors.ts";
+import { sandboxReadGrants } from "./sandbox_access.ts";
 import { FAKE_API_KEY, FAKE_API_SECRET } from "./seed.ts";
 
 export const PROTOCOL_VERSION = "2026-07-28";
@@ -90,6 +93,7 @@ export async function startServer(
   const snippets = `${runDir}/snippets`;
   const logFile = `${runDir}/server.log`;
   await Deno.mkdir(snippets, { recursive: true });
+  const sandboxReads = await sandboxReadGrants(root);
 
   const env: Record<string, string> = {
     ERPNEXT_URL: `http://127.0.0.1:${erpPort}`,
@@ -113,7 +117,9 @@ export async function startServer(
         "--no-lock",
         `--config=${root}/deno.json`,
         `--allow-net=127.0.0.1:${erpPort}`,
-        `--allow-read=${root}/src,${root}/skills,${root}/server.ts,${root}/deno.json,${snippets}`,
+        `--allow-read=${root}/src,${root}/skills,${root}/server.ts,${root}/deno.json,${snippets},${
+          sandboxReads.join(",")
+        }`,
         `--allow-write=${snippets}`,
         `--allow-env=${CHILD_ENV_ALLOW}`,
         `${root}/server.ts`,

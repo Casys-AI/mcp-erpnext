@@ -4,6 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -796,3 +797,65 @@ test("installed Code Mode package over stdio and Streamable HTTP", {
   });
   assert.deepEqual(frappe.unexpected, []);
 });
+
+// The sandbox runs programs in a worker (sandbox-worker.mjs) that reads the
+// engine's WebAssembly file (emscripten-module.wasm): both ship beside the
+// server bundle, and a package that lacks one must fail with a coded error
+// rather than hang or fall back to running the program on the main thread.
+test(
+  "installed package ships the sandbox worker and engine, and fails coded without them",
+  {
+    timeout: 120_000,
+  },
+  async (t) => {
+    const program = 'const r = await erp.call("' + LIST +
+      '", { status: "Overdue", limit: 1 }); return r.data[0].name;';
+    const frappe = await startFrappe(t);
+    const run = async (name, remove) => {
+      const cwd = mkdtempSync(join(tmpdir(), "mcp-erpnext-sandbox-files-"));
+      t.after(() => rmSync(cwd, { recursive: true, force: true }));
+      const { bin } = installPackage(cwd);
+      const installed = join(cwd, "node_modules", "@casys", "mcp-erpnext");
+      for (const file of ["sandbox-worker.mjs", "emscripten-module.wasm"]) {
+        assert.ok(
+          existsSync(join(installed, file)),
+          file + " is not installed",
+        );
+      }
+      if (remove) rmSync(join(installed, remove));
+      const client = makeClient(startStdio(t, bin, cwd, {
+        ERPNEXT_URL: frappe.url,
+        ERPNEXT_API_KEY: "smoke-key",
+        ERPNEXT_API_SECRET: "smoke-secret",
+        MCP_CACHE_ENABLED: "false",
+        MCP_SNIPPETS_DIR: join(cwd, "snippets-" + name),
+      }));
+      return execute(client, program);
+    };
+    await t.test("both files present: the program runs", async () => {
+      const reply = result(await run("present"));
+      assert.equal(reply.isError, undefined, JSON.stringify(reply));
+      assert.equal(reply.structuredContent?.value, INVOICE_ID);
+    });
+    for (
+      const [file, code] of [
+        ["emscripten-module.wasm", "SANDBOX_UNAVAILABLE"],
+        ["sandbox-worker.mjs", "SANDBOX_FAILED"],
+      ]
+    ) {
+      await t.test(file + " missing: " + code + ", not a hang", async () => {
+        const started = Date.now();
+        const reply = await run("missing-" + file, file);
+        assert.ok(
+          Date.now() - started < 30_000,
+          "the run waited for the wall time",
+        );
+        assert.ok(
+          reply.error || reply.result?.isError === true,
+          JSON.stringify(reply),
+        );
+        assert.ok(JSON.stringify(reply).includes(code), JSON.stringify(reply));
+      });
+    }
+  },
+);

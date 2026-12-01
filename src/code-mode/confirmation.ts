@@ -9,7 +9,12 @@ import {
   uploadRequestBytes,
 } from "../api/frappe-client.ts";
 import { ProgramFailedAfterWrite, SuspendCodeMode } from "./sandbox.ts";
-import { CodeModeError, codeModeMessage, describeCause } from "./errors.ts";
+import {
+  CodeModeError,
+  codeModeMessage,
+  describeCause,
+  wasNotSent,
+} from "./errors.ts";
 import { formatToolError, parseToolInputError } from "../tools/errors.ts";
 
 type Args = Record<string, unknown>;
@@ -69,17 +74,6 @@ const TTL = 5 * 60_000;
 /** An expired approval stays reportable this long, within `MAX_LAPSED` entries. */
 const LAPSED_TTL = 60 * 60_000;
 const MAX_LAPSED = 128;
-
-const rejectedLocally = new WeakSet<object>();
-
-/**
- * Mark a failure of an approved write, or a resolved business failure
- * (`ok: false`) that issued no mutating request, as never sent to ERPNext, so
- * no report calls it "sent".
- */
-export function markNotSent(error: unknown): void {
-  if (error && typeof error === "object") rejectedLocally.add(error);
-}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -488,7 +482,7 @@ export class WriteConfirmations {
             operation: operation.name,
             signature: key,
             error: true,
-            notSent: rejectedLocally.has(error as object),
+            notSent: wasNotSent(error),
             result: error instanceof Error ? error.message : String(error),
           });
           throw error;
@@ -502,7 +496,7 @@ export class WriteConfirmations {
           signature: key,
           error: false,
           // A resolved `ok: false` that issued no request never reached ERPNext.
-          notSent: rejectedLocally.has(result as object),
+          notSent: wasNotSent(result),
           // Never replayed: the program stops here when the receipt is dropped.
           result: tooLarge ? "null" : stored,
           record: recordOf(result),

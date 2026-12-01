@@ -12,11 +12,11 @@
   },
   "tasks": {
     "serve": "deno run --allow-all server.ts --http --port=3012",
-    "compile": "deno compile -A --include src/ui/dist --output mcp-erpnext server.ts",
+    "compile": "deno compile -A --include src/ui/dist --include src/code-mode/sandbox-worker.ts --output mcp-erpnext server.ts",
     "test": "deno test --allow-all src/",
     "test:scripts": "deno test --allow-all scripts/",
     "bench:smoke": "deno test --allow-all scripts/bench/smoke_check.ts",
-    "bench": "deno run --no-prompt --allow-net=127.0.0.1 --allow-read=src/ui,scripts/bench --allow-write=scripts/bench/.run --allow-run=deno,node --allow-env=PATH,HOME,DENO_DIR,XDG_CACHE_HOME,LOCALAPPDATA scripts/bench/main.ts",
+    "bench": "deno run --no-prompt --allow-net=127.0.0.1 --allow-read=src/ui,scripts/bench,node_modules/.deno --allow-write=scripts/bench/.run --allow-run=deno,node --allow-env=PATH,HOME,DENO_DIR,XDG_CACHE_HOME,LOCALAPPDATA scripts/bench/main.ts",
     "notices:write": "node scripts/third-party-notices.mjs --write",
     "notices:check": "node scripts/third-party-notices.mjs --check",
     "ui:build": "cd src/ui && node build-all.mjs",
@@ -96,10 +96,8 @@
   },
   "imports": {
     "@mcpview/server": "jsr:@mcpview/server@0.30.3",
-    "@mcpview/compose": "jsr:@mcpview/compose@0.13.1",
+    "@mcpview/compose": "jsr:@mcpview/compose@0.15.0",
     "@mcpview/contracts": "jsr:@mcpview/contracts@^0.2.1",
-    "quickjs-emscripten-core": "npm:quickjs-emscripten-core@0.32.0",
-    "@jitl/quickjs-singlefile-browser-release-sync": "npm:@jitl/quickjs-singlefile-browser-release-sync@0.32.0",
     "@opentelemetry/api": "npm:@opentelemetry/api@^1.9.0",
     "@std/yaml": "jsr:@std/yaml@^1",
     "@std/assert": "jsr:@std/assert@^1"

@@ -120,7 +120,10 @@ Platform-specific APIs are abstracted through a runtime adapter:
 
 The build script `scripts/build-node.sh` swaps `runtime.ts` with
 `runtime.node.ts`, strips `.ts` extensions from imports, and produces a single
-esbuild bundle at `dist-node/bin/mcp-erpnext.mjs`.
+esbuild bundle at `dist-node/bin/mcp-erpnext.mjs`. Code Mode programs run in a
+worker: the build also writes `dist-node/bin/sandbox-worker.mjs` (bundled from
+`src/code-mode/sandbox-worker.ts`) and copies the engine's
+`emscripten-module.wasm` next to them. The npm package ships all three.
 
 **All source code imports `from "./runtime.ts"` — never import Deno or Node APIs
 directly.**

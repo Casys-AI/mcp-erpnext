@@ -436,8 +436,13 @@ layout: [repository layout](docs/architecture.md).
 
 ## npm Package
 
-The npm package (`@casys/mcp-erpnext`) is a single self-contained bundle with
-zero runtime dependencies. UI viewers are embedded. Requires Node >= 20.
+The npm package (`@casys/mcp-erpnext`) is a self-contained server bundle with
+zero runtime dependencies. UI viewers are embedded. Requires Node >= 20. Two
+more files sit next to the server in `bin/`: `sandbox-worker.mjs`, the worker
+thread in which Code Mode programs run, and `emscripten-module.wasm`, the
+JavaScript engine they use. Keep all three together when you copy the server.
+Under Deno, the process must be allowed to start a worker and to read that
+`.wasm` file; every launch command in this README uses `--allow-all`.
 
 ## Contributing
 

@@ -7,8 +7,14 @@
  *   - UI viewers: src/ui/.build-meta/<viewer>.json, emitted by the Vite plugin
  *     in src/ui/vite.single.config.mjs (rollup chunk modules that survived
  *     tree-shaking; aliased packages such as react -> preact are excluded).
- *   - Node bundle: dist-node/esbuild-metafile.json, emitted by
- *     scripts/build-node.sh (esbuild inputs with bytesInOutput > 0).
+ *   - Node bundles: dist-node/esbuild-metafile.json (the server) and
+ *     dist-node/esbuild-metafile-sandbox-worker.json (the Code Mode sandbox
+ *     worker), emitted by scripts/build-node.sh (esbuild inputs with
+ *     bytesInOutput > 0).
+ *   - Files copied into the package next to the bundles (the QuickJS engine's
+ *     .wasm): dist-node/shipped-files.json, written by scripts/build-node.sh,
+ *     lists each with the node_modules file it came from; the package owning
+ *     that file is noticed like a bundled one.
  * Each embedded file is mapped to its npm package; the license text comes from
  * the LICENSE / NOTICE / COPYING files shipped in that package.
  *
@@ -48,6 +54,13 @@ export const FONTS_FILE = "scripts/third-party-notices.fonts.txt";
 export const FONTS_CSS = "src/ui/shared/fonts.css";
 export const UI_META_DIR = "src/ui/.build-meta";
 export const NODE_META_FILE = "dist-node/esbuild-metafile.json";
+/** Every esbuild metafile of the package: one per bundle it ships. */
+export const NODE_META_FILES = [
+  NODE_META_FILE,
+  "dist-node/esbuild-metafile-sandbox-worker.json",
+];
+/** Files copied next to the bundles, with the node_modules file each came from. */
+export const SHIPPED_FILES = "dist-node/shipped-files.json";
 
 const RECOVERY_BUILD =
   "Run `deno task ui:build && bash scripts/build-node.sh` from the repository root, then retry.";
@@ -290,40 +303,44 @@ export function collectUiPackages(metaDir) {
 }
 
 /**
- * Absolute paths of the esbuild inputs that reached the output.
- * @param {string} metafilePath
+ * Absolute paths of the esbuild inputs that reached an output, over every
+ * bundle given. A missing or invalid metafile fails: a bundle left out would
+ * leave its packages out of the notices.
+ * @param {string | string[]} metafilePaths one esbuild metafile per bundle
  * @param {string} baseDir directory esbuild ran in (metafile paths are relative to it)
  * @returns {string[]}
  */
-function embeddedNodeInputs(metafilePath, baseDir) {
-  const meta = readJson(metafilePath, "META_MISSING");
-  if (!meta || typeof meta.outputs !== "object" || meta.outputs === null) {
-    throw new NoticesError(
-      "META_INVALID",
-      `${metafilePath} is not an esbuild metafile`,
-      { metafilePath },
-      RECOVERY_BUILD,
-      2,
-    );
-  }
+function embeddedNodeInputs(metafilePaths, baseDir) {
   const inputs = [];
-  for (const output of Object.values(meta.outputs)) {
-    for (const [input, info] of Object.entries(output.inputs ?? {})) {
-      if (info.bytesInOutput > 0) inputs.push(resolve(baseDir, input));
+  for (const metafilePath of [metafilePaths].flat()) {
+    const meta = readJson(metafilePath, "META_MISSING");
+    if (!meta || typeof meta.outputs !== "object" || meta.outputs === null) {
+      throw new NoticesError(
+        "META_INVALID",
+        `${metafilePath} is not an esbuild metafile`,
+        { metafilePath },
+        RECOVERY_BUILD,
+        2,
+      );
+    }
+    for (const output of Object.values(meta.outputs)) {
+      for (const [input, info] of Object.entries(output.inputs ?? {})) {
+        if (info.bytesInOutput > 0) inputs.push(resolve(baseDir, input));
+      }
     }
   }
   return inputs;
 }
 
 /**
- * Package roots embedded in the Node bundle (esbuild metafile).
- * @param {string} metafilePath
+ * Package roots embedded in the Node bundles (esbuild metafiles).
+ * @param {string | string[]} metafilePaths
  * @param {string} baseDir directory esbuild ran in (metafile paths are relative to it)
  * @returns {Set<string>}
  */
-export function collectNodePackages(metafilePath, baseDir) {
+export function collectNodePackages(metafilePaths, baseDir) {
   const roots = new Set();
-  for (const input of embeddedNodeInputs(metafilePath, baseDir)) {
+  for (const input of embeddedNodeInputs(metafilePaths, baseDir)) {
     const root = packageRootOf(input);
     if (root) roots.add(root);
   }
@@ -332,20 +349,57 @@ export function collectNodePackages(metafilePath, baseDir) {
 
 /**
  * JSR packages vendored inside npm dependencies and embedded in the Node
- * bundle (see {@link jsrPackageOf}); a package whose files were all
+ * bundles (see {@link jsrPackageOf}); a package whose files were all
  * tree-shaken away does not count.
- * @param {string} metafilePath
+ * @param {string | string[]} metafilePaths
  * @param {string} baseDir directory esbuild ran in
  * @returns {Map<string, NonNullable<ReturnType<typeof jsrPackageOf>>>}
  *   vendored `<version>` directory -> package
  */
-export function collectJsrPackages(metafilePath, baseDir) {
+export function collectJsrPackages(metafilePaths, baseDir) {
   const packages = new Map();
-  for (const input of embeddedNodeInputs(metafilePath, baseDir)) {
+  for (const input of embeddedNodeInputs(metafilePaths, baseDir)) {
     const pkg = jsrPackageOf(input);
     if (pkg && !packages.has(pkg.root)) packages.set(pkg.root, pkg);
   }
   return packages;
+}
+
+/**
+ * Package roots of the files the build copied into the package unbundled
+ * (see {@link SHIPPED_FILES}). A file that does not come from an npm package
+ * fails: its license would be missing from the notices.
+ * @param {string} shippedPath
+ * @param {string} baseDir directory the build ran in (`from` paths are relative to it)
+ * @returns {Set<string>}
+ */
+export function collectShippedPackages(shippedPath, baseDir) {
+  const report = readJson(shippedPath, "META_MISSING");
+  if (report?.version !== 1 || !Array.isArray(report.files)) {
+    throw new NoticesError(
+      "META_INVALID",
+      `${shippedPath} is not a version 1 shipped files report`,
+      { shippedPath },
+      RECOVERY_BUILD,
+      2,
+    );
+  }
+  const roots = new Set();
+  for (const entry of report.files) {
+    const root = typeof entry?.from === "string"
+      ? packageRootOf(resolve(baseDir, entry.from))
+      : null;
+    if (!root) {
+      throw new NoticesError(
+        "SHIPPED_FILE_UNOWNED",
+        `${entry?.file ?? "A shipped file"} does not come from an npm package`,
+        { file: entry?.file, from: entry?.from },
+        "Ship only files of an installed npm package, or add the notice by hand.",
+      );
+    }
+    roots.add(root);
+  }
+  return roots;
 }
 
 function readJson(path, missingCode) {
@@ -626,14 +680,16 @@ export function renderNotices(entries, fontsText) {
     RULE,
     "",
     "This package embeds the third-party software listed below: the interactive",
-    "viewers (ui) and the bundled Node.js server (node), including JSR packages",
-    "(such as @std/yaml) vendored inside npm dependencies and the works they are",
-    "ported from (js-yaml). Each license text is reproduced as shipped by the",
-    "package's authors, or taken from the upstream repository of the JSR scope or",
-    "of the ported work when the vendored copy ships none.",
+    "viewers (ui) and the Node.js server (node: the server bundle, the Code Mode",
+    "sandbox worker bundle and the QuickJS WebAssembly file shipped beside them),",
+    "including JSR packages (such as @std/yaml) vendored inside npm dependencies",
+    "and the works they are ported from (js-yaml). Each license text is",
+    "reproduced as shipped by the package's authors, or taken from the upstream",
+    "repository of the JSR scope or of the ported work when the vendored copy",
+    "ships none.",
     "",
     "Generated by scripts/third-party-notices.mjs from the build metadata of the",
-    "viewers and of the Node bundle. Do not edit by hand; regenerate with:",
+    "viewers and of the Node bundles. Do not edit by hand; regenerate with:",
     "  deno task ui:build && bash scripts/build-node.sh",
     "  node scripts/third-party-notices.mjs --write",
     "",
@@ -709,9 +765,15 @@ export function missingFontNotices(fontsCss, fontsText) {
 export function run(mode, root) {
   const ui = collectUiPackages(resolve(root, UI_META_DIR));
   const nodeBase = resolve(root, dirname(NODE_META_FILE));
-  const nodeMeta = resolve(root, NODE_META_FILE);
-  const node = collectNodePackages(nodeMeta, nodeBase);
-  const jsr = collectJsrPackages(nodeMeta, nodeBase);
+  const nodeMetas = NODE_META_FILES.map((file) => resolve(root, file));
+  const node = collectNodePackages(nodeMetas, nodeBase);
+  for (
+    const shipped of collectShippedPackages(
+      resolve(root, SHIPPED_FILES),
+      nodeBase,
+    )
+  ) node.add(shipped);
+  const jsr = collectJsrPackages(nodeMetas, nodeBase);
   const repositoryLicense = normalizeText(
     readFileSync(resolve(root, "LICENSE"), "utf8"),
   );

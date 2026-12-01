@@ -4,6 +4,102 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 
 ## [Unreleased]
 
+- **Breaking (4.0 beta): Code Mode programs now run in a worker thread, on the
+  sandbox of `@mcpview/compose`, and fail with the framework's error codes.** A
+  program that computes for a long time no longer blocks the server. The limits
+  are unchanged: 12 ERP calls, 1.5 s of CPU (waiting for ERPNext is not
+  counted), 60 s of wall time, 16 MiB of memory and 1 MiB of JSON per value. An
+  agent or a saved snippet that reads the old codes must read the new ones:
+
+  | Before                                                    | Now                                                                                                                        |
+  | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+  | `PROGRAM_FAILED` (the program threw, a syntax error)      | `GUEST_ERROR` ("The program threw <Name>: <message>")                                                                      |
+  | `PROGRAM_FAILED` (nothing returned, not JSON, over 1 MiB) | `RESULT_INVALID`                                                                                                           |
+  | `PROGRAM_FAILED` (memory, stack)                          | `RESOURCE_LIMIT`                                                                                                           |
+  | `PROGRAM_FAILED` (waits on a promise nothing resolves)    | `GUEST_STALLED`                                                                                                            |
+  | `PROGRAM_FAILED` (empty code, over 16384 characters)      | `INVALID_INPUT`                                                                                                            |
+  | `PROGRAM_TIMEOUT`                                         | `TIME_LIMIT` (the message says which ran out: CPU time, or the 60 s in all)                                                |
+  | `CALL_LIMIT`                                              | `OPERATION_LIMIT` ("A program can make at most 12 ERP calls (call and callWithInput)")                                     |
+  | `UNAWAITED_CALLS`                                         | `UNAWAITED_OPERATION` (for writes: "The program finished before awaiting <names>. These changes were not sent to ERPNext") |
+
+  `UNKNOWN_OPERATION`, `CHANGE_CANCELLED` and `WRITE_APPLIED_THEN_FAILED` are
+  unchanged. `PROGRAM_FAILED` remains, with a narrower meaning: a program that
+  asked for writes could not finish and no write reached ERPNext. New codes an
+  agent can read: `ARGUMENT_INVALID` (`erp.call` or `erp.callWithInput` used
+  with the wrong shape), `PANEL_INVALID` and `SYNC_INVALID` (`erp.panel` or
+  `erp.sync` used wrongly), `OPERATION_FAILED` (an ERP failure that carried no
+  code of its own; its text is kept on one line, up to 400 characters, and for a
+  write that may have reached ERPNext its recovery says to read the record
+  first), `RECEIPT_TOO_LARGE` (a read returned more than 1 MiB; the program can
+  catch it), `PARAMS_INVALID` (params that are not a JSON object, or over 1
+  MiB), `INTERRUPTED` (stopped before finishing), `SANDBOX_UNAVAILABLE` and
+  `SANDBOX_FAILED` (the sandbox itself could not run). ERP tool errors such as
+  `[erpnext_doc_list] INVALID_FILTER: …` keep their own tool name, code and
+  recovery.
+- What a program can notice in Code Mode:
+  - A caught error has the name `CodeModeError` (it was `ErpError`) and always
+    has a `code`; an ERP failure without a code has the code `OPERATION_FAILED`,
+    and its `message` is now the whole
+    `[execute] OPERATION_FAILED: …. Recovery:
+    …` text (it was the bare ERP
+    text). The text of an error the program throws is kept up to 300 characters
+    (400 before).
+  - Rethrowing a caught ERP error itself (`throw error`) keeps its code for the
+    agent. Throwing a copy (`throw new Error(error.message)`) is now reported as
+    `GUEST_ERROR`.
+  - The rule on calls the program does not await is unchanged: once the program
+    has finished nothing more is sent, a read left behind is ignored, and a
+    write left behind by a program that finished normally fails the run and is
+    named. ERP calls run one at a time, in the order the program started them,
+    so the loser of a `Promise.race` and the rest of a `Promise.all` that failed
+    are still waiting for their turn: they are no longer sent when the program
+    finishes right away. If the program goes on to await another call, they are
+    sent in their turn, as before. A program that fails reports its own error;
+    what it left behind is not sent either.
+  - `erp.panel` and `erp.sync` now return a promise (they returned `undefined`).
+    A selection the server refuses (not an original result, a bad title, a route
+    between results that are not both selected) ends the program with
+    `PANEL_INVALID` or `SYNC_INVALID` and cannot be caught with `try`/`catch`. A
+    value that is not JSON, and a call over the budget, are refused on the line
+    of the call like for `erp.call` (`ARGUMENT_INVALID`, `OPERATION_LIMIT`),
+    where the program can catch them. They still take effect in the order they
+    are written and need no `await`. A program may make at most 256 of them. A
+    route now names its panels as they are at the end: a panel renamed after
+    `erp.sync` carries its new title in the route.
+  - A call of the wrong shape (`erp.call(name)` without an argument object, a
+    name that is not a string, `erp.callWithInput` without `input`) fails when
+    it is awaited, with `ARGUMENT_INVALID`. It used to fail on the line where it
+    was written, before it counted: a call refused for its shape now counts as
+    one of the 12 calls. A call of the wrong shape that is never awaited is
+    never sent, like any other, so it does not fail for its shape. Arguments
+    that are not JSON, or over 1 MiB, are still refused on the line of the call;
+    this now includes an extra argument (it was ignored). Every argument crosses
+    as JSON: a `toJSON` is used, and properties that are not JSON (`undefined`,
+    functions) are dropped before `erp.panel` and `erp.sync` see them.
+  - `erp` is now the program's parameter: `const erp = ...` or `let erp` is a
+    SyntaxError, `globalThis.erp` is `undefined`, and `erp` itself is frozen.
+    `erp.catalog` and `erp.params` are the program's own copies and are no
+    longer frozen in depth. `this` is `undefined` (it was the global object),
+    and `arguments[0]` is `erp`.
+  - A value that cannot be serialized because the program's own `toJSON` threw
+    is reported as `RESULT_INVALID`, without quoting what was thrown.
+  - A program that returns nothing still fails, now with `RESULT_INVALID` "The
+    program returned nothing"; `return null` is a valid result. As before, a
+    program that selected views with `erp.panel` may end without `return`.
+  - A read whose result cannot be given to the program (not JSON, over 1 MiB, no
+    memory left for it) now fails that call with `OPERATION_FAILED`,
+    `RECEIPT_TOO_LARGE` or `RESOURCE_LIMIT`, which the program can catch; it
+    used to end the program. A write in the same case still ends the program,
+    and `execute` reports `WRITE_APPLIED_THEN_FAILED`. An operation that returns
+    no data gives the program `null`, a read and a write alike.
+  - A program that allocated many objects after an `await` and finished
+    correctly could fail with an engine assertion in its message. Its result now
+    stands.
+- For operators: the npm package now ships two more files next to the server in
+  `bin/`, `sandbox-worker.mjs` and `emscripten-module.wasm`. Keep them together
+  with `mcp-erpnext.mjs`. A Deno launch needs to be able to start a worker and
+  to read that `.wasm` file; every documented launch command already uses
+  `--allow-all`.
 - Submit and cancel can now refuse to act on a document that changed since you
   read it. `erpnext_doc_submit`, `erpnext_doc_cancel`,
   `erpnext_sales_order_submit`, `erpnext_sales_order_cancel` and

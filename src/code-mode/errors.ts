@@ -1,5 +1,9 @@
 /**
- * Machine-readable errors of the Code Mode `execute` tool.
+ * Machine-readable errors of the Code Mode `execute` tool that are ERPNext's
+ * own. A failure of the program or of its sandbox (a thrown error, a time or
+ * memory limit, too many calls, a call the program did not wait for) carries
+ * the framework's code instead: see `CODE_MODE_ERROR_CODES` of
+ * `@mcpview/compose/code-mode/sandbox`.
  *
  * Same wire contract as `ToolInputError` (`src/tools/errors.ts`): the message
  * is what reaches the agent and the viewers, so it carries the code and the
@@ -13,16 +17,13 @@
 import { formatToolError, parseToolInputError } from "../tools/errors.ts";
 
 export const CODE_MODE_ERROR_CODES = [
-  /** The program made more ERP calls than one execution allows. */
-  "CALL_LIMIT",
-  /** The program ran past its CPU or wall-clock budget. */
-  "PROGRAM_TIMEOUT",
   /** `erp.call` named an operation that is not in `erp.catalog`. */
   "UNKNOWN_OPERATION",
-  /** The program threw, or let an ERP error escape. */
+  /**
+   * A program that asked for writes could not finish and no write reached
+   * ERPNext: the detail says what became of each write and why it stopped.
+   */
   "PROGRAM_FAILED",
-  /** The program finished while ERP calls it started were still unawaited. */
-  "UNAWAITED_CALLS",
   /** The user declined a write; earlier approved writes may stand. */
   "CHANGE_CANCELLED",
   /** An approved write completed, then the program or its views failed. */
@@ -54,6 +55,22 @@ const MAX_DETAIL = 400;
 export function bounded(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > MAX_DETAIL ? `${flat.slice(0, MAX_DETAIL - 1)}…` : flat;
+}
+
+const neverSent = new WeakSet<object>();
+
+/**
+ * Mark a failure of a write, or a resolved business failure (`ok: false`),
+ * that issued no mutating request as never sent to ERPNext, so nothing calls
+ * it "sent" or "possibly applied".
+ */
+export function markNotSent(value: unknown): void {
+  if (value && typeof value === "object") neverSent.add(value);
+}
+
+/** True for a failure or a result marked with {@link markNotSent}. */
+export function wasNotSent(value: unknown): boolean {
+  return typeof value === "object" && value !== null && neverSent.has(value);
 }
 
 /**

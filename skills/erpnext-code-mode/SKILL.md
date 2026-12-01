@@ -106,6 +106,117 @@ erp.sync({
 return { shown: 2 };
 ```
 
+## How a program runs and fails
+
+A program runs in its own worker thread, so a long computation does not block
+the server. The limits are 12 ERP calls (`erp.call` and `erp.callWithInput`),
+1.5 s of CPU (the wait for ERPNext is not counted), 60 s of wall time, 16 MiB of
+memory, and 1 MiB of JSON for each value that enters or leaves the program. A
+program may make at most 256 `erp.panel` and `erp.sync` calls. `code` is 1 to
+16384 characters.
+
+`erp` is a parameter of the function, so `const erp = ...` or `let erp` is a
+SyntaxError, `globalThis.erp` is `undefined` and `erp.call` cannot be replaced.
+`erp.catalog` and `erp.params` are the program's own copies. `this` is
+`undefined`.
+
+A program must end with `return` and a JSON value. `return null` is a valid
+result. Ending without `return`, or returning something that is not JSON, fails
+with `RESULT_INVALID`. One exception: a program that selected views with
+`erp.panel` may end without `return`.
+
+Await every call. Once the program has finished, nothing more is sent to
+ERPNext: a read left behind is ignored, but a write left behind fails the run
+with `UNAWAITED_OPERATION`, which names it and says it was not sent. Tell the
+user nothing was changed, then run the program again with `await`.
+
+ERP calls run one at a time, in the order the program started them.
+`Promise.all` and `Promise.race` start all their calls. When one of them fails
+or wins, the others are still waiting for their turn: they are not sent if the
+program finishes right away, but they are sent, in their turn, if the program
+goes on to await another call. So do not put a write in a `Promise.race`, and
+use `Promise.allSettled` when one call of a group may fail.
+
+```js
+// Wrong: the write is never sent, and the run fails.
+erp.call("erpnext_doc_update", { doctype: "Task", name: "TASK-1", data: {} });
+return { done: true };
+```
+
+`erp.panel` and `erp.sync` take effect in the order they are written and need no
+`await`. They return a promise, but a selection the server refuses (something
+that is not an original result, a bad title, a route between results that are
+not both selected) ends the program with `PANEL_INVALID` or `SYNC_INVALID`, and
+`try`/`catch` cannot stop it. Do not wrap them in `try`/`catch`. Pass
+`erp.panel` the result of an awaited `erp.call`, unchanged, and call `erp.sync`
+only after both panels are selected. As for `erp.call`, a value that is not JSON
+and a call over the budget (256 for these two) are refused on the line of the
+call, with `ARGUMENT_INVALID` or `OPERATION_LIMIT`.
+
+A call of the wrong shape fails when it is awaited, not on the line where it was
+written: `erp.call(name)` without an argument object, a name that is not a
+string, or `erp.callWithInput` when `execute` has no `input` all give
+`ARGUMENT_INVALID`. Arguments that are not JSON, or over 1 MiB, are refused on
+the line of the call instead. A call refused for its shape still counts as one
+of the 12 calls. Every argument crosses as JSON, an extra one included: a
+`toJSON` is used, and properties that are not JSON (`undefined`, functions) are
+dropped.
+
+A failed ERP call rejects with an error that has the name `CodeModeError`, a
+`code`, a `recovery` and a `message`. The tool's own code and recovery are kept,
+so for `[erpnext_doc_list] INVALID_FILTER: …` the program reads
+`"INVALID_FILTER"` in `error.code`. A failure with no code of its own has the
+code `OPERATION_FAILED`, with its text kept on one line, up to 400 characters.
+When the failed call is a write that may have reached ERPNext, its recovery says
+to read the record first: the change may have been applied. A read whose result
+the program has no memory left for fails with `RESOURCE_LIMIT`, which the
+program can catch.
+
+```js
+try {
+  return await erp.call("erpnext_doc_list", {
+    doctype: "Sales Invoice",
+    filters: [["status", "=", "Overdue"]],
+    limit: 20,
+  });
+} catch (error) {
+  if (error.code !== "INVALID_FILTER") throw error;
+  return { code: error.code, recovery: error.recovery };
+}
+```
+
+To let a failure out, rethrow the error itself (`throw error`): the agent then
+sees its code. A copy such as `throw new Error(error.message)` is reported as
+`GUEST_ERROR`. Never catch a write error to run the write again: read the record
+first.
+
+When a program fails, the `execute` error starts with `[execute] CODE:`, then
+says what happened and ends with a `Recovery:` sentence. What each code means
+and what to do:
+
+| Code                                    | Meaning                                                                                                                                                                                     | What to do                                                                                                   |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `GUEST_ERROR`                           | The program threw, or has a syntax error: "The program threw <Name>: <message>".                                                                                                            | Read the message, fix the program, run it again.                                                             |
+| `RESULT_INVALID`                        | The program returned nothing (and selected no view), or something that is not JSON within 1 MiB.                                                                                            | End with `return` and a small JSON value.                                                                    |
+| `RESOURCE_LIMIT`                        | The program used too much memory or stack.                                                                                                                                                  | Process less data per run; avoid deep recursion.                                                             |
+| `GUEST_STALLED`                         | The program waits on a promise nothing will resolve.                                                                                                                                        | Await only `erp` calls and promises the program resolves itself.                                             |
+| `INVALID_INPUT`                         | `[execute] INVALID_INPUT`: `code` is empty or longer than 16384 characters. An ERP tool uses the same code for bad arguments, with its own name in the brackets.                            | Read the name in the brackets: fix the program's length, or the arguments of that call.                      |
+| `TIME_LIMIT`                            | The program ran out of time. The message says which: 1.5 s of computing ("CPU time"), or 60 s in all.                                                                                       | Do less work per run, or split it.                                                                           |
+| `INTERRUPTED`                           | The program or an operation was stopped before it finished.                                                                                                                                 | Run it again if the result is still needed (read the record first if a write may have reached ERPNext).      |
+| `OPERATION_LIMIT`                       | More than 12 ERP calls (a call refused for its shape counts), or more than 256 `erp.panel` and `erp.sync` calls.                                                                            | Fewer calls: use an aggregate or a list operation, or split the work.                                        |
+| `UNAWAITED_OPERATION`                   | A write was not awaited, or was still waiting for its turn when the program finished. The message names it.                                                                                 | Nothing was sent. Add `await` and run again.                                                                 |
+| `ARGUMENT_INVALID`                      | `erp.call` or `erp.callWithInput` was used with the wrong shape, or a call (`erp.panel` and `erp.sync` included) was given a value that is not JSON within 1 MiB.                           | Use `erp.call(name, argsObject)`; `callWithInput` only with `execute.input`; pass plain JSON values.         |
+| `PANEL_INVALID`                         | `erp.panel` was given something other than an original result, or a bad title.                                                                                                              | Pass an awaited result unchanged, with a title of 1 to 120 characters.                                       |
+| `SYNC_INVALID`                          | `erp.sync` was used wrongly.                                                                                                                                                                | Select both results with `erp.panel` first, then `erp.sync({from, event, to, action})`.                      |
+| `OPERATION_FAILED`                      | An ERP failure that carried no code of its own (its text is kept on one line), a code the sandbox keeps for itself (it opens the text), or a read that returned something that is not JSON. | Follow its recovery. A write that may have reached ERPNext: read the record first, it may have been applied. |
+| `RECEIPT_TOO_LARGE`                     | A read returned more than 1 MiB. The program can catch it.                                                                                                                                  | Ask for fewer fields or rows, or use an aggregate.                                                           |
+| `PARAMS_INVALID`                        | `params` is not a JSON object, or is over 1 MiB.                                                                                                                                            | Pass a smaller plain object.                                                                                 |
+| `SANDBOX_UNAVAILABLE`, `SANDBOX_FAILED` | The sandbox itself could not run.                                                                                                                                                           | Not a mistake in the program. Tell the user, and do not loop.                                                |
+| `UNKNOWN_OPERATION`                     | `erp.call` named an operation that is not in `erp.catalog`.                                                                                                                                 | Look the name up in `erp.catalog`.                                                                           |
+| `CHANGE_CANCELLED`                      | The user declined a write; earlier approved writes may stand.                                                                                                                               | Report what was and was not done. Do not retry.                                                              |
+| `WRITE_APPLIED_THEN_FAILED`             | An approved write completed, then the program or its views failed.                                                                                                                          | Check the record in ERPNext. Do not repeat the write.                                                        |
+| `PROGRAM_FAILED`                        | A program that asked for writes could not finish and no write reached ERPNext.                                                                                                              | Read the journal in the message, then decide.                                                                |
+
 When reporting totals, prefer the corresponding ERP aggregate. A page of rows
 may be only part of the result. Check currencies before adding amounts and use
 the currency returned by the operation.

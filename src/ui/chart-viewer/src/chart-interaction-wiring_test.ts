@@ -118,6 +118,10 @@ Deno.test("chart wiring - full chart and legend expose the visible subset", () =
 
   assertStringIncludes(legend, "<button");
   assertStringIncludes(legend, "aria-pressed={item.visible}");
+  assertStringIncludes(
+    legend,
+    'data-visual-pinned={seriesPinned ? "true" : undefined}',
+  );
   assertStringIncludes(legend, "disabled={lastVisible && !canShareSeries}");
   assertStringIncludes(legendEntries, "chartSeriesNames(data).map");
   assertStringIncludes(content, "chartContextSelection(");
@@ -127,6 +131,17 @@ Deno.test("chart wiring - full chart and legend expose the visible subset", () =
   assertStringIncludes(content, "pointIndex.get(label, series, index)");
   assertStringIncludes(content, "...namedSeries.values()");
   assertStringIncludes(content, "data-visual-item={chartContext.id}");
+  assertStringIncludes(content, 'data-visual-no-activate=""');
+  assertStringIncludes(content, "selectionMode: activeContext.selectionMode");
+  assertStringIncludes(
+    content,
+    "onExitSelectionMode: activeContext.exitSelectionMode",
+  );
+  assertStringIncludes(
+    content,
+    "onToggleSelectionMode={activeContext.supported",
+  );
+  assertStringIncludes(content, "<ContextToggleButton");
   assertStringIncludes(content, "isSeriesSelected=");
   assertStringIncludes(content, "void activeContext.toggle(chartContext)");
   assertEquals(content.includes("activeContext.toggleReversible("), false);
@@ -193,6 +208,14 @@ Deno.test("chart wiring - treemap tiles and pie legend rows announce their gestu
   assertStringIncludes(
     legend,
     'aria-keyshortcuts={sharedAt ? "Shift+Space" : undefined}',
+  );
+  assertStringIncludes(
+    legend,
+    'data-visual-no-activate={!onDataClick ? "" : undefined}',
+  );
+  assertStringIncludes(
+    legend,
+    "aria-pressed={canToggle && (!onDataClick || selectionMode)",
   );
 });
 

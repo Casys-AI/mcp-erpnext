@@ -9,7 +9,9 @@ import {
   activateNearestChartMark,
   useChartGestures,
 } from "./use-chart-gestures.ts";
+import { ContextToggleButton } from "../ContextToggleButton.tsx";
 import { DetailToggleButton } from "../DetailToggleButton.tsx";
+import { CONTEXT_PINNED_STATUS_ID } from "../document/visual-row-props.ts";
 import { formatCurrency, formatNumber, formatPercent } from "../format";
 import { useT } from "../i18n-hook";
 import { type BarsBody, type BarsSeries, chartSeriesFormat } from "./bodies";
@@ -48,6 +50,8 @@ export function BarsLevel(
     chart,
     activeIndex,
     contextEnabled,
+    selectionMode,
+    onExitSelectionMode,
     isPointSelected,
     isPointDetailEnabled,
     onPointContext,
@@ -59,6 +63,8 @@ export function BarsLevel(
     chart: BarsBody;
     activeIndex?: number;
     contextEnabled?: boolean;
+    selectionMode?: boolean;
+    onExitSelectionMode?: () => void;
     isPointSelected?: (labelIndex: number, seriesIndex: number) => boolean;
     isPointDetailEnabled?: (
       labelIndex: number,
@@ -196,6 +202,8 @@ export function BarsLevel(
     }
   };
   const chartRoot = useChartGestures<HTMLDivElement>({
+    selectionMode,
+    onExitSelectionMode,
     onActivate(id) {
       const [label, series] = id.split(":").map(Number);
       openPointDetail(label, series);
@@ -332,9 +340,15 @@ export function BarsLevel(
                         type="button"
                         disabled={!interactive}
                         aria-current={selected}
-                        aria-pressed={shared}
+                        aria-pressed={selectionMode && contextEnabled
+                          ? Boolean(shared)
+                          : undefined}
+                        aria-describedby={shared
+                          ? CONTEXT_PINNED_STATUS_ID
+                          : undefined}
                         data-point={`${point.labelIndex}:${point.seriesIndex}`}
                         data-visual-item={`${point.labelIndex}:${point.seriesIndex}`}
+                        data-visual-pinned={shared ? "true" : undefined}
                         data-visual-selection-start
                         aria-keyshortcuts={contextEnabled
                           ? "ArrowLeft ArrowRight ArrowUp ArrowDown Shift+Space"
@@ -473,9 +487,15 @@ export function BarsLevel(
                       type="button"
                       disabled={!interactive}
                       aria-current={selected}
-                      aria-pressed={shared}
+                      aria-pressed={selectionMode && contextEnabled
+                        ? Boolean(shared)
+                        : undefined}
+                      aria-describedby={shared
+                        ? CONTEXT_PINNED_STATUS_ID
+                        : undefined}
                       data-point={`${point.labelIndex}:${point.seriesIndex}`}
                       data-visual-item={`${point.labelIndex}:${point.seriesIndex}`}
+                      data-visual-pinned={shared ? "true" : undefined}
                       data-visual-selection-start
                       aria-keyshortcuts={contextEnabled
                         ? "ArrowLeft ArrowRight ArrowUp ArrowDown Shift+Space"
@@ -602,6 +622,21 @@ export function BarsLevel(
           ))}
           {caption && (
             <span class="font-sans text-note text-ink-dim">{caption}</span>
+          )}
+          {contextEnabled && inspected && onPointContext && (
+            <ContextToggleButton
+              compact
+              class="ml-auto"
+              label={`${labels[inspected.labelIndex]} · ${
+                datasets[inspected.seriesIndex]?.label ||
+                `#${inspected.seriesIndex + 1}`
+              }`}
+              pinned={Boolean(
+                isPointSelected?.(inspected.labelIndex, inspected.seriesIndex),
+              )}
+              onToggle={() =>
+                onPointContext(inspected.labelIndex, inspected.seriesIndex)}
+            />
           )}
         </div>
       )}

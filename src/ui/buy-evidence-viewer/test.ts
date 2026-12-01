@@ -20,6 +20,7 @@ await withViewerTestDenoConfig(async (configPath) => {
       join(here, "..", "doc-viewer", "src", "refresh_app_test.ts"),
       join(here, "..", "invoice-viewer", "src", "refresh_app_test.ts"),
       join(here, "..", "doclist-viewer", "src", "refresh_app_test.ts"),
+      join(here, "..", "shared", "doclist", "context-render_app_test.ts"),
     ],
     stdin: "inherit",
     stdout: "inherit",

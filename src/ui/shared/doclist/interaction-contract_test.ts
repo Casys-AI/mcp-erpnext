@@ -83,11 +83,21 @@ Deno.test("doclist wires the shared disclosure to the real inline panel", async 
   assertStringIncludes(detail, "rowIndex,\n            childRowsContextKey,");
   assertStringIncludes(
     table,
-    "visualRowProps(id, target, selection?.pressedFor(id))",
+    "visualRowProps(id, target, pinned, pinned !== undefined, selectionMode)",
   );
   assertStringIncludes(table, "useVisualItemGestures({");
+  assertStringIncludes(
+    detail,
+    "contextSupported={Boolean(context?.supported)}",
+  );
+  assertStringIncludes(body, "selectionMode={context?.selectionMode}");
+  assertStringIncludes(
+    body,
+    "onExitSelectionMode={context?.exitSelectionMode}",
+  );
   assertStringIncludes(body, "context.addGroupMembers(groupConfig, members)");
-  assertStringIncludes(table, "<DisclosureChevron expanded={open} />");
+  assertStringIncludes(table, "<DisclosureChevron expanded={expanded} />");
+  assertStringIncludes(table, "<LateralIndicator active={followed} />");
 });
 
 Deno.test("generic doclist detail only exposes explicit relation asks", async () => {
@@ -163,9 +173,12 @@ Deno.test("doclist pin selection uses the filtered sort before pagination and th
   assertEquals(row.includes("context?.toggle"), false);
 });
 
-Deno.test("all list layouts keep the detail chevron with the identity and expose context on the row itself", async () => {
+Deno.test("all list layouts keep the detail chevron or lateral sync cue with the identity and expose context on the row itself", async () => {
   const table = await Deno.readTextFile(
     new URL("./DoclistTable.tsx", import.meta.url),
+  );
+  const globalCss = await Deno.readTextFile(
+    new URL("../../global.css", import.meta.url),
   );
   assertEquals(
     table.includes('type="checkbox"') || table.includes("railOpen"),
@@ -173,8 +186,23 @@ Deno.test("all list layouts keep the detail chevron with the identity and expose
   );
   assertStringIncludes(
     table,
-    "{interactive && <DisclosureChevron expanded={open} />}",
+    "? <LateralIndicator active={followed} />\n          : <DisclosureChevron expanded={expanded} />",
   );
+  assertStringIncludes(
+    table,
+    "const lateral = interactive &&\n              interactionTarget?.expanded === undefined;",
+  );
+  assertStringIncludes(
+    table,
+    'aria-current={followed ? "true" : undefined}',
+  );
+  assertStringIncludes(table, "min-w-[140px] max-w-[26ch]");
+  assertStringIncludes(table, '<div class="doclist-table-wrap">');
+  assertStringIncludes(
+    table,
+    'data-col-priority={index >= 4 ? "low" : undefined}',
+  );
+  assertStringIncludes(globalCss, "@container (width < 760px)");
   assertStringIncludes(table, "selection?.pressedFor(id)");
   assertStringIncludes(table, "colSpan={columns.length}");
   assertStringIncludes(table, "aria-pressed={pressed}");
@@ -235,7 +263,7 @@ Deno.test("doclist row modifiers share pin actions and platform detection in eve
   );
   assertEquals(
     [...table.matchAll(
-      /rowInteractionProps\(\s*interactionTarget,\s*id,\s*raw,\s*index,\s*selection,?\s*\)/g,
+      /rowInteractionProps\(\s*interactionTarget,\s*id,\s*raw,\s*index,\s*pinned,\s*selection,\s*selectionMode,\s*onMacControlMenu,?\s*\)/g,
     )].length,
     3,
   );

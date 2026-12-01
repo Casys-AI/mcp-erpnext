@@ -329,6 +329,8 @@ function StockContent(
   const activeContextHostCapabilities = fixture ? undefined : hostCapabilities;
   const context: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
     activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
@@ -504,6 +506,8 @@ function StockContent(
     else void context.toggle(contextItemFor(row));
   }
   const visualItemsRef = useVisualItemGestures({
+    selectionMode: context.selectionMode,
+    onExitSelectionMode: context.exitSelectionMode,
     onActivate: (id) => {
       const row = rowsById.get(id);
       if (row && canDrillRow(row)) toggleRowDetail(row, rowJump(row));
@@ -628,6 +632,10 @@ function StockContent(
             evictedLabel={activeContext.evictedLabel}
             onRemove={activeContext.remove}
             onClear={activeContext.clear}
+            selectionMode={context.selectionMode}
+            onToggleSelectionMode={context.supported
+              ? activeContext.toggleSelectionMode
+              : undefined}
             compact={isMobile}
           />
         </ContextChipRow>
@@ -804,6 +812,8 @@ function StockContent(
                         }
                         : undefined,
                       context.supported ? isContextSelected : undefined,
+                      context.supported,
+                      context.selectionMode,
                     )}
                     {...(canDrill && { type: "button" as const })}
                   >

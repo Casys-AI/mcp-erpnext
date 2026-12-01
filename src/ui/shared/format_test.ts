@@ -7,6 +7,7 @@ import {
   formatInteger,
   formatNumber,
   formatPercent,
+  formatShortDate,
   setLocaleSource,
   toNumber,
 } from "./format.ts";
@@ -85,6 +86,18 @@ Deno.test("formatDate rend une date ISO en date courte, et laisse passer l'illis
   // Une chaîne qui ne se parse pas revient telle quelle — jamais « Invalid Date ».
   assertEquals(formatDate("pas-une-date"), "pas-une-date");
   assertEquals(formatDate(""), DASH);
+});
+
+Deno.test("formatShortDate formate mois et jour selon la locale sans décalage UTC", () => {
+  setLocaleSource(() => "fr-FR");
+  assertEquals(formatShortDate("2026-12-04"), "4 déc.");
+  assertEquals(formatShortDate("2026-11-27 09:30:00"), "27 nov.");
+  setLocaleSource(() => "en-US");
+  assertEquals(formatShortDate("2026-12-04"), "Dec 4");
+  assertEquals(formatShortDate("2026-11-27"), "Nov 27");
+  assertEquals(formatShortDate("2026-02-31"), "2026-02-31");
+  assertEquals(formatShortDate(""), DASH);
+  setLocaleSource(() => "fr-FR");
 });
 
 Deno.test("formatBytes choisit l'unité et arrondit selon la taille", () => {

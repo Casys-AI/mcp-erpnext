@@ -9,6 +9,7 @@ export interface KanbanBadge {
 export interface KanbanMetric {
   label: string;
   value: string;
+  isoDate?: string;
 }
 
 export interface KanbanColumn {

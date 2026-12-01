@@ -5,6 +5,7 @@ import { useT } from "../i18n-hook";
 import { TONE_BADGE, toneForStatus } from "../status";
 import type { ViewerLayout } from "../useViewerLayout";
 import { ContextChipRow, cx, Label, LiveDot } from "../ui";
+import { ContextToggleButton } from "../ContextToggleButton.tsx";
 import type { ContextInteractionTarget } from "./context-interaction.ts";
 import {
   CONTEXT_ROW_OUTLINE,
@@ -25,6 +26,8 @@ export interface DocumentHeaderProps {
   trailing?: ComponentChildren;
   contextChip?: ComponentChildren;
   contextSupported?: boolean;
+  selectionMode?: boolean;
+  onExitSelectionMode?: () => void;
   live?: boolean;
   /** Context target for the displayed record. */
   contextTarget?: ContextInteractionTarget;
@@ -57,6 +60,8 @@ export function DocumentHeader({
   trailing,
   contextChip,
   contextSupported = false,
+  selectionMode = false,
+  onExitSelectionMode,
   live,
   contextTarget,
 }: DocumentHeaderProps) {
@@ -64,13 +69,26 @@ export function DocumentHeader({
   const narrow = layout !== "wide";
   const visualItemsRef = useVisualItemGestures({
     onToggle: () => contextTarget?.onActivate(),
+    selectionMode,
+    onExitSelectionMode,
   });
   const identityProps = visualRowProps(
     `${doctype}:${name}`,
     undefined,
     contextTarget?.selected,
     false,
+    selectionMode,
   );
+  const contextToggle = contextTarget
+    ? (
+      <ContextToggleButton
+        compact
+        label={contextTarget.label}
+        pinned={Boolean(contextTarget.selected)}
+        onToggle={() => contextTarget.onActivate()}
+      />
+    )
+    : null;
 
   if (narrow) {
     return (
@@ -83,6 +101,7 @@ export function DocumentHeader({
           <div class="min-w-0 flex-1">{navigation}</div>
           <Label class="max-w-[45%] truncate text-center">{doctype}</Label>
           <div class="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+            {contextToggle}
             {trailing}
             {live && (
               <span aria-hidden="true" class="size-1.5 rounded-full bg-ok" />
@@ -166,6 +185,7 @@ export function DocumentHeader({
           </div>
         </div>
         <div class="flex shrink-0 items-center gap-1.5">
+          {contextToggle}
           {trailing}
         </div>
       </div>

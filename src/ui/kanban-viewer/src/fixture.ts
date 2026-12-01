@@ -50,7 +50,7 @@ export const KANBAN_FIXTURE: KanbanFixture = {
       ],
       metrics: [
         { label: "Progress", value: "20%" },
-        { label: "Due", value: "Jan 1" },
+        { label: "Due", value: "Jan 1", isoDate: "2025-01-01" },
         { label: "Est.", value: "8h" },
       ],
       description: "Write the qualification protocol for the Q1 batch.",
@@ -67,6 +67,7 @@ export const KANBAN_FIXTURE: KanbanFixture = {
       metrics: [{ label: "Progress", value: "0%" }, {
         label: "Due",
         value: "Jun 15",
+        isoDate: "2026-06-15",
       }],
       description: "Three vendors, same BOM.",
       dueDate: "2026-06-15",

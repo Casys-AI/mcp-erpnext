@@ -9,7 +9,7 @@ Deno.test("invoice lines expose one detail-only chevron in wide and narrow layou
   assertStringIncludes(source, "linesById.get(id)?.detail?.onActivate()");
   assertStringIncludes(source, "linesById.get(id)?.pin?.onActivate()");
   assertEquals(
-    [...source.matchAll(/visualRowProps\(visualId, detail/g)].length,
+    [...source.matchAll(/visualRowProps\(\s*visualId,\s*detail/g)].length,
     2,
   );
   assertStringIncludes(

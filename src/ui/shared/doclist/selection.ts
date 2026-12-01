@@ -127,6 +127,7 @@ interface RowPointerEvent {
   ctrlKey?: boolean;
   metaKey?: boolean;
   button?: number;
+  defaultPrevented?: boolean;
   target?: unknown;
   currentTarget?: unknown;
   preventDefault(): void;
@@ -167,7 +168,8 @@ export function doclistRowEvents(
     },
     onClick: (event: RowPointerEvent) => {
       if (
-        rowControlTarget(event) || isMacControlClickEcho(event, platform)
+        event.defaultPrevented || rowControlTarget(event) ||
+        isMacControlClickEcho(event, platform)
       ) return;
       if (onToggle && modified(event)) {
         consume(event);

@@ -6,9 +6,17 @@ const bars = await Deno.readTextFile(
 const levelBody = await Deno.readTextFile(
   new URL("./LevelBody.tsx", import.meta.url),
 );
+const chartGestures = await Deno.readTextFile(
+  new URL("./use-chart-gestures.ts", import.meta.url),
+);
 
 Deno.test("nested chart delegates direct point, path and rectangle gestures", () => {
   assertStringIncludes(bars, "useChartGestures<HTMLDivElement>");
+  assertStringIncludes(chartGestures, "selectionMode: options.selectionMode");
+  assertStringIncludes(
+    chartGestures,
+    "onExitSelectionMode: options.onExitSelectionMode",
+  );
   assertStringIncludes(
     bars,
     'data-visual-selection-surface={onPointRange ? "" : undefined}',
@@ -23,7 +31,20 @@ Deno.test("nested chart delegates direct point, path and rectangle gestures", ()
   assertStringIncludes(bars, "openPointDetail(label, series)");
   assertStringIncludes(bars, "onPointContext(label, series)");
   assertStringIncludes(bars, "onPointRange(ids.map");
-  assertStringIncludes(bars, "aria-pressed={shared}");
+  assertStringIncludes(
+    bars,
+    'data-visual-pinned={shared ? "true" : undefined}',
+  );
+  assertStringIncludes(
+    bars,
+    "aria-describedby={shared\n",
+  );
+  assertStringIncludes(bars, "CONTEXT_PINNED_STATUS_ID");
+  assertStringIncludes(
+    bars,
+    "aria-pressed={selectionMode && contextEnabled",
+  );
+  assertStringIncludes(bars, "<ContextToggleButton");
   assertEquals(bars.includes("ContextPinButton"), false);
 });
 

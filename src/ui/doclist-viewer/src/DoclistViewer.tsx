@@ -233,6 +233,8 @@ function DoclistContent({
   const hostCapabilities = fixture ? undefined : app.getHostCapabilities();
   const context: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
     activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
@@ -263,6 +265,10 @@ function DoclistContent({
       evictedLabel={activeContext.evictedLabel}
       onRemove={activeContext.remove}
       onClear={activeContext.clear}
+      selectionMode={context.selectionMode}
+      onToggleSelectionMode={context.supported
+        ? activeContext.toggleSelectionMode
+        : undefined}
       compact={layout !== "wide"}
     />
   );

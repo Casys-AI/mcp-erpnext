@@ -22,6 +22,7 @@ import { bindHostContext } from "~/shared/host-context-hook";
 import { ActiveContextChip } from "~/shared/ActiveContextChip";
 import { canShareActiveContextResource } from "~/shared/active-context";
 import type { DocumentContextController } from "~/shared/document/context-interaction";
+import { CONTEXT_PINNED_STATUS_ID } from "~/shared/document/visual-row-props.ts";
 import {
   Button,
   CasysCredit,
@@ -37,6 +38,7 @@ import { type TFunction, useT } from "~/shared/i18n-hook";
 import {
   kanbanBadgeLabel,
   kanbanMetricLabel,
+  kanbanMetricValue,
   kanbanStatusLabel,
   kanbanTransitionLabel,
 } from "~/shared/kanban/labels";
@@ -182,13 +184,13 @@ export function badgeTone(tone?: string): string {
 function DragScrollContainer({
   children,
   style,
-  selectionEnabled,
+  selectionActive,
   ...rest
 }:
   & {
     children: ComponentChildren;
     style?: JSX.CSSProperties;
-    selectionEnabled: boolean;
+    selectionActive: boolean;
   }
   & JSX.HTMLAttributes<HTMLDivElement>) {
   const ref = useRef<HTMLDivElement>(null);
@@ -227,8 +229,25 @@ function DragScrollContainer({
 
   useEffect(updateFades, [updateFades, lang]);
 
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !selectionActive) return;
+    dragState.current.active = false;
+    el.style.cursor = "";
+    el.style.userSelect = "";
+  }, [selectionActive]);
+
   const onMouseDown = useCallback(
     (e: JSX.TargetedMouseEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      const target = e.target as Element | null;
+      if (
+        target?.closest(
+          "[draggable=true], button, a[href], input, select, textarea",
+        )
+      ) {
+        return;
+      }
       const el = ref.current;
       if (!el) return;
       dragState.current = {
@@ -255,13 +274,14 @@ function DragScrollContainer({
   );
 
   const onMouseUp = useCallback(() => {
+    if (!dragState.current.active) return;
     dragState.current.active = false;
     const el = ref.current;
     if (el) {
-      el.style.cursor = "grab";
+      el.style.cursor = selectionActive ? "" : "grab";
       el.style.userSelect = "";
     }
-  }, []);
+  }, [selectionActive]);
 
   // Mask gradients are physical (`to right`), like canScrollLeft/Right: a fade
   // sits on the physical edge that still hides columns, in LTR and RTL alike.
@@ -287,12 +307,12 @@ function DragScrollContainer({
         WebkitMaskImage: maskImage,
         maskImage,
       }) as JSX.CSSProperties}
-      onMouseDown={selectionEnabled ? undefined : onMouseDown}
-      onMouseMove={selectionEnabled ? undefined : onMouseMove}
-      onMouseUp={selectionEnabled ? undefined : onMouseUp}
-      onMouseLeave={selectionEnabled ? undefined : onMouseUp}
+      onMouseDown={selectionActive ? undefined : onMouseDown}
+      onMouseMove={selectionActive ? undefined : onMouseMove}
+      onMouseUp={selectionActive ? undefined : onMouseUp}
+      onMouseLeave={selectionActive ? undefined : onMouseUp}
       onScroll={updateFades}
-      class={selectionEnabled ? undefined : "drag-scroll"}
+      class={selectionActive ? "scroll-slim" : "drag-scroll"}
       {...rest}
     >
       {children}
@@ -336,6 +356,7 @@ function KanbanCard({
   onDragEnd,
   onTitleClick,
   pins,
+  selectionMode = false,
   enableDrag = true,
 }: {
   card: KanbanCardData;
@@ -346,10 +367,13 @@ function KanbanCard({
   onDragEnd: () => void;
   onTitleClick?: (card: KanbanCardData) => void;
   pins?: ReturnType<typeof useKanbanPins>;
+  selectionMode?: boolean;
   enableDrag?: boolean;
 }) {
   const t = useT();
-  const isDraggable = enableDrag && !card.pending && !isMobile;
+  const selectionEnabled = Boolean(pins);
+  const isDraggable = enableDrag && !selectionMode && !card.pending &&
+    !isMobile;
   const pinned = pins?.isSelected(card);
   const accentColor = card.accent ?? "var(--color-accent)";
   const isMilestone = isMilestoneBadge(card.badges);
@@ -407,7 +431,18 @@ function KanbanCard({
     >
       <article
         data-visual-item={card.id}
-        data-visual-no-toggle={card.pending || undefined}
+        data-visual-pinned={pinned ? "true" : undefined}
+        data-visual-no-toggle={card.pending || !selectionEnabled
+          ? ""
+          : undefined}
+        data-visual-no-activate={!onTitleClick ? "" : undefined}
+        data-visual-selection-start={selectionMode && selectionEnabled
+          ? ""
+          : undefined}
+        aria-describedby={pinned ? CONTEXT_PINNED_STATUS_ID : undefined}
+        aria-pressed={selectionMode && selectionEnabled
+          ? Boolean(pinned)
+          : undefined}
         aria-busy={card.pending}
         class={cx(
           "overflow-hidden rounded-chip border bg-row-hover",
@@ -448,7 +483,9 @@ function KanbanCard({
                     label: card.title,
                   })}
                   aria-haspopup="dialog"
-                  aria-pressed={pinned}
+                  aria-pressed={selectionMode && selectionEnabled
+                    ? Boolean(pinned)
+                    : undefined}
                   class={cx(
                     "inline-flex w-full items-baseline gap-1 text-start text-cell text-ink transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
                     "min-h-10",
@@ -561,7 +598,7 @@ function KanbanCard({
                   {kanbanMetricLabel(metric.label, t)}
                 </span>
                 <strong class="font-mono text-meta tabular-nums text-ink">
-                  {metric.value}
+                  {kanbanMetricValue(metric)}
                 </strong>
               </div>
             ))}
@@ -676,6 +713,7 @@ function KanbanColumn({
   onDragOverColumn,
   onTitleClick,
   pins,
+  selectionMode = false,
 }: {
   column: KanbanColumnData;
   cards: KanbanCardData[];
@@ -688,6 +726,7 @@ function KanbanColumn({
   onDragOverColumn: (columnId: string, event: KanbanDragEvent) => void;
   onTitleClick?: (card: KanbanCardData) => void;
   pins?: ReturnType<typeof useKanbanPins>;
+  selectionMode?: boolean;
 }) {
   const t = useT();
   const dropping = activeDropColumn === column.id;
@@ -721,7 +760,7 @@ function KanbanColumn({
       {/* The header still pans the board horizontally on touch screens. */}
       <div
         class="flex flex-1 flex-col gap-2 p-[10px]"
-        style={{ touchAction: pins ? "pan-y" : undefined }}
+        style={{ touchAction: pins && selectionMode ? "pan-y" : undefined }}
       >
         {cards.map((card) => (
           <KanbanCard
@@ -734,7 +773,8 @@ function KanbanColumn({
             onDragEnd={onDragEnd}
             onTitleClick={onTitleClick}
             pins={pins}
-            enableDrag={board.capabilities.canMoveCards}
+            selectionMode={selectionMode}
+            enableDrag={board.capabilities.canMoveCards && !selectionMode}
           />
         ))}
         {cards.length === 0 && (
@@ -763,6 +803,7 @@ function MobileColumnNavWrapper({
   onDragEnd,
   onTitleClick,
   pins,
+  selectionMode = false,
 }: {
   board: KanbanBoardData;
   layout: ViewerLayout;
@@ -771,6 +812,7 @@ function MobileColumnNavWrapper({
   onDragEnd: () => void;
   onTitleClick?: (card: KanbanCardData) => void;
   pins?: ReturnType<typeof useKanbanPins>;
+  selectionMode?: boolean;
 }) {
   const t = useT();
   const [focusIndex, setFocusIndex] = useState(0);
@@ -869,6 +911,7 @@ function MobileColumnNavWrapper({
             onDragEnd={onDragEnd}
             onTitleClick={onTitleClick}
             pins={pins}
+            selectionMode={selectionMode}
             enableDrag={false}
           />
         ))}
@@ -1011,6 +1054,8 @@ function KanbanBoardWithNav({
   const hostCapabilities = fixture ? undefined : app.getHostCapabilities();
   const context: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
     activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
@@ -1033,8 +1078,11 @@ function KanbanBoardWithNav({
   };
   const pins = useKanbanPins(board, context, rootKey);
   const selectionEnabled = pins !== undefined;
+  const selectionMode = Boolean(context.selectionMode);
   const findCard = (id: string) => board.cards.find((card) => card.id === id);
   const gesturesRoot = useVisualItemGestures<HTMLDivElement>({
+    selectionMode,
+    onExitSelectionMode: activeContext.exitSelectionMode,
     onActivate: (id) => {
       const card = findCard(id);
       if (card) onTitleClick(card);
@@ -1245,6 +1293,10 @@ function KanbanBoardWithNav({
               evictedLabel={activeContext.evictedLabel}
               onRemove={activeContext.remove}
               onClear={activeContext.clear}
+              selectionMode={selectionMode}
+              onToggleSelectionMode={context.supported
+                ? activeContext.toggleSelectionMode
+                : undefined}
               compact={narrow}
             />
           </ContextChipRow>
@@ -1285,11 +1337,12 @@ function KanbanBoardWithNav({
             key={rootKey}
             ref={gesturesRoot}
             style={{
-              touchAction: useFocusMode && selectionEnabled
+              touchAction: useFocusMode && selectionEnabled && selectionMode
                 ? "pan-y"
                 : undefined,
             }}
-            data-visual-selection-surface={useFocusMode && selectionEnabled
+            data-visual-selection-surface={useFocusMode && selectionEnabled &&
+                selectionMode
               ? ""
               : undefined}
           >
@@ -1303,17 +1356,19 @@ function KanbanBoardWithNav({
                   onDragEnd={onDragEnd}
                   onTitleClick={onTitleClick}
                   pins={pins}
+                  selectionMode={selectionMode}
                 />
               )
               : (
                 <DragScrollContainer
-                  data-visual-selection-surface={selectionEnabled
+                  data-visual-selection-surface={selectionEnabled &&
+                      selectionMode
                     ? ""
                     : undefined}
-                  selectionEnabled={selectionEnabled}
+                  selectionActive={selectionMode}
                   style={{
                     overflowX: "auto",
-                    cursor: selectionEnabled ? undefined : "grab",
+                    cursor: selectionMode ? undefined : "grab",
                   }}
                 >
                   <div
@@ -1341,6 +1396,7 @@ function KanbanBoardWithNav({
                         onDragOverColumn={onDragOverColumn}
                         onTitleClick={onTitleClick}
                         pins={pins}
+                        selectionMode={selectionMode}
                       />
                     ))}
                   </div>
@@ -1365,24 +1421,32 @@ function KanbanBoardWithNav({
       </ViewerShell>
 
       {/* Panneau de détail de la carte sélectionnée */}
-      {detail.selectedCardId && nav.isRoot && (
-        <CardDetailModal
-          detail={detail}
-          board={actionableBoard}
-          onClose={onClose}
-          onMove={onMove}
-          onSave={actionCapabilities.canEdit ? onSave : undefined}
-          onAssign={actionCapabilities.canAssign ? onAssign : undefined}
-          onUnassign={actionCapabilities.canUnassign ? onUnassign : undefined}
-          onLoadUsers={actionCapabilities.canAssign ? onLoadUsers : undefined}
-          hints={hasHints ? typedBoardHints : undefined}
-          onJump={hasHints ? handleModalJump : undefined}
-          onNavigate={messagesEnabled ? onNavigate : undefined}
-          onViewList={canViewCardList ? handleViewCardList : undefined}
-          timesheetAvailability={timesheetAvailability}
-          onRecheckTimesheets={recheckTimesheets}
-        />
-      )}
+      {detail.selectedCardId && nav.isRoot && (() => {
+        const detailCard = findCard(detail.selectedCardId);
+        return (
+          <CardDetailModal
+            detail={detail}
+            board={actionableBoard}
+            onClose={onClose}
+            onMove={onMove}
+            onSave={actionCapabilities.canEdit ? onSave : undefined}
+            onAssign={actionCapabilities.canAssign ? onAssign : undefined}
+            onUnassign={actionCapabilities.canUnassign ? onUnassign : undefined}
+            onLoadUsers={actionCapabilities.canAssign ? onLoadUsers : undefined}
+            hints={hasHints ? typedBoardHints : undefined}
+            onJump={hasHints ? handleModalJump : undefined}
+            onNavigate={messagesEnabled ? onNavigate : undefined}
+            onViewList={canViewCardList ? handleViewCardList : undefined}
+            timesheetAvailability={timesheetAvailability}
+            onRecheckTimesheets={recheckTimesheets}
+            contextSupported={selectionEnabled}
+            isPinned={detailCard && pins ? pins.isSelected(detailCard) : false}
+            onTogglePin={detailCard && pins
+              ? () => pins.toggleCard(detailCard)
+              : undefined}
+          />
+        );
+      })()}
     </>
   );
 }

@@ -1,3 +1,4 @@
+import { DASH, formatShortDate } from "../format.ts";
 import type { t as translate } from "../i18n.ts";
 
 type TFunction = typeof translate;
@@ -73,6 +74,16 @@ export function kanbanTransitionLabel(label: string, t: TFunction): string {
 
 export function kanbanMetricLabel(label: string, t: TFunction): string {
   return labelFromKeys(label, METRIC_KEYS, t);
+}
+
+export function kanbanMetricValue(
+  metric: { value: string; isoDate?: string },
+): string {
+  if (!metric.isoDate) return metric.value;
+  const formatted = formatShortDate(metric.isoDate);
+  return formatted === DASH || formatted === metric.isoDate.trim()
+    ? metric.value
+    : formatted;
 }
 
 export function kanbanBadgeLabel(label: string, t: TFunction): string {

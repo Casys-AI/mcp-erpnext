@@ -21,6 +21,7 @@ import {
 } from "preact/hooks";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { ActiveContextChip } from "~/shared/ActiveContextChip";
+import { ContextToggleButton } from "~/shared/ContextToggleButton.tsx";
 import { canShareActiveContextResource } from "~/shared/active-context";
 import { DisclosureChevron } from "@mcpview/components/preact/controls";
 import { bindHostContext } from "~/shared/host-context-hook";
@@ -850,6 +851,8 @@ function InvoiceContent({
   const hostCapabilities = fixture ? undefined : app.getHostCapabilities();
   const context: DocumentContextController = {
     supported: !fixture && activeContext.supported,
+    selectionMode: !fixture && activeContext.selectionMode,
+    exitSelectionMode: activeContext.exitSelectionMode,
     activate: activeContext.activate,
     activateMany: activeContext.activateMany,
     activateReversible: activeContext.activateReversible,
@@ -1056,6 +1059,8 @@ function InvoiceContent({
     linePresentations.map((line) => [line.visualId, line]),
   );
   const lineItemsRef = useVisualItemGestures({
+    selectionMode: context.selectionMode,
+    onExitSelectionMode: context.exitSelectionMode,
     onActivate: (id) => linesById.get(id)?.detail?.onActivate(),
     onToggle: (id) => linesById.get(id)?.pin?.onActivate(),
     onAdd: (ids) => {
@@ -1067,6 +1072,8 @@ function InvoiceContent({
     },
   });
   const rootItemRef = useVisualItemGestures({
+    selectionMode: context.selectionMode,
+    onExitSelectionMode: context.exitSelectionMode,
     onToggle: () => rootContextTarget?.onActivate(),
   });
   const rootItemProps = visualRowProps(
@@ -1074,7 +1081,18 @@ function InvoiceContent({
     undefined,
     rootContextTarget?.selected,
     false,
+    context.selectionMode,
   );
+  const rootContextToggle = rootContextTarget
+    ? (
+      <ContextToggleButton
+        compact
+        label={rootContextTarget.label}
+        pinned={Boolean(rootContextTarget.selected)}
+        onToggle={() => rootContextTarget.onActivate()}
+      />
+    )
+    : null;
 
   const previewTitle = fixture ? t("invoice.preview.title") : undefined;
   const isWide = layout === "wide";
@@ -1104,6 +1122,10 @@ function InvoiceContent({
       evictedLabel={activeContext.evictedLabel}
       onRemove={activeContext.remove}
       onClear={activeContext.clear}
+      selectionMode={context.selectionMode}
+      onToggleSelectionMode={context.supported
+        ? activeContext.toggleSelectionMode
+        : undefined}
       compact={!isWide}
       popoverAlign={isWide ? "start" : "end"}
     />
@@ -1407,7 +1429,8 @@ function InvoiceContent({
 
             {nav.isRoot && (
               <div class="flex flex-col items-end gap-1 border-l border-line pl-6">
-                <div class="flex items-center gap-1">
+                <div class="flex items-center gap-2">
+                  {rootContextToggle}
                   <span class="font-mono text-micro uppercase tracking-label text-ink-faint">
                     {t("invoice.header.outstanding")}
                   </span>
@@ -1537,7 +1560,13 @@ function InvoiceContent({
                           padding: "10px 16px",
                         }}
                         data-mcp-view-context-row-outline
-                        {...visualRowProps(visualId, detail, pin?.selected)}
+                        {...visualRowProps(
+                          visualId,
+                          detail,
+                          pin?.selected,
+                          pin?.selected !== undefined,
+                          context.selectionMode,
+                        )}
                       >
                         <div class="flex flex-col gap-0.5">
                           <span class="text-body text-ink">
@@ -1626,10 +1655,11 @@ function InvoiceContent({
         class="flex flex-col gap-[10px] border-b border-line px-3 py-[13px]"
       >
         <div class="flex flex-col gap-[3px]">
-          <div class="flex items-center justify-between">
+          <div class="flex items-center justify-between gap-2">
             <span class="font-mono text-nano uppercase tracking-eyebrow text-ink-faint">
               {doctype}
             </span>
+            {rootContextToggle}
           </div>
           <div
             {...rootItemProps}
@@ -1744,7 +1774,13 @@ function InvoiceContent({
                       CONTEXT_ROW_OUTLINE,
                       (detail || pin) && "cursor-pointer",
                     )}
-                    {...visualRowProps(visualId, detail, pin?.selected)}
+                    {...visualRowProps(
+                      visualId,
+                      detail,
+                      pin?.selected,
+                      pin?.selected !== undefined,
+                      context.selectionMode,
+                    )}
                   >
                     <span
                       class={cx(

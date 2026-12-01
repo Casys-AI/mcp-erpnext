@@ -10,19 +10,17 @@ import type {
 } from "../selection-projection.ts";
 import type {
   ClickIntent,
-  ClickIntentArbiter,
   ClickIntentCommit,
-  ClickIntentKeyEvent,
   ClickIntentRevert,
   ClickIntentSingleResult,
 } from "../click-intent.ts";
-
-import { detailOnClickIntent } from "../click-intent.ts";
 
 export interface DocumentContextController {
   supported: boolean;
   pending: boolean;
   selection: SelectionState;
+  selectionMode?: boolean;
+  exitSelectionMode?: () => void;
   recordPins: (doctype: string) => RecordPinNames;
   toggleGroupMember: (
     config: Omit<SelectionGroupConfig, "scopeKey">,
@@ -82,89 +80,4 @@ export interface ContextInteractionTarget {
   doublePolicy?: ClickIntent["doublePolicy"];
   clickAction?: "detail";
   onActivate: () => ClickIntentSingleResult;
-}
-
-interface ContextInteractionIntent {
-  arbiter: ClickIntentArbiter;
-  key: string;
-}
-
-interface ContextInteractionProps {
-  role: "button";
-  tabIndex: number;
-  "aria-pressed"?: boolean;
-  "aria-expanded"?: boolean;
-  "aria-controls"?: string;
-  "aria-keyshortcuts"?: string;
-  "aria-label": string;
-  title: string;
-  onClick: (event?: { detail?: number }) => void;
-  onDblClick?: () => void;
-  onKeyDown: (event: ClickIntentKeyEvent) => void;
-}
-
-/** Rend la donnée elle-même activable, sans ajouter un bouton d'interface. */
-export function contextInteractionProps(
-  target: ContextInteractionTarget,
-  intent?: ContextInteractionIntent,
-): ContextInteractionProps;
-export function contextInteractionProps(
-  target: undefined,
-  intent?: ContextInteractionIntent,
-): Record<string, never>;
-export function contextInteractionProps(
-  target: ContextInteractionTarget | undefined,
-  intent?: ContextInteractionIntent,
-): ContextInteractionProps | Record<string, never>;
-export function contextInteractionProps(
-  target: ContextInteractionTarget | undefined,
-  intent?: ContextInteractionIntent,
-): ContextInteractionProps | Record<string, never> {
-  if (!target) return {};
-  const detailOnly = target.clickAction === "detail";
-  let clickIntent: ClickIntent | null = null;
-  if (intent && detailOnly) {
-    clickIntent = detailOnClickIntent(intent.key, target.onActivate);
-  } else if (intent && target.onDoubleActivate) {
-    clickIntent = {
-      key: intent.key,
-      onSingle: target.onActivate,
-      onDouble: target.onDoubleActivate,
-      doublePolicy: target.doublePolicy,
-    };
-  }
-  const action = clickIntent;
-  return {
-    role: "button" as const,
-    tabIndex: 0,
-    ...(!detailOnly && target.selected !== undefined
-      ? { "aria-pressed": target.selected }
-      : {}),
-    ...(target.expanded !== undefined
-      ? { "aria-expanded": target.expanded }
-      : {}),
-    ...(target.controls ? { "aria-controls": target.controls } : {}),
-    // Espace reste l'activation primaire de la donnee. Seule Entree est une
-    // voie clavier supplementaire vers le detail et merite d'etre annoncee.
-    ...(action && !detailOnly ? { "aria-keyshortcuts": "Enter" } : {}),
-    "aria-label": target.label,
-    title: target.label,
-    onClick: action
-      ? (event) => intent!.arbiter.click(action, event?.detail ?? 1)
-      : () => target.onActivate(),
-    ...(action && target.onDoubleActivate
-      ? {
-        onDblClick: () => intent!.arbiter.doubleClick(action),
-      }
-      : {}),
-    onKeyDown: (event: ClickIntentKeyEvent) => {
-      if (action) {
-        intent!.arbiter.keyDown(action, event);
-        return;
-      }
-      if (event.repeat || (event.key !== "Enter" && event.key !== " ")) return;
-      event.preventDefault();
-      target.onActivate();
-    },
-  };
 }

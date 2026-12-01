@@ -143,12 +143,30 @@ Deno.test("funnel charts expose context state and a keyboard shortcut on stages"
   assertStringIncludes(source, "else onInspect(stage.label)");
   assertStringIncludes(source, "activeContext.activateMany");
   assertEquals(source.includes("<ContextPinButton"), false);
-  assertStringIncludes(
-    source,
-    "aria-pressed={chart.contextEnabled ? pinned : undefined}",
+  assertEquals(
+    source.match(
+      /aria-pressed=\{chart\.contextEnabled && chart\.selectionMode/g,
+    )
+      ?.length,
+    2,
   );
   assertStringIncludes(source, "aria-current={isSelected || undefined}");
   assertStringIncludes(source, "Shift+Space");
+  assertStringIncludes(source, "selectionMode: chart.selectionMode");
+  assertStringIncludes(
+    source,
+    "onExitSelectionMode: chart.onExitSelectionMode",
+  );
+  assertStringIncludes(
+    source,
+    "onToggleSelectionMode={activeContext.supported",
+  );
+  assertStringIncludes(
+    source,
+    'data-visual-pinned={pinned ? "true" : undefined}',
+  );
+  assertStringIncludes(source, "CONTEXT_PINNED_STATUS_ID");
+  assertStringIncludes(source, "<ContextToggleButton");
   assertEquals(
     source.match(/data-visual-selection-surface=\{chart.contextEnabled/g)
       ?.length,

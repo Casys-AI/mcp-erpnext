@@ -161,6 +161,7 @@ Deno.test("Kanban due-date fallback uses the shared locale-aware formatter", asy
   );
   assertStringIncludes(source, 'import { formatDate } from "~/shared/format"');
   assertStringIncludes(source, "value: formatDate(card.dueDate)");
+  assertStringIncludes(source, "{kanbanMetricValue(metric)}");
   assertFalse(source.includes("formatDueDate"));
 });
 

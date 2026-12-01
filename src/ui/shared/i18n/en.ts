@@ -361,6 +361,9 @@ export const en: Record<string, string> = {
   "message.sending": "Sending…",
   "message.send_error": "Could not send to the conversation",
   "context.active.partly_shared": "partly shared ({shared} of {total})",
+  "context.active.details_shared": "details shared",
+  "context.active.rows_selected": "{count} rows · {doctype}",
+  "context.active.truncated_selection": "first {included} of {total} selected",
   "context.active.label": "Context",
   "context.active.items": "Active context selections",
   "context.active.attachment":
@@ -368,6 +371,11 @@ export const en: Record<string, string> = {
   "context.active.select": "Add {label} to active context",
   "context.active.clear": "Remove {label} from active context",
   "context.active.clear_all": "Clear all",
+  "context.active.pinned_status": "In active context",
+  "context.active.select_mode": "Select",
+  "context.active.select_done": "Done",
+  "context.active.select_mode_hint":
+    "Select items for context (or Cmd/Ctrl+click)",
   "context.active.error": "Context not updated",
   "context.active.pending": "Updating context…",
   "context.active.evicted": "8 max · removed {label}",

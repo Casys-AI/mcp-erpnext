@@ -4,6 +4,30 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 
 ## [Unreleased]
 
+- **Zero-latency interactions & Selection Mode across all viewers** (upgraded to
+  `@mcpview/components@0.16.0` and `@mcpview/compose@0.15.1`):
+  - Primary click/tap opens details or syncs sibling panels immediately at 0 ms
+    (removing the 500 ms double-click wait).
+  - Added a localized `Select` / `Done` (`Sélectionner` / `Terminer`) Selection
+    Mode switch in `ActiveContextChip` (`Escape` exits), alongside 0 ms
+    `Cmd/Ctrl+click`, marquee rectangle selection, `Shift+Space`, touch
+    long-press, and a single contextual `+ Context` / `✓ Context` button inside
+    inspected chart bars, Kanban card modals, and document/invoice headers.
+  - Localized `ActiveContextChip` labels and summaries across all 8 locales
+    (showing record ID + label on single-item groups without repeating counts or
+    hardcoded English fragments).
+  - Fixed Compose 50/50 split readability on `DoclistTable` (readable `NAME`
+    column width, container-query hiding of trailing columns below 760 px, and a
+    static lateral sync indicator instead of a downward accordion chevron when
+    following a sibling panel).
+  - Fixed Compose panel resize & move layout via `@mcpview/compose@0.15.1`
+    (fluid neighbors flex instead of wrapping prematurely, dragging back
+    restores the authored fluid `auto` width, and swapping a resized panel never
+    leaves an empty leading column).
+  - Fixed inline detail footer clearance above the sticky total row, localized
+    Kanban card dates to the active viewer locale, and restored Kanban
+    horizontal drag-scrolling outside Selection Mode.
+
 - **Breaking (4.0 beta): Code Mode programs now run in a worker thread, on the
   sandbox of `@mcpview/compose`, and fail with the framework's error codes.** A
   program that computes for a long time no longer blocks the server. The limits

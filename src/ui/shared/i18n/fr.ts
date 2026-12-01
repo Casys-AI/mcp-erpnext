@@ -370,6 +370,10 @@ export const fr: Record<string, string> = {
   "message.sending": "Envoi…",
   "message.send_error": "Envoi à la conversation impossible",
   "context.active.partly_shared": "partagé en partie ({shared} sur {total})",
+  "context.active.details_shared": "détails partagés",
+  "context.active.rows_selected": "{count} lignes · {doctype}",
+  "context.active.truncated_selection":
+    "{included} premiers sur {total} sélectionnés",
   "context.active.label": "Contexte",
   "context.active.items": "Sélections du contexte actif",
   "context.active.attachment":
@@ -377,6 +381,11 @@ export const fr: Record<string, string> = {
   "context.active.select": "Ajouter {label} au contexte actif",
   "context.active.clear": "Retirer {label} du contexte actif",
   "context.active.clear_all": "Tout effacer",
+  "context.active.pinned_status": "Dans le contexte actif",
+  "context.active.select_mode": "Sélectionner",
+  "context.active.select_done": "Terminer",
+  "context.active.select_mode_hint":
+    "Sélectionner des éléments pour le contexte (ou Cmd/Ctrl+clic)",
   "context.active.error": "Contexte non mis à jour",
   "context.active.pending": "Mise à jour du contexte…",
   "context.active.evicted": "8 max · {label} retiré",

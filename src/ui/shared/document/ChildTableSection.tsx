@@ -50,6 +50,8 @@ export interface ChildTableSectionProps {
   /** Les fiches complètes peuvent révéler les colonnes cachées ; un accordéon non. */
   childRowsExpandable?: boolean;
   onAddRowContext?: (items: readonly ContextSelectionItem[]) => void;
+  selectionMode?: boolean;
+  onExitSelectionMode?: () => void;
   /** Disclosure unique, partage par toutes les tables de la fiche. */
   activeDisclosure: ChildRowDisclosure | null;
   onDisclosureChange: (next: ChildRowDisclosure | null) => void;
@@ -186,6 +188,8 @@ export function ChildTableSection({
   renderRowDetailTarget,
   onAddRowContext,
   childRowsExpandable = true,
+  selectionMode = false,
+  onExitSelectionMode,
   activeDisclosure,
   onDisclosureChange,
 }: ChildTableSectionProps) {
@@ -256,6 +260,8 @@ export function ChildTableSection({
   const presentations = table.rows.map(rowPresentation);
   const byId = new Map(presentations.map((row) => [row.visualId, row]));
   const visualItemsRef = useVisualItemGestures({
+    selectionMode,
+    onExitSelectionMode,
     onActivate: (id) => byId.get(id)?.interactionTarget?.onActivate(),
     onToggle: (id) => byId.get(id)?.contextTarget?.onActivate(),
     onAdd: (ids) => {
@@ -348,6 +354,8 @@ export function ChildTableSection({
                         presentation.visualId,
                         presentation.interactionTarget,
                         presentation.contextTarget?.selected,
+                        undefined,
+                        selectionMode,
                       )}
                       class={cx(
                         "min-w-0 flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
@@ -435,6 +443,8 @@ export function ChildTableSection({
                         presentation.visualId,
                         presentation.interactionTarget,
                         presentation.contextTarget?.selected,
+                        undefined,
+                        selectionMode,
                       )}
                       class={cx(
                         rowClass,

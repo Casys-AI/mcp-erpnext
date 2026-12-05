@@ -114,6 +114,19 @@ set.
 
 ---
 
+## HTTP exposure
+
+Applies only when running in HTTP transport mode. Checked on every route,
+including `OPTIONS` and `/health`.
+
+| Variable                         | Type                     | Default | Required | Notes                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| -------------------------------- | ------------------------ | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MCP_HTTP_ALLOWED_HOSTS`         | string (comma-separated) | —       | No       | Only without MCP auth (`Host` is not checked when auth is configured): extra accepted `Host` values (`host` or `host:port`, e.g. `mcp.example.com`, `localhost:8080`), added to `localhost`, `127.0.0.1`, `[::1]` (with or without the listening port) and the bind hostname. An invalid entry fails startup with `HTTP_CONFIG_INVALID`.                                                                                           |
+| `MCP_HTTP_ALLOWED_ORIGINS`       | string (comma-separated) | —       | No       | Browser origins (`scheme://host[:port]`, `http` or `https`, no path) allowed to call the server and receive CORS headers. Empty: a request carrying an `Origin` (including `null`) gets `403 HTTP_ORIGIN_REJECTED` and CORS is off; on a loopback bind, loopback origins (`localhost`, `127.0.0.1`, `[::1]`, any port) are still accepted, without CORS headers. `*` or an invalid entry fails startup with `HTTP_CONFIG_INVALID`. |
+| `MCP_HTTP_ALLOW_UNAUTHENTICATED` | string                   | —       | No       | The exact value `true` allows a non-loopback bind without MCP auth. Otherwise such a start is refused with `HTTP_AUTH_REQUIRED`. Loopback binds never need it.                                                                                                                                                                                                                                                                     |
+
+---
+
 ## Tool selection
 
 Chooses which tools the server exposes. Read once at process startup: the list

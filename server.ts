@@ -59,11 +59,13 @@ import {
   viewerNetRecovery,
 } from "./src/ui/viewer-resource-paths.ts";
 import {
+  env,
   exit,
   getArgs,
   netPermission,
   onSignal,
   readTextFile,
+  serve,
   statSync,
 } from "./src/runtime.ts";
 import { buildAuthProvider, loadAuthConfig } from "./src/auth/config.ts";
@@ -72,6 +74,17 @@ import { resourceMetadataRoute } from "./src/auth/resource-metadata-route.ts";
 import { loadMrtrConfig } from "./src/mrtr/config.ts";
 import { serverInstructions } from "./src/server-instructions.ts";
 import { isServerModeError, readServerMode } from "./src/server-mode.ts";
+import { isHttpStartupError } from "./src/http/errors.ts";
+import { serveGuarded } from "./src/http/guarded-serve.ts";
+import {
+  ALLOWED_HOSTS_ENV,
+  ALLOWED_ORIGINS_ENV,
+  buildHttpGuardPolicy,
+} from "./src/http/origin-guard.ts";
+import {
+  ALLOW_UNAUTHENTICATED_ENV,
+  decideHttpStartup,
+} from "./src/http/startup-policy.ts";
 
 const DEFAULT_HTTP_PORT = 3012;
 
@@ -140,8 +153,26 @@ async function main() {
   const hostname = hostnameArg ? hostnameArg.split("=")[1] : "127.0.0.1";
 
   // Auth (HTTP mode only) — built before the McpApp constructor since the
-  // provider is wired in there, not at startHttp() time.
+  // provider is wired in there, not when the HTTP handler is built.
   const authConfig = httpFlag ? loadAuthConfig() : null;
+  // HTTP exposure policy (HTTP mode only), decided before anything else is
+  // built: the Host/Origin allowlists and the bind/auth combination fail fast.
+  const httpStartup = httpFlag
+    ? decideHttpStartup({
+      hostname,
+      authConfigured: authConfig !== null,
+      allowUnauthenticatedEnv: env(ALLOW_UNAUTHENTICATED_ENV),
+    })
+    : null;
+  const httpGuardPolicy = httpFlag
+    ? buildHttpGuardPolicy({
+      port: httpPort,
+      hostname,
+      allowedHostsEnv: env(ALLOWED_HOSTS_ENV),
+      allowedOriginsEnv: env(ALLOWED_ORIGINS_ENV),
+      authenticated: authConfig !== null,
+    })
+    : null;
   const authProvider = authConfig ? buildAuthProvider(authConfig) : undefined;
   const authMetadataRoute = authProvider
     ? resourceMetadataRoute(authProvider)
@@ -323,16 +354,9 @@ async function main() {
   });
 
   // Start server
-  if (httpFlag) {
-    const isLoopback = hostname === "127.0.0.1" || hostname === "::1" ||
-      hostname === "localhost";
-    if (!isLoopback) {
-      console.error(
-        `[mcp-erpnext] WARNING: binding to ${hostname} exposes the HTTP server ` +
-          `to the network. Every tool acts with the server's ERPNext API key, ` +
-          `so restrict access (firewall, private network) or configure auth ` +
-          `via MCP_AUTH_TOKEN(S)/MCP_OAUTH_JWKS_URL.`,
-      );
+  if (httpFlag && httpStartup && httpGuardPolicy) {
+    for (const warning of httpStartup.warnings) {
+      console.error(warning);
     }
 
     onSignal("SIGINT", () => {
@@ -340,40 +364,42 @@ async function main() {
       exit(0);
     });
 
-    if (!authConfig) {
-      // No auth configured — warn and fall back to unprotected HTTP.
-      // Set MCP_AUTH_TOKEN, MCP_AUTH_TOKENS, or MCP_OAUTH_JWKS_URL to enable auth.
-      console.error(
-        "[mcp-erpnext] WARNING: No auth configured for HTTP mode. " +
-          "Set MCP_AUTH_TOKEN, MCP_AUTH_TOKENS, or MCP_OAUTH_JWKS_URL to restrict access.",
-      );
-    }
-
-    await server.startHttp({
-      port: httpPort,
-      hostname,
-      cors: true,
+    // CORS only for explicitly allowed origins; never "*".
+    const corsOrigins = [...httpGuardPolicy.allowedOrigins];
+    const handler = await server.getFetchHandler({
+      cors: corsOrigins.length > 0,
+      corsOrigins: corsOrigins.length > 0 ? corsOrigins : undefined,
       // An attachment upload must fit: the framework default stops near 750 kB.
       maxBodyBytes: uploadRequestBytes(configuredUploadLimit()),
       customRoutes: authMetadataRoute ? [authMetadataRoute] : undefined,
-      onListen: (info: { hostname: string; port: number }) => {
-        console.error(
-          `[mcp-erpnext] HTTP server listening${
-            authConfig ? "" : " (unauthenticated)"
-          } on http://${info.hostname}:${info.port}`,
-        );
-        if (authConfig) {
-          const authMethods: string[] = [];
-          if (authConfig.tokens.size > 0) {
-            authMethods.push(`static tokens (${authConfig.tokens.size})`);
-          }
-          if (authConfig.jwksUrl) {
-            authMethods.push(`OAuth JWT JWKS (${authConfig.jwksUrl})`);
-          }
-          console.error(`[mcp-erpnext] Auth: ${authMethods.join(", ")}`);
-        }
-      },
     });
+
+    await serveGuarded(
+      serve,
+      {
+        port: httpPort,
+        hostname,
+        onListen: (info) => {
+          console.error(
+            `[mcp-erpnext] HTTP server listening${
+              authConfig ? "" : " (unauthenticated)"
+            } on http://${info.hostname}:${info.port}`,
+          );
+          if (authConfig) {
+            const authMethods: string[] = [];
+            if (authConfig.tokens.size > 0) {
+              authMethods.push(`static tokens (${authConfig.tokens.size})`);
+            }
+            if (authConfig.jwksUrl) {
+              authMethods.push(`OAuth JWT JWKS (${authConfig.jwksUrl})`);
+            }
+            console.error(`[mcp-erpnext] Auth: ${authMethods.join(", ")}`);
+          }
+        },
+      },
+      handler,
+      httpGuardPolicy,
+    );
   } else {
     await server.start();
     console.error("[mcp-erpnext] stdio mode ready");
@@ -381,7 +407,10 @@ async function main() {
 }
 
 main().catch((err) => {
-  if (isToolFilterError(err) || isServerModeError(err)) {
+  if (
+    isToolFilterError(err) || isServerModeError(err) ||
+    isHttpStartupError(err)
+  ) {
     // One compact diagnostic, with the same fields as viewer resource errors.
     // stderr only — stdout carries the MCP protocol in stdio mode.
     console.error(

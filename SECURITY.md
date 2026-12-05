@@ -7,8 +7,8 @@ always running the most recent release of `@casys/mcp-erpnext`.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 2.x     | :white_check_mark: |
-| < 2.0   | :x:                |
+| 3.6.x   | :white_check_mark: |
+| < 3.6   | :x:                |
 
 ## Reporting a vulnerability
 
@@ -36,8 +36,12 @@ pair supplied through environment variables (`ERPNEXT_API_KEY`,
 - Scope the ERPNext API user to the minimum roles required for your use case.
 - Never commit credentials. The repository ships a `.gitignore` and expects
   secrets to live in your MCP client config or a local, untracked `.env`.
-- In HTTP mode, terminate TLS in front of the server and restrict network access
-  — the server trusts its environment for authentication.
+- In HTTP mode, terminate TLS in front of the server and restrict network
+  access. The server checks `Origin` on every route (and `Host` when no MCP auth
+  is configured), keeps CORS off unless `MCP_HTTP_ALLOWED_ORIGINS` is set, and
+  refuses a non-loopback bind without MCP auth unless
+  `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`. Configure `MCP_AUTH_TOKEN(S)` or OAuth
+  for any shared deployment.
 
 If you discover credentials being leaked, logged, or transmitted anywhere other
 than the configured ERPNext instance, treat it as a security issue and report it

@@ -344,9 +344,18 @@ accepts it. The framework's own `AuthProvider` only takes one provider at a
 time, so this small wrapper is what preserves that documented "mix both modes"
 behavior.
 
-If neither is configured, `server.ts` calls `startHttp()` without a provider;
-HTTP mode starts unauthenticated with a startup warning — never assume auth is
-on without checking. `/health`, `/metrics`, and
+If neither is configured, no provider is wired. A loopback bind then starts
+unauthenticated with a startup warning; a non-loopback bind is refused with
+`HTTP_AUTH_REQUIRED` unless `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`
+(`src/http/startup-policy.ts`) — never assume auth is on without checking.
+`server.ts` builds the handler with `getFetchHandler()`, wraps it with
+`withHttpGuard()` (`src/http/origin-guard.ts`: `Origin` allowlist on every
+route, loopback origins on a loopback bind, `Host` allowlist only without auth,
+`MCP_HTTP_ALLOWED_HOSTS` / `MCP_HTTP_ALLOWED_ORIGINS`, CORS only for the listed
+origins) and serves it through `serveGuarded()` (`src/http/guarded-serve.ts`,
+which also allows the port actually bound, so `--port=0` works) over `serve()`
+from `src/runtime.ts` (`Deno.serve` or a `node:http` bridge). `Host` is
+mandatory: the request URL is never a fallback. `/health`, `/metrics`, and
 `/.well-known/oauth-protected-resource` are exempt from the auth gate by the
 framework itself.
 

@@ -13,6 +13,15 @@ services:
       # configured and an appropriate firewall or reverse proxy.
       - "127.0.0.1:7654:7654"
     env_file: .env
+    # The container binds 0.0.0.0, so HTTP mode refuses to start without auth.
+    # In .env set MCP_AUTH_TOKEN + MCP_AUTH_RESOURCE (public URL of /mcp)
+    # (recommended) or MCP_HTTP_ALLOW_UNAUTHENTICATED=true.
+    # Origin is checked on every route: browser clients must be listed in
+    # MCP_HTTP_ALLOWED_ORIGINS. With MCP auth, any Host name works. Without auth
+    # (opt-in), Host must be localhost / 127.0.0.1 / [::1] (port 7654 or none):
+    # add a remapped port (localhost:8080) or a service name used from another
+    # container (mcp-erpnext:7654) to MCP_HTTP_ALLOWED_HOSTS.
+    # The healthcheck below (Host 127.0.0.1:7654, no Origin) stays valid.
     healthcheck:
       test: [
         "CMD",

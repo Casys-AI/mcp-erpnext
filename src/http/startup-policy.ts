@@ -5,7 +5,7 @@
  * hand every tool (and the server's ERPNext API key) to the whole network, so
  * it is refused unless explicitly accepted with
  * `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`. Loopback without auth stays allowed:
- * the Host/Origin guard (`origin-guard.ts`) keeps web pages out.
+ * the Host/Origin guard of `@mcpview/server` keeps web pages out.
  *
  * @module lib/erpnext/src/http/startup-policy
  */

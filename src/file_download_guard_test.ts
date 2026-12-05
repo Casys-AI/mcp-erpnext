@@ -93,6 +93,7 @@ function toolCall(
   return new Request("http://localhost/mcp", {
     method: "POST",
     headers: {
+      host: "localhost",
       "Content-Type": "application/json",
       Accept: "application/json",
       "MCP-Protocol-Version": PROTO_VERSION,
@@ -191,6 +192,7 @@ Deno.test("file_download over HTTP stateless - the tool stays hidden from tools/
     new Request("http://localhost/mcp", {
       method: "POST",
       headers: {
+        host: "localhost",
         "Content-Type": "application/json",
         Accept: "application/json",
         "MCP-Protocol-Version": PROTO_VERSION,

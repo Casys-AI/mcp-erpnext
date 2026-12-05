@@ -348,14 +348,14 @@ If neither is configured, no provider is wired. A loopback bind then starts
 unauthenticated with a startup warning; a non-loopback bind is refused with
 `HTTP_AUTH_REQUIRED` unless `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`
 (`src/http/startup-policy.ts`) — never assume auth is on without checking.
-`server.ts` builds the handler with `getFetchHandler()`, wraps it with
-`withHttpGuard()` (`src/http/origin-guard.ts`: `Origin` allowlist on every
-route, loopback origins on a loopback bind, `Host` allowlist only without auth,
-`MCP_HTTP_ALLOWED_HOSTS` / `MCP_HTTP_ALLOWED_ORIGINS`, CORS only for the listed
-origins) and serves it through `serveGuarded()` (`src/http/guarded-serve.ts`,
-which also allows the port actually bound, so `--port=0` works) over `serve()`
-from `src/runtime.ts` (`Deno.serve` or a `node:http` bridge). `Host` is
-mandatory: the request URL is never a fallback. `/health`, `/metrics`, and
+`server.ts` starts HTTP mode with `startHttp()`; the Host/Origin guard is the
+framework's (`@mcpview/server` 0.31.0+): `Origin` allowlist on every route,
+loopback origins on a loopback bind, `Host` allowlist without auth (or when
+`allowedHosts` is set), CORS only for accepted origins.
+`src/http/http-options.ts` only turns `MCP_HTTP_ALLOWED_HOSTS` /
+`MCP_HTTP_ALLOWED_ORIGINS` into `allowedHosts` / `allowedOrigins` and maps the
+framework's `HttpGuardConfigError` to `HTTP_CONFIG_INVALID`. Do not re-implement
+the guard here. `/health`, `/metrics`, and
 `/.well-known/oauth-protected-resource` are exempt from the auth gate by the
 framework itself.
 

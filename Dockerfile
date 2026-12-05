@@ -32,6 +32,6 @@ EXPOSE 7654
 # Binds 0.0.0.0: HTTP mode requires MCP_AUTH_TOKEN(S) + MCP_AUTH_RESOURCE, or
 # MCP_OAUTH_JWKS_URL (OAuth), or an explicit
 # MCP_HTTP_ALLOW_UNAUTHENTICATED=true. Origin allowlist: MCP_HTTP_ALLOWED_ORIGINS;
-# Host allowlist (only without auth): MCP_HTTP_ALLOWED_HOSTS (see README).
+# Host allowlist (checked without auth): MCP_HTTP_ALLOWED_HOSTS (see README).
 
 CMD ["run", "--allow-all", "server.ts", "--http", "--port=7654", "--hostname=0.0.0.0"]

@@ -1,24 +1,18 @@
 /**
- * Integration: the real `McpApp` fetch handler, wrapped by the Host/Origin
- * guard exactly as `server.ts` wires it, and served over a real socket by both
- * runtime ports. The "simple request" case (POST text/plain, no preflight) is
- * the one a web page can send without any CORS check.
+ * Integration: a real `McpApp.startHttp()` socket with the options `server.ts`
+ * passes. Proves the framework guard (@mcpview/server 0.31.0+) protects ERPNext
+ * HTTP mode: the "simple request" (POST text/plain, no preflight) a web page
+ * can send never reaches a tool, while clients without `Origin` need no setup.
  */
 
-import { assert, assertEquals } from "@std/assert";
-import { McpApp } from "@mcpview/server";
-import * as denoRuntime from "../runtime.deno.ts";
-import * as nodeRuntime from "../runtime.node.ts";
-import { buildHttpGuardPolicy, withHttpGuard } from "./origin-guard.ts";
-import { serveGuarded } from "./guarded-serve.ts";
+import { assert, assertEquals, assertRejects } from "@std/assert";
+import { HttpGuardConfigError, McpApp } from "@mcpview/server";
+import { readHttpAllowlists } from "./http-options.ts";
 
-const PROTO_KEY = "io.modelcontextprotocol/protocolVersion";
-const CLIENT_CAPS_KEY = "io.modelcontextprotocol/clientCapabilities";
 const PROTO_VERSION = "2026-07-28";
-
 let toolCalls = 0;
 
-async function buildGuarded(allowedOriginsEnv?: string, port = 7654) {
+function buildApp(): McpApp {
   const app = new McpApp({
     name: "mcp-erpnext-guard-test",
     version: "0.0.0",
@@ -35,41 +29,30 @@ async function buildGuarded(allowedOriginsEnv?: string, port = 7654) {
       return { content: [{ type: "text" as const, text: "done" }] };
     }]]),
   );
-  const policy = buildHttpGuardPolicy({
-    port,
+  return app;
+}
+
+async function withServer(
+  vars: Record<string, string>,
+  fn: (port: number) => Promise<void>,
+): Promise<void> {
+  const app = buildApp();
+  // `instance.addr.port` stays 0 with `port: 0`; onListen gives the real one.
+  let port = 0;
+  const instance = await app.startHttp({
+    port: 0,
     hostname: "127.0.0.1",
-    authenticated: false,
-    allowedOriginsEnv,
+    ...readHttpAllowlists((name) => vars[name]),
+    onListen: (info) => {
+      port = info.port;
+    },
   });
-  const origins = [...policy.allowedOrigins];
-  const handler = await app.getFetchHandler({
-    cors: origins.length > 0,
-    corsOrigins: origins.length > 0 ? origins : undefined,
-  });
-  return {
-    handler: withHttpGuard(handler, policy),
-    rawHandler: handler,
-    policy,
-  };
-}
-
-async function rawStatus(port: number, head: string): Promise<number> {
-  const conn = await Deno.connect({ hostname: "127.0.0.1", port });
   try {
-    await conn.write(new TextEncoder().encode(head));
-    const buf = new Uint8Array(4096);
-    const n = await conn.read(buf);
-    const line = new TextDecoder().decode(buf.subarray(0, n ?? 0)).split(
-      "\r\n",
-    )[0];
-    return Number(line.split(" ")[1]);
+    assert(port > 0, "onListen must report the bound port");
+    await fn(port);
   } finally {
-    conn.close();
+    await instance.shutdown();
   }
-}
-
-async function guardedHandler(allowedOriginsEnv?: string) {
-  return (await buildGuarded(allowedOriginsEnv)).handler;
 }
 
 const callBody = JSON.stringify({
@@ -79,256 +62,125 @@ const callBody = JSON.stringify({
   params: {
     name: "danger",
     arguments: {},
-    _meta: { [PROTO_KEY]: PROTO_VERSION, [CLIENT_CAPS_KEY]: {} },
+    _meta: {
+      "io.modelcontextprotocol/protocolVersion": PROTO_VERSION,
+      "io.modelcontextprotocol/clientCapabilities": {},
+    },
   },
 });
 
-function simplePost(headers: Record<string, string>): Request {
-  return new Request("http://127.0.0.1:7654/mcp", {
-    method: "POST",
-    headers: { "content-type": "text/plain", ...headers },
-    body: callBody,
-  });
-}
-
-Deno.test("guarded handler: POST /mcp text/plain with Origin evil is 403 and never reaches the tool", async () => {
-  toolCalls = 0;
-  const guarded = await guardedHandler();
-  const response = await guarded(simplePost({
-    host: "127.0.0.1:7654",
-    origin: "https://evil.example",
-  }));
-  assertEquals(response.status, 403);
-  assertEquals(response.headers.get("access-control-allow-origin"), null);
-  const body = await response.json();
-  assertEquals(body.error.code, "HTTP_ORIGIN_REJECTED");
-  assertEquals(toolCalls, 0);
-});
-
-Deno.test("guarded handler: without Origin the request reaches the MCP handler (JSON-RPC answer)", async () => {
-  toolCalls = 0;
-  const guarded = await guardedHandler();
-  const response = await guarded(simplePost({ host: "127.0.0.1:7654" }));
-  const body = await response.json();
-  assertEquals(body.jsonrpc, "2.0");
-  assert("result" in body || "error" in body);
-  assertEquals(body.error?.code === "HTTP_ORIGIN_REJECTED", false);
-});
-
-Deno.test("guarded handler: rebinding Host is 403 on /mcp and /health", async () => {
-  const guarded = await guardedHandler();
-  for (const path of ["/mcp", "/health"]) {
-    const response = await guarded(
-      new Request(`http://evil.example:7654${path}`, {
-        method: path === "/mcp" ? "POST" : "GET",
-        headers: { host: "evil.example:7654", "content-type": "text/plain" },
-        body: path === "/mcp" ? callBody : undefined,
-      }),
+/** Raw HTTP/1.1 request so the Host header is exactly what we write. */
+async function rawRequest(
+  port: number,
+  headers: Record<string, string>,
+  body = callBody,
+): Promise<{ status: number; text: string }> {
+  const conn = await Deno.connect({ hostname: "127.0.0.1", port });
+  try {
+    const head = [
+      "POST /mcp HTTP/1.1",
+      ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`),
+      `content-length: ${new TextEncoder().encode(body).length}`,
+      "connection: close",
+      "",
+      "",
+    ].join("\r\n");
+    await conn.write(new TextEncoder().encode(head + body));
+    const chunks: Uint8Array[] = [];
+    const buf = new Uint8Array(8192);
+    while (true) {
+      const n = await conn.read(buf);
+      if (n === null) break;
+      chunks.push(buf.slice(0, n));
+    }
+    const text = new TextDecoder().decode(
+      new Uint8Array(chunks.flatMap((c) => [...c])),
     );
-    assertEquals(response.status, 403, path);
-    assertEquals((await response.json()).error.code, "HTTP_HOST_REJECTED");
+    return { status: Number(text.split("\r\n")[0].split(" ")[1]), text };
+  } finally {
+    try {
+      conn.close();
+    } catch { /* already closed */ }
   }
+}
+
+const jsonHeaders = (port: number) => ({
+  host: `127.0.0.1:${port}`,
+  "content-type": "application/json",
+  accept: "application/json, text/event-stream",
+  "mcp-protocol-version": PROTO_VERSION,
+  "mcp-method": "tools/call",
+  "mcp-name": "danger",
 });
 
-Deno.test("guarded handler: /health answers a Docker-style check (Host 127.0.0.1:7654, no Origin)", async () => {
-  const guarded = await guardedHandler();
-  const response = await guarded(
-    new Request("http://127.0.0.1:7654/health", {
-      headers: { host: "127.0.0.1:7654" },
-    }),
-  );
-  assertEquals(response.status, 200);
-  await response.body?.cancel();
+Deno.test("startHttp: text/plain POST from an evil Origin is 403 and never runs a tool", async () => {
+  await withServer({}, async (port) => {
+    const before = toolCalls;
+    const res = await rawRequest(port, {
+      host: `127.0.0.1:${port}`,
+      origin: "https://evil.example",
+      "content-type": "text/plain",
+    });
+    assertEquals(res.status, 403);
+    assert(res.text.includes("ORIGIN_NOT_ALLOWED"));
+    assertEquals(toolCalls, before);
+  });
 });
 
-Deno.test("guarded handler: cors is off without allowed origins, scoped to them otherwise", async () => {
-  const closed = await guardedHandler();
-  const noCors = await closed(
-    new Request("http://127.0.0.1:7654/health", {
-      headers: { host: "127.0.0.1:7654" },
-    }),
-  );
-  assertEquals(noCors.headers.get("access-control-allow-origin"), null);
-  await noCors.body?.cancel();
-
-  const open = await guardedHandler(
-    "https://app.example.com,http://localhost:5173",
-  );
-  const preflight = await open(
-    new Request("http://127.0.0.1:7654/mcp", {
-      method: "OPTIONS",
-      headers: {
-        host: "127.0.0.1:7654",
-        origin: "https://app.example.com",
-        "access-control-request-method": "POST",
-        "access-control-request-headers": "content-type",
-      },
-    }),
-  );
-  assert(preflight.status === 204 || preflight.status === 200);
-  assertEquals(
-    preflight.headers.get("access-control-allow-origin"),
-    "https://app.example.com",
-  );
-  await preflight.body?.cancel();
-
-  const denied = await open(
-    new Request("http://127.0.0.1:7654/mcp", {
-      method: "OPTIONS",
-      headers: {
-        host: "127.0.0.1:7654",
-        origin: "https://evil.example",
-        "access-control-request-method": "POST",
-      },
-    }),
-  );
-  assertEquals(denied.status, 403);
-  assertEquals(denied.headers.get("access-control-allow-origin"), null);
+Deno.test("startHttp: a client without Origin reaches the tool with no configuration", async () => {
+  await withServer({}, async (port) => {
+    const before = toolCalls;
+    const res = await rawRequest(port, jsonHeaders(port));
+    assertEquals(res.status, 200);
+    assertEquals(toolCalls, before + 1);
+  });
 });
 
-const runtimes = [
-  ["deno", denoRuntime.serve],
-  ["node", nodeRuntime.serve],
-] as const;
+Deno.test("startHttp: a DNS-rebinding Host is 403 without auth", async () => {
+  await withServer({}, async (port) => {
+    const before = toolCalls;
+    const res = await rawRequest(port, {
+      ...jsonHeaders(port),
+      host: `attacker.example:${port}`,
+    });
+    assertEquals(res.status, 403);
+    assert(res.text.includes("HOST_NOT_ALLOWED"));
+    assertEquals(toolCalls, before);
+  });
+});
 
-for (const [name, serve] of runtimes) {
-  Deno.test(`over a socket (${name}): evil Origin and rebinding Host are 403, a plain client gets JSON-RPC`, async () => {
-    toolCalls = 0;
-    // Port 0, as `--port=0` does: the guard learns the real port after bind.
-    const { rawHandler, policy } = await buildGuarded(undefined, 0);
-    const handle = await serveGuarded(
-      serve,
-      { port: 0, hostname: "127.0.0.1" },
-      rawHandler,
-      policy,
+Deno.test("startHttp: MCP_HTTP_ALLOWED_ORIGINS and MCP_HTTP_ALLOWED_HOSTS widen the guard", async () => {
+  await withServer({
+    MCP_HTTP_ALLOWED_ORIGINS: "https://app.example.com",
+    MCP_HTTP_ALLOWED_HOSTS: "erpnext-mcp",
+  }, async (port) => {
+    const before = toolCalls;
+    const res = await rawRequest(port, {
+      ...jsonHeaders(port),
+      host: `erpnext-mcp:${port}`,
+      origin: "https://app.example.com",
+    });
+    assertEquals(res.status, 200);
+    assert(
+      res.text.toLowerCase().includes(
+        "access-control-allow-origin: https://app.example.com",
+      ),
     );
-    const base = `http://127.0.0.1:${handle.addr.port}`;
-    try {
-      const evilOrigin = await fetch(`${base}/mcp`, {
-        method: "POST",
-        headers: {
-          origin: "https://evil.example",
-          "content-type": "text/plain",
-        },
-        body: callBody,
-      });
-      assertEquals(evilOrigin.status, 403);
-      assertEquals(
-        (await evilOrigin.json()).error.code,
-        "HTTP_ORIGIN_REJECTED",
-      );
+    assertEquals(toolCalls, before + 1);
+  });
+});
 
-      // DNS rebinding: the TCP peer is loopback but the Host is the attacker's.
-      assertEquals(
-        await rawStatus(
-          handle.addr.port,
-          `POST /mcp HTTP/1.1\r\nHost: evil.example:${handle.addr.port}\r\n` +
-            `Content-Type: text/plain\r\nContent-Length: ${callBody.length}\r\n` +
-            `Connection: close\r\n\r\n${callBody}`,
+Deno.test("startHttp: a wildcard host in MCP_HTTP_ALLOWED_HOSTS fails before binding", async () => {
+  const app = buildApp();
+  await assertRejects(
+    () =>
+      app.startHttp({
+        port: 0,
+        hostname: "127.0.0.1",
+        ...readHttpAllowlists((name) =>
+          name === "MCP_HTTP_ALLOWED_HOSTS" ? "*" : undefined
         ),
-        403,
-      );
-      assertEquals(toolCalls, 0);
-
-      const plain = await fetch(`${base}/mcp`, {
-        method: "POST",
-        headers: { "content-type": "text/plain" },
-        body: callBody,
-      });
-      const body = await plain.json();
-      assertEquals(body.jsonrpc, "2.0");
-    } finally {
-      await handle.shutdown();
-    }
-  });
-}
-
-for (
-  const [name, serve] of [
-    ["deno", denoRuntime.serve],
-    ["node", nodeRuntime.serve],
-  ] as const
-) {
-  Deno.test(`guarded serve (${name}, bound to ::1): a request without a valid Host is 403 HTTP_HOST_REJECTED, not 500`, async () => {
-    const { handler } = await buildGuarded();
-    let handle;
-    try {
-      handle = await serve({ port: 0, hostname: "::1" }, handler);
-    } catch {
-      return; // IPv6 loopback unavailable on this machine
-    }
-    try {
-      for (
-        const head of [
-          "POST /mcp HTTP/1.0\r\nContent-Length: 0\r\n\r\n",
-          "POST /mcp HTTP/1.1\r\nHost: a%b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        ]
-      ) {
-        const conn = await Deno.connect({
-          hostname: "::1",
-          port: handle.addr.port,
-        });
-        await conn.write(new TextEncoder().encode(head));
-        const buf = new Uint8Array(4096);
-        const n = await conn.read(buf);
-        conn.close();
-        const text = new TextDecoder().decode(buf.subarray(0, n ?? 0));
-        assert(/^HTTP\/1\.[01] 403/.test(text), text.slice(0, 80));
-        assert(text.includes("HTTP_HOST_REJECTED"), text);
-      }
-    } finally {
-      await handle.shutdown();
-    }
-  });
-}
-
-for (
-  const [name, serve] of [
-    ["deno", denoRuntime.serve],
-    ["node", nodeRuntime.serve],
-  ] as const
-) {
-  Deno.test(`guarded serve (${name}, 127.0.0.1, port 0): the real port is allowed, a request without Host is 403`, async () => {
-    toolCalls = 0;
-    const { rawHandler, policy } = await buildGuarded(undefined, 0);
-    const handle = await serveGuarded(
-      serve,
-      { port: 0, hostname: "127.0.0.1" },
-      rawHandler,
-      policy,
-    );
-    try {
-      const port = handle.addr.port;
-      const health = await fetch(`http://127.0.0.1:${port}/health`);
-      assertEquals(health.status, 200);
-      await health.body?.cancel();
-      const named = await fetch(`http://localhost:${port}/health`).catch(
-        () => null,
-      );
-      if (named) {
-        assertEquals(named.status, 200);
-        await named.body?.cancel();
-      }
-
-      // No Host at all: HTTP/1.0 and HTTP/1.1, relative and absolute target.
-      for (
-        const head of [
-          "GET /health HTTP/1.0\r\n\r\n",
-          "GET /health HTTP/1.1\r\nConnection: close\r\n\r\n",
-          `GET http://127.0.0.1:${port}/health HTTP/1.1\r\nConnection: close\r\n\r\n`,
-        ]
-      ) {
-        const status = await rawStatus(port, head);
-        // node:http itself answers 400 to an HTTP/1.1 request without Host;
-        // either way the request never reaches the handler.
-        assert(
-          status === 403 || (name === "node" && status === 400),
-          `${name}: ${status} for ${JSON.stringify(head)}`,
-        );
-      }
-      assertEquals(toolCalls, 0);
-    } finally {
-      await handle.shutdown();
-    }
-  });
-}
+      }),
+    HttpGuardConfigError,
+  );
+});

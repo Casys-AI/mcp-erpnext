@@ -31,7 +31,12 @@
  * @module lib/erpnext/server
  */
 
-import { launchInspector, MCP_APP_MIME_TYPE, McpApp } from "@mcpview/server";
+import {
+  HttpGuardConfigError,
+  launchInspector,
+  MCP_APP_MIME_TYPE,
+  McpApp,
+} from "@mcpview/server";
 import { registerCodeModeTools } from "./src/code-mode/register.ts";
 import { registerCodeModeView } from "./src/code-mode/view.ts";
 import { ErpNextToolsClient } from "./src/client.ts";
@@ -65,7 +70,6 @@ import {
   netPermission,
   onSignal,
   readTextFile,
-  serve,
   statSync,
 } from "./src/runtime.ts";
 import { buildAuthProvider, loadAuthConfig } from "./src/auth/config.ts";
@@ -75,12 +79,10 @@ import { loadMrtrConfig } from "./src/mrtr/config.ts";
 import { serverInstructions } from "./src/server-instructions.ts";
 import { isServerModeError, readServerMode } from "./src/server-mode.ts";
 import { isHttpStartupError } from "./src/http/errors.ts";
-import { serveGuarded } from "./src/http/guarded-serve.ts";
 import {
-  ALLOWED_HOSTS_ENV,
-  ALLOWED_ORIGINS_ENV,
-  buildHttpGuardPolicy,
-} from "./src/http/origin-guard.ts";
+  readHttpAllowlists,
+  toHttpStartupError,
+} from "./src/http/http-options.ts";
 import {
   ALLOW_UNAUTHENTICATED_ENV,
   decideHttpStartup,
@@ -164,15 +166,8 @@ async function main() {
       allowUnauthenticatedEnv: env(ALLOW_UNAUTHENTICATED_ENV),
     })
     : null;
-  const httpGuardPolicy = httpFlag
-    ? buildHttpGuardPolicy({
-      port: httpPort,
-      hostname,
-      allowedHostsEnv: env(ALLOWED_HOSTS_ENV),
-      allowedOriginsEnv: env(ALLOWED_ORIGINS_ENV),
-      authenticated: authConfig !== null,
-    })
-    : null;
+  // Host/Origin allowlists for the framework guard (validated by startHttp).
+  const httpAllowlists = httpFlag ? readHttpAllowlists(env) : null;
   const authProvider = authConfig ? buildAuthProvider(authConfig) : undefined;
   const authMetadataRoute = authProvider
     ? resourceMetadataRoute(authProvider)
@@ -354,7 +349,7 @@ async function main() {
   });
 
   // Start server
-  if (httpFlag && httpStartup && httpGuardPolicy) {
+  if (httpFlag && httpStartup && httpAllowlists) {
     for (const warning of httpStartup.warnings) {
       console.error(warning);
     }
@@ -364,49 +359,43 @@ async function main() {
       exit(0);
     });
 
-    // CORS only for explicitly allowed origins; never "*".
-    const corsOrigins = [...httpGuardPolicy.allowedOrigins];
-    const handler = await server.getFetchHandler({
-      cors: corsOrigins.length > 0,
-      corsOrigins: corsOrigins.length > 0 ? corsOrigins : undefined,
+    // The framework guard checks Origin on every route (and Host without
+    // auth); CORS headers go only to the accepted origins, never "*".
+    await server.startHttp({
+      port: httpPort,
+      hostname,
+      ...httpAllowlists,
       // An attachment upload must fit: the framework default stops near 750 kB.
       maxBodyBytes: uploadRequestBytes(configuredUploadLimit()),
       customRoutes: authMetadataRoute ? [authMetadataRoute] : undefined,
-    });
-
-    await serveGuarded(
-      serve,
-      {
-        port: httpPort,
-        hostname,
-        onListen: (info) => {
-          console.error(
-            `[mcp-erpnext] HTTP server listening${
-              authConfig ? "" : " (unauthenticated)"
-            } on http://${info.hostname}:${info.port}`,
-          );
-          if (authConfig) {
-            const authMethods: string[] = [];
-            if (authConfig.tokens.size > 0) {
-              authMethods.push(`static tokens (${authConfig.tokens.size})`);
-            }
-            if (authConfig.jwksUrl) {
-              authMethods.push(`OAuth JWT JWKS (${authConfig.jwksUrl})`);
-            }
-            console.error(`[mcp-erpnext] Auth: ${authMethods.join(", ")}`);
+      onListen: (info) => {
+        console.error(
+          `[mcp-erpnext] HTTP server listening${
+            authConfig ? "" : " (unauthenticated)"
+          } on http://${info.hostname}:${info.port}`,
+        );
+        if (authConfig) {
+          const authMethods: string[] = [];
+          if (authConfig.tokens.size > 0) {
+            authMethods.push(`static tokens (${authConfig.tokens.size})`);
           }
-        },
+          if (authConfig.jwksUrl) {
+            authMethods.push(`OAuth JWT JWKS (${authConfig.jwksUrl})`);
+          }
+          console.error(`[mcp-erpnext] Auth: ${authMethods.join(", ")}`);
+        }
       },
-      handler,
-      httpGuardPolicy,
-    );
+    });
   } else {
     await server.start();
     console.error("[mcp-erpnext] stdio mode ready");
   }
 }
 
-main().catch((err) => {
+main().catch((caught) => {
+  const err = caught instanceof HttpGuardConfigError
+    ? toHttpStartupError(caught)
+    : caught;
   if (
     isToolFilterError(err) || isServerModeError(err) ||
     isHttpStartupError(err)

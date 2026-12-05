@@ -16,21 +16,6 @@
  * @module lib/erpnext/src/runtime
  */
 
-/** Web-standard request handler served by `serve`. */
-export type ServeHandler = (req: Request) => Response | Promise<Response>;
-
-export interface ServeOptions {
-  port: number;
-  hostname: string;
-  onListen?: (info: { hostname: string; port: number }) => void;
-}
-
-export interface ServeHandle {
-  /** Actual bound address (the port is resolved when `port: 0` is asked). */
-  addr: { hostname: string; port: number };
-  shutdown(): Promise<void>;
-}
-
 type RuntimePort = {
   env(key: string): string | undefined;
   readTextFile(path: string): Promise<string>;
@@ -40,7 +25,6 @@ type RuntimePort = {
   exit(code: number): never;
   onSignal(signal: string, handler: () => void): void;
   netPermission(host: string): "granted" | "denied" | "prompt";
-  serve(options: ServeOptions, handler: ServeHandler): Promise<ServeHandle>;
 };
 
 // Structural detection: a bare `globalThis.Deno = {}` shim (seen in some
@@ -62,4 +46,3 @@ export const getArgs = impl.getArgs;
 export const exit = impl.exit;
 export const onSignal = impl.onSignal;
 export const netPermission = impl.netPermission;
-export const serve = impl.serve;

@@ -52,9 +52,8 @@ npx -y @casys/mcp-erpnext --http --port=3012 --mode=code-mode
 > (`MCP_AUTH_TOKEN(S)` + `MCP_AUTH_RESOURCE`, or `MCP_OAUTH_JWKS_URL`) or you
 > set `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`. Every route checks `Origin`: list
 > browser origins in `MCP_HTTP_ALLOWED_ORIGINS`. Without auth, `Host` is checked
-> too: add the names and IPs your clients use to `MCP_HTTP_ALLOWED_HOSTS`
-> (including a published port that differs from `--port`, e.g.
-> `localhost:8080`). See the HTTP section of the [README](../README.md) and
+> too: add the names and IPs your clients use to `MCP_HTTP_ALLOWED_HOSTS`. See
+> the HTTP section of the [README](../README.md) and
 > [`environment-variables.md`](environment-variables.md#http-exposure).
 
 ## Deno (HTTP mode)

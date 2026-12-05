@@ -6,39 +6,32 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 
 ### Security
 
-- **HTTP mode hardening**: every route (including `OPTIONS` and `/health`) now
+- **HTTP mode hardening** (requires `@mcpview/server` 0.31.0, whose HTTP
+  transport now enforces it): every route (including `OPTIONS` and `/health`)
   validates `Origin`, and `Host` when no MCP auth is configured; mismatches
-  return `403` (`HTTP_ORIGIN_REJECTED`, `HTTP_HOST_REJECTED`). Browsers can no
+  return `403` (`ORIGIN_NOT_ALLOWED`, `HOST_NOT_ALLOWED`). Browsers can no
   longer call tools from arbitrary web pages or via DNS rebinding. Clients that
   send no `Origin` (Claude Code, Codex, hubs, scripts) need no configuration;
   loopback origins are accepted when the server listens on loopback.
-- CORS is disabled by default (previously `*`); enable it per origin with
-  `MCP_HTTP_ALLOWED_ORIGINS`. Extra hostnames: `MCP_HTTP_ALLOWED_HOSTS`.
+- CORS is no longer `*`: CORS headers go only to accepted origins. Extra
+  origins: `MCP_HTTP_ALLOWED_ORIGINS`. Extra hostnames:
+  `MCP_HTTP_ALLOWED_HOSTS`.
 - Startup is refused on a non-loopback bind without MCP auth
   (`HTTP_AUTH_REQUIRED`) unless `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`. Docker
   deployments must set `MCP_AUTH_TOKEN` and `MCP_AUTH_RESOURCE` (the public URL
   of `/mcp`) (recommended) or this opt-in.
-- Invalid `MCP_HTTP_ALLOWED_*` values fail at startup (`HTTP_CONFIG_INVALID`).
-- Without MCP auth, `Host` is mandatory on every runtime: a request without it
-  is rejected with `403`, never matched against the URL (Deno rewrites a missing
-  `Host` to `localhost`). HTTP/2 cleartext clients that send only `:authority`
-  (never browsers) must also send `Host`.
-- With `--port=0` the loopback and bind hosts are allowed on the port actually
-  bound.
+- Invalid `MCP_HTTP_ALLOWED_*` values (for example `*`) fail at startup
+  (`HTTP_CONFIG_INVALID`, framework reason in `context.reason`).
 
 ### Breaking (HTTP mode)
 
 - Without MCP auth, clients must address the server with an allowed `Host`:
-  `localhost`, `127.0.0.1`, `[::1]` (with or without the listening port) or the
-  bind hostname. Calls by container or service name and a published port
-  different from `--port` (e.g. `8080:7654` with `Host: localhost:8080`) must
-  list those hosts in `MCP_HTTP_ALLOWED_HOSTS`. Authenticated deployments are
-  not affected.
-- Browser clients calling the server directly must list their origin in
-  `MCP_HTTP_ALLOWED_ORIGINS` (CORS headers are sent only to listed origins).
-- Logs: the framework now reports `HTTP handler ready (embedded mode ...)`
-  before the server's own `HTTP server listening ...` line; the former
-  `Server started HTTP mode` and `Tools available` lines are no longer emitted.
+  `localhost`, `127.0.0.1`, `[::1]` (any port) or the bind hostname. Calls by
+  container or service name must list those hosts in `MCP_HTTP_ALLOWED_HOSTS`.
+  Authenticated deployments are not affected, unless they set
+  `MCP_HTTP_ALLOWED_HOSTS`, which then applies with auth too.
+- Browser clients calling the server directly from a non-loopback origin must
+  list it in `MCP_HTTP_ALLOWED_ORIGINS`.
 
 ## [3.6.1] - 2026-12-01
 

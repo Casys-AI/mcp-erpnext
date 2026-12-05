@@ -1,0 +1,142 @@
+{
+  "view": "funnel-viewer",
+  "tool": "erpnext_sales_funnel",
+  "arguments": {
+    "period": "all"
+  },
+  "source": "real server (standard mode) against the fake ERPNext loaded with scripts/doc-seed.ts",
+  "result": {
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://mcp-erpnext/funnel-viewer"
+      },
+      "io.casys/viewer": {
+        "version": 1,
+        "refreshRequest": {
+          "toolName": "erpnext_sales_funnel",
+          "arguments": {
+            "period": "all"
+          }
+        },
+        "_availableTools": [
+          "erpnext_doc_list",
+          "erpnext_lead_list",
+          "erpnext_opportunity_list",
+          "erpnext_sales_funnel"
+        ],
+        "_stageJumps": {
+          "Leads": {
+            "key": "leads",
+            "label": "Leads",
+            "tool": "erpnext_lead_list",
+            "args": {
+              "limit": 20
+            },
+            "kind": "list"
+          },
+          "Opportunities": {
+            "key": "opportunities",
+            "label": "Opportunities",
+            "tool": "erpnext_opportunity_list",
+            "args": {
+              "limit": 20
+            },
+            "kind": "list"
+          },
+          "Quotations": {
+            "key": "quotations",
+            "label": "Quotations",
+            "tool": "erpnext_doc_list",
+            "args": {
+              "doctype": "Quotation",
+              "fields": [
+                "name",
+                "party_name",
+                "transaction_date",
+                "status",
+                "grand_total"
+              ],
+              "filters": [
+                [
+                  "docstatus",
+                  "!=",
+                  2
+                ]
+              ],
+              "limit": 20
+            },
+            "kind": "list"
+          },
+          "Orders": {
+            "key": "sales_orders",
+            "label": "Sales orders",
+            "tool": "erpnext_doc_list",
+            "args": {
+              "doctype": "Sales Order",
+              "fields": [
+                "name",
+                "customer",
+                "transaction_date",
+                "status",
+                "grand_total"
+              ],
+              "filters": [
+                [
+                  "docstatus",
+                  "!=",
+                  2
+                ]
+              ],
+              "limit": 20
+            },
+            "kind": "list"
+          }
+        }
+      },
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "mcp-erpnext",
+        "version": "3.6.1"
+      }
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"title\":\"Sales Funnel\",\"subtitle\":\"All Time\",\"stages\":[{\"label\":\"Leads\",\"count\":40,\"color\":\"#818cf8\"},{\"label\":\"Opportunities\",\"count\":28,\"value\":397600,\"color\":\"#60a5fa\",\"conversionRate\":70},{\"label\":\"Quotations\",\"count\":20,\"value\":270500,\"color\":\"#4ade80\",\"conversionRate\":71},{\"label\":\"Orders\",\"count\":9,\"value\":117767.51999999999,\"color\":\"#fbbf24\",\"conversionRate\":45}],\"currency\":\"EUR\"}"
+      }
+    ],
+    "structuredContent": {
+      "title": "Sales Funnel",
+      "subtitle": "All Time",
+      "stages": [
+        {
+          "label": "Leads",
+          "count": 40,
+          "color": "#818cf8"
+        },
+        {
+          "label": "Opportunities",
+          "count": 28,
+          "value": 397600,
+          "color": "#60a5fa",
+          "conversionRate": 70
+        },
+        {
+          "label": "Quotations",
+          "count": 20,
+          "value": 270500,
+          "color": "#4ade80",
+          "conversionRate": 71
+        },
+        {
+          "label": "Orders",
+          "count": 9,
+          "value": 117767.51999999999,
+          "color": "#fbbf24",
+          "conversionRate": 45
+        }
+      ],
+      "currency": "EUR"
+    },
+    "resultType": "complete"
+  }
+}

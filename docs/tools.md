@@ -401,8 +401,8 @@ has two side effects the tool absorbs:
 | `erpnext_buy_capture` | Item, BOM, Item Price, Supplier Quotation, Supplier, Price List, UOM, Currency Exchange | Read-only bounded capture of exact named documents |
 
 `erpnext_buy_capture` is a closed, read-only capture. It is not a purchase
-capability: it does not create a BOM, RFQ, or purchase order, does not store
-CAS, and does not compute a commercial total or qualify a live ERP.
+capability: it does not create a BOM, RFQ, or purchase order, keeps no copy of
+what it returns, and does not compute a commercial total or qualify a live ERP.
 
 Pass only exact `{doctype, name}` references (optional `expectedModified`). The
 caller cannot supply `sourceInstance`, URL, credentials, `capturedAt`, or a
@@ -413,8 +413,34 @@ The recorded App `io.casys.mcp-erpnext.buy-evidence` applies a viewer session
 only (`viewer.session.apply`). Complete, partial, unresolved, and unavailable
 projections stay labelled. Recorded result `/2.0` additionally displays bounded
 unpriced/excluded configuration-line metadata without inventing a price or
-recalculating a total. See
-[README — Buy evidence capture](../README.md#buy-evidence-capture).
+recalculating a total.
+
+Contract details:
+
+- Allowed DocTypes: Item, BOM, Item Price, Supplier Quotation, Supplier, Price
+  List, UOM, Currency Exchange. The tool performs no purchase, creates no
+  BOM/RFQ/PO, refreshes no live document and does not qualify a live ERPNext
+  instance.
+- Tool result: ephemeral canonical JSON, SHA-256 and byte count. The caller
+  cannot pass `sourceInstance`, a URL, credentials, `capturedAt` or a digest.
+  The server keeps no second copy of the bytes.
+- App: `io.casys.mcp-erpnext.buy-evidence`, App version `3.1.0` (independent of
+  the package version). Resource `ui://mcp-erpnext/buy-evidence-viewer`
+  (`text/html;profile=mcp-app`); manifest
+  `ui://mcp-erpnext/buy-evidence-manifest` (`application/json`);
+  `acceptedActions` is `viewer.session.apply` only. The viewer never calls
+  `app.callServerTool`.
+- Schemas: `io.casys.mcp-erpnext.buy-source-capture/1.0`,
+  `io.casys.mcp-erpnext.buy-recorded-result/1.0` and `/2.0`,
+  `io.casys.mcp-erpnext.buy-recorded-session/1.0`.
+- Recorded result `/2.0` carries bounded `excludedLines` metadata for selected
+  lines absent from the priced `lines`: exact line ID, quantity, unit and stated
+  reason. It carries no amount, currency or price source; covered subtotals
+  remain the recorded values and unresolved lines stay visible.
+- The viewer is built with the other viewers
+  (`cd src/ui && npm ci && node
+  build-all.mjs`). The published JSR and npm
+  artifacts include `src/ui/dist/` and the Buy TypeScript module.
 
 ## Kanban → kanban-viewer
 

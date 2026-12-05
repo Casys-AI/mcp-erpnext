@@ -50,7 +50,7 @@ src/
     kanban-viewer/    # Read-write kanban (drag, edit, sendMessage)
     kpi-viewer/       # KPI card (clickable number + sparkline)
     funnel-viewer/    # Sales funnel (trapezoid stages, click-through)
-    buy-evidence-viewer/ # Sealed Buy evidence (read-only, surface runtime)
+    buy-evidence-viewer/ # Recorded Buy evidence (read-only, surface runtime)
     viewers.ts        # Viewer registry
 docs/
   ROADMAP.md          # Feature roadmap

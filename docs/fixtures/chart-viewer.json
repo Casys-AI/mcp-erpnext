@@ -1,0 +1,83 @@
+{
+  "view": "chart-viewer",
+  "tool": "erpnext_stock_treemap",
+  "arguments": {},
+  "source": "real server (standard mode) against the fake ERPNext loaded with scripts/doc-seed.ts",
+  "result": {
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://mcp-erpnext/chart-viewer"
+      },
+      "io.casys/viewer": {
+        "version": 1,
+        "refreshRequest": {
+          "toolName": "erpnext_stock_treemap",
+          "arguments": {}
+        },
+        "_availableTools": [
+          "erpnext_stock_treemap"
+        ]
+      },
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "mcp-erpnext",
+        "version": "3.6.1"
+      }
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"title\":\"Stock Value by Item\",\"type\":\"treemap\",\"labels\":[],\"datasets\":[],\"treeData\":[{\"name\":\"BRKT-AL-40\",\"value\":21105,\"color\":\"#60a5fa\"},{\"name\":\"BOLT-M6-KIT\",\"value\":16101,\"color\":\"#4ade80\"},{\"name\":\"HSNK-60\",\"value\":14285,\"color\":\"#fbbf24\"},{\"name\":\"COVER-AL\",\"value\":12150,\"color\":\"#818cf8\"},{\"name\":\"PLATE-6\",\"value\":10676,\"color\":\"#c084fc\"},{\"name\":\"FLANGE-80\",\"value\":8705,\"color\":\"#fb923c\"},{\"name\":\"GEAR-24T\",\"value\":5419,\"color\":\"#34d399\"},{\"name\":\"SHAFT-12\",\"value\":176,\"color\":\"#f472b6\"}],\"currency\":\"EUR\"}"
+      }
+    ],
+    "structuredContent": {
+      "title": "Stock Value by Item",
+      "type": "treemap",
+      "labels": [],
+      "datasets": [],
+      "treeData": [
+        {
+          "name": "BRKT-AL-40",
+          "value": 21105,
+          "color": "#60a5fa"
+        },
+        {
+          "name": "BOLT-M6-KIT",
+          "value": 16101,
+          "color": "#4ade80"
+        },
+        {
+          "name": "HSNK-60",
+          "value": 14285,
+          "color": "#fbbf24"
+        },
+        {
+          "name": "COVER-AL",
+          "value": 12150,
+          "color": "#818cf8"
+        },
+        {
+          "name": "PLATE-6",
+          "value": 10676,
+          "color": "#c084fc"
+        },
+        {
+          "name": "FLANGE-80",
+          "value": 8705,
+          "color": "#fb923c"
+        },
+        {
+          "name": "GEAR-24T",
+          "value": 5419,
+          "color": "#34d399"
+        },
+        {
+          "name": "SHAFT-12",
+          "value": 176,
+          "color": "#f472b6"
+        }
+      ],
+      "currency": "EUR"
+    },
+    "resultType": "complete"
+  }
+}

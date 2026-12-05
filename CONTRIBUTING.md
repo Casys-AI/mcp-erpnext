@@ -21,7 +21,7 @@ the full architecture and conventions, see [`AGENTS.md`](AGENTS.md).
 - [Node.js](https://nodejs.org) >= 20 (only for building the UI viewers).
 - An ERPNext / Frappe instance for end-to-end testing (self-hosted or
   [ERPNext Cloud](https://frappecloud.com)). Generate an API key/secret as
-  described in the [README](README.md#prerequisites).
+  described in the [README](README.md#quick-start).
 
 ## Getting started
 

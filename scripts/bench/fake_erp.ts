@@ -11,6 +11,7 @@ import { BenchError } from "./errors.ts";
 import { Journal } from "./journal.ts";
 import {
   buildSeed,
+  type Clock,
   createClock,
   type Doc,
   FAKE_API_KEY,
@@ -172,11 +173,18 @@ export class FakeErp {
   readonly port: number;
   #store = new Map<string, Map<string, Doc>>();
   #clock;
+  #seed: (seedDate: string, clock: Clock) => Doc[];
   #fault: Fault | null = null;
   #server: Deno.HttpServer;
 
-  private constructor(seedDate: string, server: Deno.HttpServer, port: number) {
+  private constructor(
+    seedDate: string,
+    server: Deno.HttpServer,
+    port: number,
+    seed: (seedDate: string, clock: Clock) => Doc[],
+  ) {
     this.seedDate = seedDate;
+    this.#seed = seed;
     this.#clock = createClock(seedDate);
     this.#server = server;
     this.port = port;
@@ -187,7 +195,14 @@ export class FakeErp {
   }
 
   /** Bind 127.0.0.1 (`port` 0 picks a free one) and serve the seeded data. */
-  static start(options: { seedDate: string; port?: number }): FakeErp {
+  static start(
+    options: {
+      seedDate: string;
+      port?: number;
+      /** Documents to serve; the bench seed when omitted. */
+      seed?: (seedDate: string, clock: Clock) => Doc[];
+    },
+  ): FakeErp {
     if (!parseSeedDate(options.seedDate)) {
       throw new BenchError(
         "BENCH_BAD_ARGUMENT",
@@ -222,6 +237,7 @@ export class FakeErp {
       options.seedDate,
       server,
       (server.addr as Deno.NetAddr).port,
+      options.seed ?? buildSeed,
     );
     holder.erp = erp;
     erp.reset();
@@ -238,7 +254,7 @@ export class FakeErp {
     this.#clock.reset();
     this.#fault = null;
     this.requests.clear();
-    for (const doc of buildSeed(this.seedDate, this.#clock)) this.#put(doc);
+    for (const doc of this.#seed(this.seedDate, this.#clock)) this.#put(doc);
   }
 
   #put(doc: Doc) {

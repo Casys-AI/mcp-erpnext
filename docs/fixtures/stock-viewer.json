@@ -1,0 +1,182 @@
+{
+  "view": "stock-viewer",
+  "tool": "erpnext_stock_balance",
+  "arguments": {},
+  "source": "real server (standard mode) against the fake ERPNext loaded with scripts/doc-seed.ts",
+  "result": {
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://mcp-erpnext/stock-viewer"
+      },
+      "io.casys/viewer": {
+        "version": 1,
+        "refreshRequest": {
+          "toolName": "erpnext_stock_balance",
+          "arguments": {}
+        },
+        "_availableTools": [
+          "erpnext_doc_list",
+          "erpnext_item_get",
+          "erpnext_stock_balance",
+          "erpnext_stock_chart",
+          "erpnext_stock_entry_list"
+        ],
+        "_sendMessageHints": [
+          {
+            "key": "item",
+            "label": "Item",
+            "message": "Show item {id}",
+            "tool": "erpnext_item_get",
+            "args": {
+              "name": "{id}"
+            },
+            "kind": "record"
+          },
+          {
+            "key": "movements",
+            "label": "Stock entries",
+            "message": "Show stock entries for item {id}",
+            "tool": "erpnext_doc_list",
+            "args": {
+              "doctype": "Stock Entry",
+              "fields": [
+                "name",
+                "posting_date",
+                "stock_entry_type",
+                "docstatus"
+              ],
+              "filters": [
+                [
+                  "Stock Entry Detail",
+                  "item_code",
+                  "=",
+                  "{id}"
+                ]
+              ],
+              "limit": 20
+            },
+            "kind": "list"
+          },
+          {
+            "key": "warehouse",
+            "label": "Warehouse stock",
+            "message": "Show stock chart for warehouse {warehouse}",
+            "tool": "erpnext_stock_chart",
+            "args": {
+              "warehouse": "{warehouse}",
+              "limit": 10
+            },
+            "kind": "chart"
+          }
+        ]
+      },
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "mcp-erpnext",
+        "version": "3.6.1"
+      }
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"doctype\":\"Bin\",\"count\":9,\"data\":[{\"name\":\"COVER-AL-Stores - KP\",\"item_code\":\"COVER-AL\",\"warehouse\":\"Stores - KP\",\"actual_qty\":1380,\"reserved_qty\":150,\"projected_qty\":1230,\"valuation_rate\":8.8,\"stock_value\":12149.52},{\"name\":\"GEAR-24T-Stores - KP\",\"item_code\":\"GEAR-24T\",\"warehouse\":\"Stores - KP\",\"actual_qty\":230,\"reserved_qty\":40,\"projected_qty\":190,\"valuation_rate\":23.56,\"stock_value\":5418.8},{\"name\":\"FLANGE-80-Stores - KP\",\"item_code\":\"FLANGE-80\",\"warehouse\":\"Stores - KP\",\"actual_qty\":520,\"reserved_qty\":80,\"projected_qty\":440,\"valuation_rate\":16.74,\"stock_value\":8704.8},{\"name\":\"SHAFT-12-Finished Goods - KP\",\"item_code\":\"SHAFT-12\",\"warehouse\":\"Finished Goods - KP\",\"actual_qty\":9,\"reserved_qty\":6,\"projected_qty\":3,\"valuation_rate\":19.53,\"stock_value\":175.77},{\"name\":\"ENCL-AN-Finished Goods - KP\",\"item_code\":\"ENCL-AN\",\"warehouse\":\"Finished Goods - KP\",\"actual_qty\":0,\"reserved_qty\":12,\"projected_qty\":-12,\"valuation_rate\":59.52,\"stock_value\":0},{\"name\":\"BOLT-M6-KIT-Stores - KP\",\"item_code\":\"BOLT-M6-KIT\",\"warehouse\":\"Stores - KP\",\"actual_qty\":2650,\"reserved_qty\":400,\"projected_qty\":2250,\"valuation_rate\":6.08,\"stock_value\":16101.4},{\"name\":\"PLATE-6-Stores - KP\",\"item_code\":\"PLATE-6\",\"warehouse\":\"Stores - KP\",\"actual_qty\":410,\"reserved_qty\":450,\"projected_qty\":-40,\"valuation_rate\":26.04,\"stock_value\":10676.4},{\"name\":\"HSNK-60-Stores - KP\",\"item_code\":\"HSNK-60\",\"warehouse\":\"Stores - KP\",\"actual_qty\":960,\"reserved_qty\":190,\"projected_qty\":770,\"valuation_rate\":14.88,\"stock_value\":14284.8},{\"name\":\"BRKT-AL-40-Stores - KP\",\"item_code\":\"BRKT-AL-40\",\"warehouse\":\"Stores - KP\",\"actual_qty\":1840,\"reserved_qty\":320,\"projected_qty\":1520,\"valuation_rate\":11.47,\"stock_value\":21104.8}]}"
+      }
+    ],
+    "structuredContent": {
+      "doctype": "Bin",
+      "count": 9,
+      "data": [
+        {
+          "name": "COVER-AL-Stores - KP",
+          "item_code": "COVER-AL",
+          "warehouse": "Stores - KP",
+          "actual_qty": 1380,
+          "reserved_qty": 150,
+          "projected_qty": 1230,
+          "valuation_rate": 8.8,
+          "stock_value": 12149.52
+        },
+        {
+          "name": "GEAR-24T-Stores - KP",
+          "item_code": "GEAR-24T",
+          "warehouse": "Stores - KP",
+          "actual_qty": 230,
+          "reserved_qty": 40,
+          "projected_qty": 190,
+          "valuation_rate": 23.56,
+          "stock_value": 5418.8
+        },
+        {
+          "name": "FLANGE-80-Stores - KP",
+          "item_code": "FLANGE-80",
+          "warehouse": "Stores - KP",
+          "actual_qty": 520,
+          "reserved_qty": 80,
+          "projected_qty": 440,
+          "valuation_rate": 16.74,
+          "stock_value": 8704.8
+        },
+        {
+          "name": "SHAFT-12-Finished Goods - KP",
+          "item_code": "SHAFT-12",
+          "warehouse": "Finished Goods - KP",
+          "actual_qty": 9,
+          "reserved_qty": 6,
+          "projected_qty": 3,
+          "valuation_rate": 19.53,
+          "stock_value": 175.77
+        },
+        {
+          "name": "ENCL-AN-Finished Goods - KP",
+          "item_code": "ENCL-AN",
+          "warehouse": "Finished Goods - KP",
+          "actual_qty": 0,
+          "reserved_qty": 12,
+          "projected_qty": -12,
+          "valuation_rate": 59.52,
+          "stock_value": 0
+        },
+        {
+          "name": "BOLT-M6-KIT-Stores - KP",
+          "item_code": "BOLT-M6-KIT",
+          "warehouse": "Stores - KP",
+          "actual_qty": 2650,
+          "reserved_qty": 400,
+          "projected_qty": 2250,
+          "valuation_rate": 6.08,
+          "stock_value": 16101.4
+        },
+        {
+          "name": "PLATE-6-Stores - KP",
+          "item_code": "PLATE-6",
+          "warehouse": "Stores - KP",
+          "actual_qty": 410,
+          "reserved_qty": 450,
+          "projected_qty": -40,
+          "valuation_rate": 26.04,
+          "stock_value": 10676.4
+        },
+        {
+          "name": "HSNK-60-Stores - KP",
+          "item_code": "HSNK-60",
+          "warehouse": "Stores - KP",
+          "actual_qty": 960,
+          "reserved_qty": 190,
+          "projected_qty": 770,
+          "valuation_rate": 14.88,
+          "stock_value": 14284.8
+        },
+        {
+          "name": "BRKT-AL-40-Stores - KP",
+          "item_code": "BRKT-AL-40",
+          "warehouse": "Stores - KP",
+          "actual_qty": 1840,
+          "reserved_qty": 320,
+          "projected_qty": 1520,
+          "valuation_rate": 11.47,
+          "stock_value": 21104.8
+        }
+      ]
+    },
+    "resultType": "complete"
+  }
+}

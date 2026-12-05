@@ -147,7 +147,7 @@ cat > bin/package.json <<PKGJSON
 {
   "name": "@casys/mcp-erpnext",
   "version": "$VERSION",
-  "description": "MCP server for ERPNext with interactive UI viewers",
+  "description": "MCP server for ERPNext and Frappe: sales, stock, accounting, HR and project documents, with interactive viewers.",
   "type": "module",
   "bin": {
     "mcp-erpnext": "mcp-erpnext.mjs"
@@ -164,13 +164,16 @@ cat > bin/package.json <<PKGJSON
   ],
   "keywords": [
     "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "mcp-apps",
+    "engineering-toolchain",
+    "mcpview",
+    "erp",
     "erpnext",
     "frappe",
-    "erp",
-    "model-context-protocol",
-    "claude",
-    "ai",
-    "tools"
+    "deno",
+    "typescript"
   ],
   "engines": {
     "node": ">=20.0.0"

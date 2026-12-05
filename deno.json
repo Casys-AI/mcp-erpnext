@@ -1,6 +1,7 @@
 {
   "name": "@casys/mcp-erpnext",
   "version": "3.6.1",
+  "description": "MCP server for ERPNext and Frappe: sales, stock, accounting, HR and project documents, with interactive viewers.",
   "nodeModulesDir": "auto",
   "minimumDependencyAge": {
     "age": "PT24H",
@@ -29,6 +30,8 @@
     "check": "deno check mod.ts server.ts",
     "pre-commit": "deno fmt --check && deno lint && deno task check",
     "release:check": "bash scripts/release-check.sh",
+    "capture:record": "deno run --no-lock --allow-all scripts/record-doc-fixtures.ts",
+    "capture:docs": "deno run --allow-env --allow-net=127.0.0.1 --allow-read --allow-run --allow-write scripts/capture-viewer-doc.ts",
     "hooks:install": "bash scripts/install-hooks.sh"
   },
   "exports": {
@@ -101,6 +104,7 @@
     "@mcpview/contracts": "jsr:@mcpview/contracts@^0.2.1",
     "@opentelemetry/api": "npm:@opentelemetry/api@^1.9.0",
     "@std/yaml": "jsr:@std/yaml@^1",
-    "@std/assert": "jsr:@std/assert@^1"
+    "@std/assert": "jsr:@std/assert@^1",
+    "@std/path": "jsr:@std/path@^1"
   }
 }

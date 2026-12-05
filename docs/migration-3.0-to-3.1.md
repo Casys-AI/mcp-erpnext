@@ -265,7 +265,7 @@ Its App version is `3.1.0`, independent of the package version (3.2.0 keeps it).
 Hosts that pin an App manifest identity must update that binding when adopting
 these changes. Recorded-result `/1.0` and `/2.0` remain accepted; `/2.0` retains
 bounded unpriced-line metadata without assigning a monetary value. Showing
-sealed evidence does not purchase goods or qualify a live ERP instance.
+recorded evidence does not purchase goods or qualify a live ERP instance.
 
 ## Check the host journey before replacing a deployment
 

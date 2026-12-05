@@ -66,8 +66,8 @@ export function buySurfaceAppOptions(
     strict: true,
     surfaceClassName: "buy-evidence-surface",
     statusClassName: BUY_STATUS_CLASS,
-    loadingLabel: "Receiving a sealed Buy result or recorded session…",
-    emptyLabel: "Buy evidence returned no supported sealed projection.",
+    loadingLabel: "Receiving a Buy result or recorded session…",
+    emptyLabel: "Buy evidence returned no supported projection.",
     fromToolResult: () => ({
       kind: "error" as const,
       title: "Raw tool result rejected",

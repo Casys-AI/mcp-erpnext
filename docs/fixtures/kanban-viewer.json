@@ -1,0 +1,624 @@
+{
+  "view": "kanban-viewer",
+  "tool": "erpnext_kanban_get_board",
+  "arguments": {
+    "doctype": "Task"
+  },
+  "source": "real server (standard mode) against the fake ERPNext loaded with scripts/doc-seed.ts",
+  "result": {
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://mcp-erpnext/kanban-viewer"
+      },
+      "io.casys/viewer": {
+        "version": 1,
+        "refreshRequest": {
+          "toolName": "erpnext_kanban_get_board",
+          "arguments": {
+            "doctype": "Task"
+          }
+        },
+        "_availableTools": [
+          "erpnext_doc_assign",
+          "erpnext_doc_get",
+          "erpnext_doc_list",
+          "erpnext_doc_unassign",
+          "erpnext_doc_update",
+          "erpnext_kanban_get_board",
+          "erpnext_kanban_move_card",
+          "erpnext_user_list"
+        ],
+        "_sendMessageHints": [
+          {
+            "key": "timesheets",
+            "label": "Timesheets",
+            "message": "Show timesheets for task {id}",
+            "tool": "erpnext_doc_list",
+            "args": {
+              "doctype": "Timesheet",
+              "fields": [
+                "name",
+                "employee",
+                "start_date",
+                "total_hours",
+                "status"
+              ],
+              "filters": [
+                [
+                  "Timesheet Detail",
+                  "task",
+                  "=",
+                  "{id}"
+                ]
+              ],
+              "limit": 20
+            }
+          }
+        ]
+      },
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "mcp-erpnext",
+        "version": "3.6.1"
+      }
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"boardId\":\"task-board\",\"title\":\"Task Board\",\"doctype\":\"Task\",\"generatedAt\":\"2026-12-05T01:28:26.534Z\",\"moveToolName\":\"erpnext_kanban_move_card\",\"refreshArguments\":{\"doctype\":\"Task\",\"limit\":50,\"offset\":0},\"columns\":[{\"id\":\"open\",\"label\":\"Open\",\"color\":\"#60a5fa\",\"count\":2},{\"id\":\"working\",\"label\":\"Working\",\"color\":\"#f59e0b\",\"count\":3},{\"id\":\"pending-review\",\"label\":\"Pending Review\",\"color\":\"#a78bfa\",\"count\":2},{\"id\":\"overdue\",\"label\":\"Overdue\",\"color\":\"#ef4444\",\"count\":2},{\"id\":\"completed\",\"label\":\"Completed\",\"color\":\"#22c55e\",\"count\":2},{\"id\":\"cancelled\",\"label\":\"Cancelled\",\"color\":\"#78716c\",\"count\":1}],\"cards\":[{\"id\":\"TASK-2026-00012\",\"title\":\"Calibrate the CMM probe\",\"subtitle\":\"Halden Instruments\",\"columnId\":\"completed\",\"accent\":\"#22c55e\",\"badges\":[{\"label\":\"Medium\",\"tone\":\"neutral\"}],\"metrics\":[{\"label\":\"Progress\",\"value\":\"100%\"},{\"label\":\"Due\",\"value\":\"Feb 24\",\"isoDate\":\"2027-02-24\"},{\"label\":\"Est.\",\"value\":\"4h\"},{\"label\":\"Actual\",\"value\":\"4h\"}],\"dueDate\":\"2027-02-24\",\"assignee\":\"ana.silva@kestrel.example\"},{\"id\":\"TASK-2026-00011\",\"title\":\"Deburr the M6 bolt kits\",\"subtitle\":\"Meridian Robotics\",\"columnId\":\"completed\",\"accent\":\"#22c55e\",\"badges\":[{\"label\":\"Low\",\"tone\":\"neutral\"}],\"metrics\":[{\"label\":\"Progress\",\"value\":\"100%\"},{\"label\":\"Due\",\"value\":\"Feb 26\",\"isoDate\":\"2027-02-26\"},{\"label\":\"Est.\",\"value\":\"8h\"},{\"label\":\"Actual\",\"value\":\"8h\"}],\"dueDate\":\"2027-02-26\",\"assignee\":\"lena.ortiz@kestrel.example\"},{\"id\":\"TASK-2026-00010\",\"title\":\"Cancel the duplicate shaft order\",\"subtitle\":\"Halden Instruments\",\"columnId\":\"cancelled\",\"accent\":\"#78716c\",\"badges\":[{\"label\":\"Low\",\"tone\":\"neutral\"}],\"metrics\":[{\"label\":\"Progress\",\"value\":\"0%\"},{\"label\":\"Due\",\"value\":\"Jun 10\",\"isoDate\":\"2026-06-10\"},{\"label\":\"Est.\",\"value\":\"1h\"}],\"dueDate\":\"2026-06-10\",\"assignee\":\"ana.silva@kestrel.example\"},{\"id\":\"TASK-2026-00009\",\"title\":\"Re-quote the plate order\",\"subtitle\":\"Ostrava Tooling\",\"columnId\":\"overdue\",\"accent\":\"#ef4444\",\"badges\":[{\"label\":\"Medium\",\"tone\":\"neutral\"},{\"label\":\"Overdue\",\"tone\":\"error\"}],\"metrics\":[{\"label\":\"Progress\",\"value\":\"40%\"},{\"label\":\"Due\",\"value\":\"May 28\",\"isoDate\":\"2026-05-28\"},{\"label\":\"Est.\",\"value\":\"6h\"},{\"label\":\"Actual\",\"value\":\"3h\"}],\"dueDate\":\"2026-05-28\",\"assignee\":\"tom.becker@kestrel.example\"},{\"id\":\"TASK-2026-00008\",\"title\":\"Chase the late bolt-kit payment\",\"subtitle\":\"Brightwater Energy\",\"columnId\":\"overdue\",\"accent\":\"#ef4444\",\"badges\":[{\"label\":\"High\",\"tone\":\"warning\"},{\"label\":\"Overdue\",\"tone\":\"error\"}],\"metrics\":[{\"label\":\"Progress\",\"value\":\"20%\"},{\"label\":\"Due\",\"value\":\"Jun 5\",\"isoDate\":\"2026-06-05\"},{\"label\":\"Est.\",\"value\":\"3h\"},{\"label\":\"Actual\",\"value\":\"2h\"}],\"dueDate\":\"2026-06-05\",\"assignee\":\"lena.ortiz@kestrel.example\"},{\"id\":\"TASK-2026-00007\",\"title\":\"Packing list for Fjord\",\"subtitle\":\"Fjord Marine Systems\",\"columnId\":\"pending-review\",\"accent\":\"#a78bfa\",\"badges\":[{\"label\":\"Low\",\"tone\":\"neutral\"}],\"metrics\":[{\"label\":\"Progress\",\"value\":\"95%\"},{\"label\":\"Due\",\"value\":\"Mar 11\",\"isoDate\":\"2027-03-11\"},{\"label\":\"Est.\",\"value\":\"3h\"},{\"label\":\"Actual\",\"value\":\"3h\"}],\"dueDate\":\"2027-03-11\",\"assignee\":\"tom.becker@kestrel.example\"},{\"id\":\"TASK-2026-00006\",\"title\":\"First-article report\",\"subtitle\":\"Cobalt Automation\",\"columnId\":\"pending-review\",\"accent\":\"#a78bfa\",\"badges\":[{\"label\":\"Medium\",\"tone\":\"neutral\"}],\"metrics\":[{\"label\":\"Progress\",\"value\":\"90%\"},{\"label\":\"Due\",\"value\":\"Mar 8\",\"isoDate\":\"2027-03-08\"},{\"label\":\"Est.\",\"value\":\"12h\"},{\"label\":\"Actual\",\"value\":\"11h\"}],\"dueDate\":\"2027-03-08\",\"assignee\":\"ana.silva@kestrel.example\"},{\"id\":\"TASK-2026-00005\",\"title\":\"Inspect the ground shafts\",\"subtitle\":\"Halden Instruments\",\"columnId\":\"working\",\"accent\":\"#f59e0b\",\"badges\":[{\"label\":\"High\",\"tone\":\"warning\"}],\"metrics\":[{\"label\":\"Progress\",\"value\":\"70%\"},{\"label\":\"Due\",\"value\":\"Mar 10\",\"isoDate\":\"2027-03-10\"},{\"label\":\"Est.\",\"value\":\"10h\"},{\"label\":\"Actual\",\"value\":\"7h\"}],\"dueDate\":\"2027-03-10\",\"assignee\":\"lena.ortiz@kestrel.example\"},{\"id\":\"TASK-2026-00004\",\"title\":\"Anodise the enclosure run\",\"subtitle\":\"Lumen Optics\",\"columnId\":\"working\",\"accent\":\"#f59e0b\",\"badges\":[{\"label\":\"Medium\",\"tone\":\"neutral\"}],\"metrics\":[{\"label\":\"Progress\",\"value\":\"30%\"},{\"label\":\"Due\",\"value\":\"Mar 16\",\"isoDate\":\"2027-03-16\"},{\"label\":\"Est.\",\"value\":\"12h\"},{\"label\":\"Actual\",\"value\":\"5h\"}],\"dueDate\":\"2027-03-16\",\"assignee\":\"tom.becker@kestrel.example\"},{\"id\":\"TASK-2026-00003\",\"title\":\"Programme the bracket fixture\",\"subtitle\":\"Meridian Robotics\",\"columnId\":\"working\",\"accent\":\"#f59e0b\",\"badges\":[{\"label\":\"Urgent\",\"tone\":\"error\"},{\"label\":\"Milestone\",\"tone\":\"info\"}],\"metrics\":[{\"label\":\"Progress\",\"value\":\"55%\"},{\"label\":\"Due\",\"value\":\"Mar 9\",\"isoDate\":\"2027-03-09\"},{\"label\":\"Est.\",\"value\":\"16h\"},{\"label\":\"Actual\",\"value\":\"9h\"}],\"dueDate\":\"2027-03-09\",\"assignee\":\"ana.silva@kestrel.example\"},{\"id\":\"TASK-2026-00002\",\"title\":\"Order 6 mm plate stock\",\"subtitle\":\"Ostrava Tooling\",\"columnId\":\"open\",\"accent\":\"#60a5fa\",\"badges\":[{\"label\":\"Medium\",\"tone\":\"neutral\"}],\"metrics\":[{\"label\":\"Progress\",\"value\":\"0%\"},{\"label\":\"Due\",\"value\":\"Mar 19\",\"isoDate\":\"2027-03-19\"},{\"label\":\"Est.\",\"value\":\"4h\"}],\"dueDate\":\"2027-03-19\",\"assignee\":\"tom.becker@kestrel.example\"},{\"id\":\"TASK-2026-00001\",\"title\":\"Quote the heat sink batch\",\"subtitle\":\"Brightwater Energy\",\"columnId\":\"open\",\"accent\":\"#60a5fa\",\"badges\":[{\"label\":\"High\",\"tone\":\"warning\"}],\"metrics\":[{\"label\":\"Progress\",\"value\":\"10%\"},{\"label\":\"Due\",\"value\":\"Mar 12\",\"isoDate\":\"2027-03-12\"},{\"label\":\"Est.\",\"value\":\"6h\"}],\"dueDate\":\"2027-03-12\",\"assignee\":\"lena.ortiz@kestrel.example\"}],\"allowedTransitions\":[{\"fromColumn\":\"open\",\"toColumn\":\"working\",\"allowed\":true,\"label\":\"Start work\"},{\"fromColumn\":\"open\",\"toColumn\":\"pending-review\",\"allowed\":true},{\"fromColumn\":\"open\",\"toColumn\":\"completed\",\"allowed\":true},{\"fromColumn\":\"open\",\"toColumn\":\"cancelled\",\"allowed\":true},{\"fromColumn\":\"working\",\"toColumn\":\"open\",\"allowed\":true},{\"fromColumn\":\"working\",\"toColumn\":\"pending-review\",\"allowed\":true,\"label\":\"Request review\"},{\"fromColumn\":\"working\",\"toColumn\":\"completed\",\"allowed\":true},{\"fromColumn\":\"working\",\"toColumn\":\"cancelled\",\"allowed\":true},{\"fromColumn\":\"pending-review\",\"toColumn\":\"working\",\"allowed\":true,\"label\":\"Resume work\"},{\"fromColumn\":\"pending-review\",\"toColumn\":\"completed\",\"allowed\":true,\"label\":\"Approve\"},{\"fromColumn\":\"pending-review\",\"toColumn\":\"open\",\"allowed\":true},{\"fromColumn\":\"pending-review\",\"toColumn\":\"cancelled\",\"allowed\":true},{\"fromColumn\":\"completed\",\"toColumn\":\"working\",\"allowed\":true,\"label\":\"Reopen\"},{\"fromColumn\":\"completed\",\"toColumn\":\"open\",\"allowed\":true},{\"fromColumn\":\"cancelled\",\"toColumn\":\"open\",\"allowed\":true,\"label\":\"Reopen\"}],\"capabilities\":{\"canMoveCards\":true},\"pagination\":{\"limit\":50,\"offset\":0,\"loadedCount\":12,\"hasMore\":false}}"
+      }
+    ],
+    "structuredContent": {
+      "boardId": "task-board",
+      "title": "Task Board",
+      "doctype": "Task",
+      "generatedAt": "2026-12-05T01:28:26.534Z",
+      "moveToolName": "erpnext_kanban_move_card",
+      "refreshArguments": {
+        "doctype": "Task",
+        "limit": 50,
+        "offset": 0
+      },
+      "columns": [
+        {
+          "id": "open",
+          "label": "Open",
+          "color": "#60a5fa",
+          "count": 2
+        },
+        {
+          "id": "working",
+          "label": "Working",
+          "color": "#f59e0b",
+          "count": 3
+        },
+        {
+          "id": "pending-review",
+          "label": "Pending Review",
+          "color": "#a78bfa",
+          "count": 2
+        },
+        {
+          "id": "overdue",
+          "label": "Overdue",
+          "color": "#ef4444",
+          "count": 2
+        },
+        {
+          "id": "completed",
+          "label": "Completed",
+          "color": "#22c55e",
+          "count": 2
+        },
+        {
+          "id": "cancelled",
+          "label": "Cancelled",
+          "color": "#78716c",
+          "count": 1
+        }
+      ],
+      "cards": [
+        {
+          "id": "TASK-2026-00012",
+          "title": "Calibrate the CMM probe",
+          "subtitle": "Halden Instruments",
+          "columnId": "completed",
+          "accent": "#22c55e",
+          "badges": [
+            {
+              "label": "Medium",
+              "tone": "neutral"
+            }
+          ],
+          "metrics": [
+            {
+              "label": "Progress",
+              "value": "100%"
+            },
+            {
+              "label": "Due",
+              "value": "Feb 24",
+              "isoDate": "2027-02-24"
+            },
+            {
+              "label": "Est.",
+              "value": "4h"
+            },
+            {
+              "label": "Actual",
+              "value": "4h"
+            }
+          ],
+          "dueDate": "2027-02-24",
+          "assignee": "ana.silva@kestrel.example"
+        },
+        {
+          "id": "TASK-2026-00011",
+          "title": "Deburr the M6 bolt kits",
+          "subtitle": "Meridian Robotics",
+          "columnId": "completed",
+          "accent": "#22c55e",
+          "badges": [
+            {
+              "label": "Low",
+              "tone": "neutral"
+            }
+          ],
+          "metrics": [
+            {
+              "label": "Progress",
+              "value": "100%"
+            },
+            {
+              "label": "Due",
+              "value": "Feb 26",
+              "isoDate": "2027-02-26"
+            },
+            {
+              "label": "Est.",
+              "value": "8h"
+            },
+            {
+              "label": "Actual",
+              "value": "8h"
+            }
+          ],
+          "dueDate": "2027-02-26",
+          "assignee": "lena.ortiz@kestrel.example"
+        },
+        {
+          "id": "TASK-2026-00010",
+          "title": "Cancel the duplicate shaft order",
+          "subtitle": "Halden Instruments",
+          "columnId": "cancelled",
+          "accent": "#78716c",
+          "badges": [
+            {
+              "label": "Low",
+              "tone": "neutral"
+            }
+          ],
+          "metrics": [
+            {
+              "label": "Progress",
+              "value": "0%"
+            },
+            {
+              "label": "Due",
+              "value": "Jun 10",
+              "isoDate": "2026-06-10"
+            },
+            {
+              "label": "Est.",
+              "value": "1h"
+            }
+          ],
+          "dueDate": "2026-06-10",
+          "assignee": "ana.silva@kestrel.example"
+        },
+        {
+          "id": "TASK-2026-00009",
+          "title": "Re-quote the plate order",
+          "subtitle": "Ostrava Tooling",
+          "columnId": "overdue",
+          "accent": "#ef4444",
+          "badges": [
+            {
+              "label": "Medium",
+              "tone": "neutral"
+            },
+            {
+              "label": "Overdue",
+              "tone": "error"
+            }
+          ],
+          "metrics": [
+            {
+              "label": "Progress",
+              "value": "40%"
+            },
+            {
+              "label": "Due",
+              "value": "May 28",
+              "isoDate": "2026-05-28"
+            },
+            {
+              "label": "Est.",
+              "value": "6h"
+            },
+            {
+              "label": "Actual",
+              "value": "3h"
+            }
+          ],
+          "dueDate": "2026-05-28",
+          "assignee": "tom.becker@kestrel.example"
+        },
+        {
+          "id": "TASK-2026-00008",
+          "title": "Chase the late bolt-kit payment",
+          "subtitle": "Brightwater Energy",
+          "columnId": "overdue",
+          "accent": "#ef4444",
+          "badges": [
+            {
+              "label": "High",
+              "tone": "warning"
+            },
+            {
+              "label": "Overdue",
+              "tone": "error"
+            }
+          ],
+          "metrics": [
+            {
+              "label": "Progress",
+              "value": "20%"
+            },
+            {
+              "label": "Due",
+              "value": "Jun 5",
+              "isoDate": "2026-06-05"
+            },
+            {
+              "label": "Est.",
+              "value": "3h"
+            },
+            {
+              "label": "Actual",
+              "value": "2h"
+            }
+          ],
+          "dueDate": "2026-06-05",
+          "assignee": "lena.ortiz@kestrel.example"
+        },
+        {
+          "id": "TASK-2026-00007",
+          "title": "Packing list for Fjord",
+          "subtitle": "Fjord Marine Systems",
+          "columnId": "pending-review",
+          "accent": "#a78bfa",
+          "badges": [
+            {
+              "label": "Low",
+              "tone": "neutral"
+            }
+          ],
+          "metrics": [
+            {
+              "label": "Progress",
+              "value": "95%"
+            },
+            {
+              "label": "Due",
+              "value": "Mar 11",
+              "isoDate": "2027-03-11"
+            },
+            {
+              "label": "Est.",
+              "value": "3h"
+            },
+            {
+              "label": "Actual",
+              "value": "3h"
+            }
+          ],
+          "dueDate": "2027-03-11",
+          "assignee": "tom.becker@kestrel.example"
+        },
+        {
+          "id": "TASK-2026-00006",
+          "title": "First-article report",
+          "subtitle": "Cobalt Automation",
+          "columnId": "pending-review",
+          "accent": "#a78bfa",
+          "badges": [
+            {
+              "label": "Medium",
+              "tone": "neutral"
+            }
+          ],
+          "metrics": [
+            {
+              "label": "Progress",
+              "value": "90%"
+            },
+            {
+              "label": "Due",
+              "value": "Mar 8",
+              "isoDate": "2027-03-08"
+            },
+            {
+              "label": "Est.",
+              "value": "12h"
+            },
+            {
+              "label": "Actual",
+              "value": "11h"
+            }
+          ],
+          "dueDate": "2027-03-08",
+          "assignee": "ana.silva@kestrel.example"
+        },
+        {
+          "id": "TASK-2026-00005",
+          "title": "Inspect the ground shafts",
+          "subtitle": "Halden Instruments",
+          "columnId": "working",
+          "accent": "#f59e0b",
+          "badges": [
+            {
+              "label": "High",
+              "tone": "warning"
+            }
+          ],
+          "metrics": [
+            {
+              "label": "Progress",
+              "value": "70%"
+            },
+            {
+              "label": "Due",
+              "value": "Mar 10",
+              "isoDate": "2027-03-10"
+            },
+            {
+              "label": "Est.",
+              "value": "10h"
+            },
+            {
+              "label": "Actual",
+              "value": "7h"
+            }
+          ],
+          "dueDate": "2027-03-10",
+          "assignee": "lena.ortiz@kestrel.example"
+        },
+        {
+          "id": "TASK-2026-00004",
+          "title": "Anodise the enclosure run",
+          "subtitle": "Lumen Optics",
+          "columnId": "working",
+          "accent": "#f59e0b",
+          "badges": [
+            {
+              "label": "Medium",
+              "tone": "neutral"
+            }
+          ],
+          "metrics": [
+            {
+              "label": "Progress",
+              "value": "30%"
+            },
+            {
+              "label": "Due",
+              "value": "Mar 16",
+              "isoDate": "2027-03-16"
+            },
+            {
+              "label": "Est.",
+              "value": "12h"
+            },
+            {
+              "label": "Actual",
+              "value": "5h"
+            }
+          ],
+          "dueDate": "2027-03-16",
+          "assignee": "tom.becker@kestrel.example"
+        },
+        {
+          "id": "TASK-2026-00003",
+          "title": "Programme the bracket fixture",
+          "subtitle": "Meridian Robotics",
+          "columnId": "working",
+          "accent": "#f59e0b",
+          "badges": [
+            {
+              "label": "Urgent",
+              "tone": "error"
+            },
+            {
+              "label": "Milestone",
+              "tone": "info"
+            }
+          ],
+          "metrics": [
+            {
+              "label": "Progress",
+              "value": "55%"
+            },
+            {
+              "label": "Due",
+              "value": "Mar 9",
+              "isoDate": "2027-03-09"
+            },
+            {
+              "label": "Est.",
+              "value": "16h"
+            },
+            {
+              "label": "Actual",
+              "value": "9h"
+            }
+          ],
+          "dueDate": "2027-03-09",
+          "assignee": "ana.silva@kestrel.example"
+        },
+        {
+          "id": "TASK-2026-00002",
+          "title": "Order 6 mm plate stock",
+          "subtitle": "Ostrava Tooling",
+          "columnId": "open",
+          "accent": "#60a5fa",
+          "badges": [
+            {
+              "label": "Medium",
+              "tone": "neutral"
+            }
+          ],
+          "metrics": [
+            {
+              "label": "Progress",
+              "value": "0%"
+            },
+            {
+              "label": "Due",
+              "value": "Mar 19",
+              "isoDate": "2027-03-19"
+            },
+            {
+              "label": "Est.",
+              "value": "4h"
+            }
+          ],
+          "dueDate": "2027-03-19",
+          "assignee": "tom.becker@kestrel.example"
+        },
+        {
+          "id": "TASK-2026-00001",
+          "title": "Quote the heat sink batch",
+          "subtitle": "Brightwater Energy",
+          "columnId": "open",
+          "accent": "#60a5fa",
+          "badges": [
+            {
+              "label": "High",
+              "tone": "warning"
+            }
+          ],
+          "metrics": [
+            {
+              "label": "Progress",
+              "value": "10%"
+            },
+            {
+              "label": "Due",
+              "value": "Mar 12",
+              "isoDate": "2027-03-12"
+            },
+            {
+              "label": "Est.",
+              "value": "6h"
+            }
+          ],
+          "dueDate": "2027-03-12",
+          "assignee": "lena.ortiz@kestrel.example"
+        }
+      ],
+      "allowedTransitions": [
+        {
+          "fromColumn": "open",
+          "toColumn": "working",
+          "allowed": true,
+          "label": "Start work"
+        },
+        {
+          "fromColumn": "open",
+          "toColumn": "pending-review",
+          "allowed": true
+        },
+        {
+          "fromColumn": "open",
+          "toColumn": "completed",
+          "allowed": true
+        },
+        {
+          "fromColumn": "open",
+          "toColumn": "cancelled",
+          "allowed": true
+        },
+        {
+          "fromColumn": "working",
+          "toColumn": "open",
+          "allowed": true
+        },
+        {
+          "fromColumn": "working",
+          "toColumn": "pending-review",
+          "allowed": true,
+          "label": "Request review"
+        },
+        {
+          "fromColumn": "working",
+          "toColumn": "completed",
+          "allowed": true
+        },
+        {
+          "fromColumn": "working",
+          "toColumn": "cancelled",
+          "allowed": true
+        },
+        {
+          "fromColumn": "pending-review",
+          "toColumn": "working",
+          "allowed": true,
+          "label": "Resume work"
+        },
+        {
+          "fromColumn": "pending-review",
+          "toColumn": "completed",
+          "allowed": true,
+          "label": "Approve"
+        },
+        {
+          "fromColumn": "pending-review",
+          "toColumn": "open",
+          "allowed": true
+        },
+        {
+          "fromColumn": "pending-review",
+          "toColumn": "cancelled",
+          "allowed": true
+        },
+        {
+          "fromColumn": "completed",
+          "toColumn": "working",
+          "allowed": true,
+          "label": "Reopen"
+        },
+        {
+          "fromColumn": "completed",
+          "toColumn": "open",
+          "allowed": true
+        },
+        {
+          "fromColumn": "cancelled",
+          "toColumn": "open",
+          "allowed": true,
+          "label": "Reopen"
+        }
+      ],
+      "capabilities": {
+        "canMoveCards": true
+      },
+      "pagination": {
+        "limit": 50,
+        "offset": 0,
+        "loadedCount": 12,
+        "hasMore": false
+      }
+    },
+    "resultType": "complete"
+  }
+}

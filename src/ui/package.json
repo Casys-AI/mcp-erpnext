@@ -25,7 +25,7 @@
   },
   "dependencies": {
     "@mcpview/components": "0.16.0",
-    "@mcpview/compose": "0.15.1",
+    "@mcpview/compose": "^0.17.0",
     "@mcpview/contracts": "^0.2.1",
     "@mcpview/view": "^0.11.4",
     "@modelcontextprotocol/ext-apps": "^2.0.3",

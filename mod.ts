@@ -125,6 +125,26 @@ export {
   BUY_VIEW_APP_MANIFEST_JSON,
 } from "./src/buy/mod.ts";
 
+// Re-export federated Level-2 Code Mode snippet provider
+export {
+  ERPNEXT_SNIPPET_DEFAULT_RESOURCE_URI,
+  ERPNEXT_SNIPPET_DEFAULT_VIEWER,
+  ERPNEXT_SNIPPET_ENGINE,
+  ERPNEXT_SNIPPET_EVENTS,
+  ERPNEXT_SNIPPET_EVENTS_META_KEY,
+  ERPNEXT_SNIPPET_NAMES,
+  ERPNEXT_SNIPPET_READ_ONLY_ANNOTATIONS,
+  ERPNEXT_SNIPPET_TOOL_NAMES,
+  erpnextSnippetEventPorts,
+  registerErpNextSnippets,
+  snippetNameFor,
+  snippetViewForTool,
+} from "./src/snippets.ts";
+export type {
+  ErpNextSnippetView,
+  RegisterErpNextSnippetsOptions,
+} from "./src/snippets.ts";
+
 // Re-export cache (for direct use or DI in tests)
 export { getCache, setCache } from "./src/cache/cache.ts";
 export { MemoryCache } from "./src/cache/memory.ts";

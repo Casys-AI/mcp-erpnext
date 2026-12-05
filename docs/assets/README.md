@@ -1,32 +1,41 @@
 # Visual assets
 
-Screenshots and GIFs used in the project README and docs. Keep them here so the
-repo root stays clean and the README references stable paths.
+Screenshots used by the project README. They are generated, not drawn: do not
+edit them by hand.
 
-## Capture checklist
+| File                 | Tool recorded                | Viewer         |
+| -------------------- | ---------------------------- | -------------- |
+| `doclist-viewer.png` | `erpnext_sales_invoice_list` | doclist-viewer |
+| `invoice-viewer.png` | `erpnext_sales_invoice_get`  | invoice-viewer |
+| `stock-viewer.png`   | `erpnext_stock_balance`      | stock-viewer   |
+| `chart-viewer.png`   | `erpnext_stock_treemap`      | chart-viewer   |
+| `funnel-viewer.png`  | `erpnext_sales_funnel`       | funnel-viewer  |
+| `kanban-viewer.png`  | `erpnext_kanban_get_board`   | kanban-viewer  |
 
-The project's selling point is its interactive UI viewers — the README should
-**show** them. Drop the following files in this folder:
+## Where the data comes from
 
-| File                 | What to capture                                                      | Used in                      |
-| -------------------- | -------------------------------------------------------------------- | ---------------------------- |
-| `demo.gif`           | A short (5–10 s) drill-down: list → row click → detail → cross-nav   | README top (`<!-- demo -->`) |
-| `doclist-viewer.png` | Generic document table with chip filters + an expanded inline detail | UI Viewers table             |
-| `invoice-viewer.png` | A Sales/Purchase Invoice with parties, items, totals, action buttons | UI Viewers table             |
-| `stock-viewer.png`   | Stock balance table with color-coded qty badges                      | UI Viewers table             |
-| `chart-viewer.png`   | One representative chart (e.g. revenue trend or sales bar)           | UI Viewers table             |
-| `kanban-viewer.png`  | A board (Task/Opportunity/Issue) with a few columns and cards        | UI Viewers table             |
-| `kpi-viewer.png`     | A KPI card with delta + sparkline                                    | UI Viewers table             |
-| `funnel-viewer.png`  | The trapezoid sales funnel with conversion badges                    | UI Viewers table             |
+`scripts/record-doc-fixtures.ts` starts the repository's fake ERPNext
+(`scripts/bench/`), loads the machine-shop scenario of `scripts/doc-seed.ts`,
+runs the real server over stdio in standard mode, calls the tools above and
+writes each answer to `docs/fixtures/<view>.json`. The scenario is synthetic:
+every name and number is made up and no ERPNext instance is involved.
 
-### Tips for clean captures
+`scripts/capture-viewer-doc.ts` serves the built viewer bundle
+(`src/ui/dist/<view>/index.html`) to a small documentation host. The host
+answers the MCP Apps handshake, delivers the recorded result and sizes the frame
+to the height the viewer asks for. Headless Chrome takes the screenshot (light
+theme, 1440 px wide; 1595 px for the six-column board).
 
-- Use a real or seeded ERPNext instance so numbers look plausible (not empty
-  states).
-- Capture at 2× / retina, then downscale — crisper on GitHub.
-- Crop tightly to the viewer; hide unrelated chat chrome.
-- Keep `demo.gif` under ~5 MB (GitHub renders inline). Tools: `gifski`, `peek`,
-  or QuickTime → `ffmpeg`.
-- PNGs: aim for ~1200 px wide max; run through `pngquant`/`oxipng` to shrink.
+## Regenerate
 
-Once the files are here, the README placeholders will be wired to point at them.
+```bash
+cd src/ui && npm ci && cd ../..     # once
+deno task ui:build
+deno task capture:record            # optional: re-record docs/fixtures
+deno task capture:docs              # or VIEWS=funnel-viewer deno task capture:docs
+```
+
+Environment: `CHROME_BIN` (default: local Google Chrome), `FFMPEG_BIN` (default:
+Homebrew or system ffmpeg), `VIEWS` (comma-separated subset). The capture page
+runs with its clock fixed at the scenario date (2026-06-15), so the "days
+overdue" counters on the board are the same on every day.

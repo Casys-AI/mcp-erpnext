@@ -1,8 +1,8 @@
 /**
  * Strict parsers for the versioned Buy recorded-result schemas.
  *
- * The provider owns this projection schema. Digital Thread selects reviewed
- * cost lines and calculates sums; this parser never recomputes a total.
+ * This server owns the projection schema. The consumer selects reviewed cost
+ * lines and calculates sums; this parser never recomputes a total.
  * Incomplete valid results remain visible with complete/partial/unresolved
  * labels. complete-total is admitted only when coverage.status is complete.
  */

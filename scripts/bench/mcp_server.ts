@@ -34,6 +34,8 @@ export interface ServerOptions {
   runDir: string;
   /** Keep the server's own read cache (off by default: a change shows at once). */
   cache: boolean;
+  /** Server mode; `code-mode` (the bench default) or `standard` (typed tools). */
+  mode?: "code-mode" | "standard";
 }
 
 export interface ServerHandle {
@@ -123,7 +125,7 @@ export async function startServer(
         `--allow-write=${snippets}`,
         `--allow-env=${CHILD_ENV_ALLOW}`,
         `${root}/server.ts`,
-        "--mode=code-mode",
+        `--mode=${options.mode ?? "code-mode"}`,
       ],
       cwd: root,
       clearEnv: true,

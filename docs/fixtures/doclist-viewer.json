@@ -1,0 +1,150 @@
+{
+  "view": "doclist-viewer",
+  "tool": "erpnext_sales_invoice_list",
+  "arguments": {
+    "limit": 8
+  },
+  "source": "real server (standard mode) against the fake ERPNext loaded with scripts/doc-seed.ts",
+  "result": {
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://mcp-erpnext/doclist-viewer"
+      },
+      "io.casys/viewer": {
+        "version": 1,
+        "refreshRequest": {
+          "toolName": "erpnext_sales_invoice_list",
+          "arguments": {
+            "limit": 8
+          }
+        },
+        "_availableTools": [
+          "erpnext_doc_list",
+          "erpnext_sales_invoice_get",
+          "erpnext_sales_invoice_list"
+        ],
+        "_rowAction": {
+          "toolName": "erpnext_sales_invoice_get",
+          "idField": "name",
+          "argName": "name"
+        },
+        "_sendMessageHints": [
+          {
+            "key": "payments",
+            "label": "Payments",
+            "message": "Show payment entries for invoice {id}",
+            "tool": "erpnext_doc_list",
+            "args": {
+              "doctype": "Payment Entry",
+              "fields": [
+                "name",
+                "posting_date",
+                "paid_amount",
+                "mode_of_payment",
+                "docstatus"
+              ],
+              "filters": [
+                [
+                  "Payment Entry Reference",
+                  "reference_name",
+                  "=",
+                  "{id}"
+                ]
+              ],
+              "limit": 20
+            }
+          }
+        ]
+      },
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "mcp-erpnext",
+        "version": "3.6.1"
+      }
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"doctype\":\"Sales Invoice\",\"count\":8,\"data\":[{\"name\":\"ACC-SINV-2026-00038\",\"customer\":\"Meridian Robotics\",\"posting_date\":\"2026-06-11\",\"due_date\":\"2026-07-11\",\"status\":\"Unpaid\",\"grand_total\":3276,\"outstanding_amount\":3276},{\"name\":\"ACC-SINV-2026-00037\",\"customer\":\"Fjord Marine Systems\",\"posting_date\":\"2026-06-02\",\"due_date\":\"2026-07-02\",\"status\":\"Unpaid\",\"grand_total\":2304,\"outstanding_amount\":2304},{\"name\":\"ACC-SINV-2026-00036\",\"customer\":\"Cobalt Automation\",\"posting_date\":\"2026-05-27\",\"due_date\":\"2026-06-26\",\"status\":\"Unpaid\",\"grand_total\":6696,\"outstanding_amount\":6696},{\"name\":\"ACC-SINV-2026-00035\",\"customer\":\"Lumen Optics\",\"posting_date\":\"2026-05-06\",\"due_date\":\"2026-06-05\",\"status\":\"Paid\",\"grand_total\":2697.6,\"outstanding_amount\":0},{\"name\":\"ACC-SINV-2026-00034\",\"customer\":\"Ostrava Tooling\",\"posting_date\":\"2026-04-22\",\"due_date\":\"2026-05-22\",\"status\":\"Overdue\",\"grand_total\":2844,\"outstanding_amount\":2844},{\"name\":\"ACC-SINV-2026-00033\",\"customer\":\"Brightwater Energy\",\"posting_date\":\"2026-04-08\",\"due_date\":\"2026-05-08\",\"status\":\"Overdue\",\"grand_total\":5025.6,\"outstanding_amount\":5025.6},{\"name\":\"ACC-SINV-2026-00032\",\"customer\":\"Halden Instruments\",\"posting_date\":\"2026-03-19\",\"due_date\":\"2026-04-18\",\"status\":\"Paid\",\"grand_total\":1982.4,\"outstanding_amount\":0},{\"name\":\"ACC-SINV-2026-00031\",\"customer\":\"Meridian Robotics\",\"posting_date\":\"2026-03-04\",\"due_date\":\"2026-04-03\",\"status\":\"Paid\",\"grand_total\":2592,\"outstanding_amount\":0}]}"
+      }
+    ],
+    "structuredContent": {
+      "doctype": "Sales Invoice",
+      "count": 8,
+      "data": [
+        {
+          "name": "ACC-SINV-2026-00038",
+          "customer": "Meridian Robotics",
+          "posting_date": "2026-06-11",
+          "due_date": "2026-07-11",
+          "status": "Unpaid",
+          "grand_total": 3276,
+          "outstanding_amount": 3276
+        },
+        {
+          "name": "ACC-SINV-2026-00037",
+          "customer": "Fjord Marine Systems",
+          "posting_date": "2026-06-02",
+          "due_date": "2026-07-02",
+          "status": "Unpaid",
+          "grand_total": 2304,
+          "outstanding_amount": 2304
+        },
+        {
+          "name": "ACC-SINV-2026-00036",
+          "customer": "Cobalt Automation",
+          "posting_date": "2026-05-27",
+          "due_date": "2026-06-26",
+          "status": "Unpaid",
+          "grand_total": 6696,
+          "outstanding_amount": 6696
+        },
+        {
+          "name": "ACC-SINV-2026-00035",
+          "customer": "Lumen Optics",
+          "posting_date": "2026-05-06",
+          "due_date": "2026-06-05",
+          "status": "Paid",
+          "grand_total": 2697.6,
+          "outstanding_amount": 0
+        },
+        {
+          "name": "ACC-SINV-2026-00034",
+          "customer": "Ostrava Tooling",
+          "posting_date": "2026-04-22",
+          "due_date": "2026-05-22",
+          "status": "Overdue",
+          "grand_total": 2844,
+          "outstanding_amount": 2844
+        },
+        {
+          "name": "ACC-SINV-2026-00033",
+          "customer": "Brightwater Energy",
+          "posting_date": "2026-04-08",
+          "due_date": "2026-05-08",
+          "status": "Overdue",
+          "grand_total": 5025.6,
+          "outstanding_amount": 5025.6
+        },
+        {
+          "name": "ACC-SINV-2026-00032",
+          "customer": "Halden Instruments",
+          "posting_date": "2026-03-19",
+          "due_date": "2026-04-18",
+          "status": "Paid",
+          "grand_total": 1982.4,
+          "outstanding_amount": 0
+        },
+        {
+          "name": "ACC-SINV-2026-00031",
+          "customer": "Meridian Robotics",
+          "posting_date": "2026-03-04",
+          "due_date": "2026-04-03",
+          "status": "Paid",
+          "grand_total": 2592,
+          "outstanding_amount": 0
+        }
+      ]
+    },
+    "resultType": "complete"
+  }
+}

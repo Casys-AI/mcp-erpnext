@@ -1,5 +1,5 @@
 /**
- * Write synthetic canonical Buy fixtures for the Digital Thread worker.
+ * Write synthetic canonical Buy fixtures for consumers of the Buy contract.
  *
  * All commercial values are synthetic test inputs. This is not a real BOM,
  * quote, invoice, or purchase.

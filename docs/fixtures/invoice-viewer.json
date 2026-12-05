@@ -1,0 +1,196 @@
+{
+  "view": "invoice-viewer",
+  "tool": "erpnext_sales_invoice_get",
+  "arguments": {
+    "name": "ACC-SINV-2026-00036"
+  },
+  "source": "real server (standard mode) against the fake ERPNext loaded with scripts/doc-seed.ts",
+  "result": {
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://mcp-erpnext/invoice-viewer"
+      },
+      "io.casys/viewer": {
+        "version": 1,
+        "refreshRequest": {
+          "toolName": "erpnext_sales_invoice_get",
+          "arguments": {
+            "name": "ACC-SINV-2026-00036"
+          }
+        },
+        "_availableTools": [
+          "erpnext_customer_get",
+          "erpnext_doc_cancel",
+          "erpnext_doc_list",
+          "erpnext_doc_submit",
+          "erpnext_file_download",
+          "erpnext_file_list",
+          "erpnext_file_upload",
+          "erpnext_item_get",
+          "erpnext_sales_invoice_get",
+          "erpnext_sales_invoice_submit",
+          "erpnext_stock_balance"
+        ],
+        "_sendMessageHints": [
+          {
+            "key": "payments",
+            "label": "Payments",
+            "message": "Show payment entries for invoice {id}",
+            "tool": "erpnext_doc_list",
+            "args": {
+              "doctype": "Payment Entry",
+              "fields": [
+                "name",
+                "posting_date",
+                "paid_amount",
+                "mode_of_payment",
+                "docstatus"
+              ],
+              "filters": [
+                [
+                  "Payment Entry Reference",
+                  "reference_name",
+                  "=",
+                  "{id}"
+                ]
+              ],
+              "limit": 20
+            }
+          },
+          {
+            "key": "customer",
+            "label": "Customer",
+            "message": "Show customer Cobalt Automation",
+            "tool": "erpnext_customer_get",
+            "args": {
+              "name": "Cobalt Automation"
+            },
+            "kind": "record"
+          },
+          {
+            "key": "item",
+            "label": "Item",
+            "message": "Show item {item}",
+            "tool": "erpnext_item_get",
+            "args": {
+              "name": "{item}"
+            },
+            "kind": "record"
+          },
+          {
+            "key": "stock",
+            "label": "Stock",
+            "message": "Show stock balance for item {item}",
+            "tool": "erpnext_stock_balance",
+            "args": {
+              "item_code": "{item}",
+              "limit": 50
+            },
+            "kind": "list"
+          }
+        ]
+      },
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "mcp-erpnext",
+        "version": "3.6.1"
+      }
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"data\":{\"doctype\":\"Sales Invoice\",\"name\":\"ACC-SINV-2026-00036\",\"owner\":\"planner@kestrel.example\",\"creation\":\"2026-06-15 09:00:00.000023\",\"modified\":\"2026-06-15 09:00:00.000023\",\"modified_by\":\"planner@kestrel.example\",\"docstatus\":1,\"status\":\"Unpaid\",\"customer\":\"Cobalt Automation\",\"customer_name\":\"Cobalt Automation\",\"company\":\"Kestrel Precision\",\"posting_date\":\"2026-05-27\",\"due_date\":\"2026-06-26\",\"currency\":\"EUR\",\"party_account_currency\":\"EUR\",\"net_total\":5580,\"total\":6696,\"total_taxes_and_charges\":1116,\"grand_total\":6696,\"rounded_total\":6696,\"base_grand_total\":6696,\"base_rounded_total\":6696,\"outstanding_amount\":6696,\"is_return\":0,\"items\":[{\"doctype\":\"Sales Invoice Item\",\"name\":\"ACC-SINV-2026-00036-row1\",\"parent\":\"ACC-SINV-2026-00036\",\"parenttype\":\"Sales Invoice\",\"parentfield\":\"items\",\"idx\":1,\"item_code\":\"BRKT-AL-40\",\"item_name\":\"Aluminium bracket 40 mm\",\"qty\":120,\"rate\":18.5,\"amount\":2220,\"uom\":\"Nos\",\"warehouse\":\"Stores - KP\"},{\"doctype\":\"Sales Invoice Item\",\"name\":\"ACC-SINV-2026-00036-row2\",\"parent\":\"ACC-SINV-2026-00036\",\"parenttype\":\"Sales Invoice\",\"parentfield\":\"items\",\"idx\":2,\"item_code\":\"PLATE-6\",\"item_name\":\"Mounting plate 6 mm\",\"qty\":40,\"rate\":42,\"amount\":1680,\"uom\":\"Nos\",\"warehouse\":\"Stores - KP\"},{\"doctype\":\"Sales Invoice Item\",\"name\":\"ACC-SINV-2026-00036-row3\",\"parent\":\"ACC-SINV-2026-00036\",\"parenttype\":\"Sales Invoice\",\"parentfield\":\"items\",\"idx\":3,\"item_code\":\"BOLT-M6-KIT\",\"item_name\":\"Stainless M6 bolt kit\",\"qty\":120,\"rate\":9.8,\"amount\":1176,\"uom\":\"Nos\",\"warehouse\":\"Stores - KP\"},{\"doctype\":\"Sales Invoice Item\",\"name\":\"ACC-SINV-2026-00036-row4\",\"parent\":\"ACC-SINV-2026-00036\",\"parenttype\":\"Sales Invoice\",\"parentfield\":\"items\",\"idx\":4,\"item_code\":\"SHAFT-12\",\"item_name\":\"Ground shaft 12 mm\",\"qty\":16,\"rate\":31.5,\"amount\":504,\"uom\":\"Nos\",\"warehouse\":\"Stores - KP\"}]}}"
+      }
+    ],
+    "structuredContent": {
+      "data": {
+        "doctype": "Sales Invoice",
+        "name": "ACC-SINV-2026-00036",
+        "owner": "planner@kestrel.example",
+        "creation": "2026-06-15 09:00:00.000023",
+        "modified": "2026-06-15 09:00:00.000023",
+        "modified_by": "planner@kestrel.example",
+        "docstatus": 1,
+        "status": "Unpaid",
+        "customer": "Cobalt Automation",
+        "customer_name": "Cobalt Automation",
+        "company": "Kestrel Precision",
+        "posting_date": "2026-05-27",
+        "due_date": "2026-06-26",
+        "currency": "EUR",
+        "party_account_currency": "EUR",
+        "net_total": 5580,
+        "total": 6696,
+        "total_taxes_and_charges": 1116,
+        "grand_total": 6696,
+        "rounded_total": 6696,
+        "base_grand_total": 6696,
+        "base_rounded_total": 6696,
+        "outstanding_amount": 6696,
+        "is_return": 0,
+        "items": [
+          {
+            "doctype": "Sales Invoice Item",
+            "name": "ACC-SINV-2026-00036-row1",
+            "parent": "ACC-SINV-2026-00036",
+            "parenttype": "Sales Invoice",
+            "parentfield": "items",
+            "idx": 1,
+            "item_code": "BRKT-AL-40",
+            "item_name": "Aluminium bracket 40 mm",
+            "qty": 120,
+            "rate": 18.5,
+            "amount": 2220,
+            "uom": "Nos",
+            "warehouse": "Stores - KP"
+          },
+          {
+            "doctype": "Sales Invoice Item",
+            "name": "ACC-SINV-2026-00036-row2",
+            "parent": "ACC-SINV-2026-00036",
+            "parenttype": "Sales Invoice",
+            "parentfield": "items",
+            "idx": 2,
+            "item_code": "PLATE-6",
+            "item_name": "Mounting plate 6 mm",
+            "qty": 40,
+            "rate": 42,
+            "amount": 1680,
+            "uom": "Nos",
+            "warehouse": "Stores - KP"
+          },
+          {
+            "doctype": "Sales Invoice Item",
+            "name": "ACC-SINV-2026-00036-row3",
+            "parent": "ACC-SINV-2026-00036",
+            "parenttype": "Sales Invoice",
+            "parentfield": "items",
+            "idx": 3,
+            "item_code": "BOLT-M6-KIT",
+            "item_name": "Stainless M6 bolt kit",
+            "qty": 120,
+            "rate": 9.8,
+            "amount": 1176,
+            "uom": "Nos",
+            "warehouse": "Stores - KP"
+          },
+          {
+            "doctype": "Sales Invoice Item",
+            "name": "ACC-SINV-2026-00036-row4",
+            "parent": "ACC-SINV-2026-00036",
+            "parenttype": "Sales Invoice",
+            "parentfield": "items",
+            "idx": 4,
+            "item_code": "SHAFT-12",
+            "item_name": "Ground shaft 12 mm",
+            "qty": 16,
+            "rate": 31.5,
+            "amount": 504,
+            "uom": "Nos",
+            "warehouse": "Stores - KP"
+          }
+        ]
+      }
+    },
+    "resultType": "complete"
+  }
+}

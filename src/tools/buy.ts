@@ -20,8 +20,8 @@ export const buyTools: ErpNextTool[] = [
       "Read-only bounded capture of exact ERPNext commercial documents " +
       "(Item, BOM, Item Price, Supplier Quotation, Supplier, Price List, UOM, " +
       "Currency Exchange). Two skipCache reads must agree on modified and the " +
-      "closed projection fingerprint. Returns canonical JSON + SHA-256; does " +
-      "not store CAS, create BOM/RFQ/PO, compute a cost total, or qualify a " +
+      "closed projection fingerprint. Returns canonical JSON + SHA-256. Keeps no " +
+      "copy, does not create BOM/RFQ/PO, compute a cost total, or qualify a " +
       "live ERP. Not a registered purchase capability.",
     category: "buy",
     inputSchema: {

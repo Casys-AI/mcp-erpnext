@@ -1,5 +1,5 @@
 /**
- * Write synthetic Buy contract fixtures for the Digital Thread worker.
+ * Write synthetic Buy contract fixtures for consumers of the Buy contract.
  */
 
 import { writeBuyContractFixtures } from "../src/buy/write_contract_fixtures.ts";

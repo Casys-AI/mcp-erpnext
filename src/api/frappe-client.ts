@@ -1428,13 +1428,20 @@ export function assertSafeRequestBaseUrl(rawUrl: string): string {
  *   each call gets its own unshared `MemoryCache` to guarantee zero cross-tenant
  *   cache leakage.
  */
+function isRequestCredentialsAllowed(): boolean {
+  try {
+    return env(ALLOW_REQUEST_CREDENTIALS_ENV)?.trim().toLowerCase() === "true";
+  } catch {
+    // Restricted Deno `--allow-env=...` sandboxes safely treat opt-in request
+    // credentials as disabled rather than throwing NotCapable.
+    return false;
+  }
+}
+
 export function resolveFrappeClientForRequest(
   headers?: Headers | null,
 ): FrappeClient | null {
-  if (
-    env(ALLOW_REQUEST_CREDENTIALS_ENV)?.trim().toLowerCase() !== "true" ||
-    !headers
-  ) {
+  if (!isRequestCredentialsAllowed() || !headers) {
     return null;
   }
   const rawUrl = headers.get(HEADER_ERPNEXT_URL)?.trim() ?? "";

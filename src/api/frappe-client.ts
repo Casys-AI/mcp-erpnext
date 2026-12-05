@@ -1351,3 +1351,116 @@ export function getFrappeClient(): FrappeClient {
 export function setFrappeClient(client: FrappeClient | null): void {
   _client = client;
 }
+
+const ALLOW_REQUEST_CREDENTIALS_ENV = "VIDIMUS_ALLOW_REQUEST_CREDENTIALS";
+const HEADER_ERPNEXT_URL = "x-vidimus-erpnext-url";
+const HEADER_ERPNEXT_API_KEY = "x-vidimus-erpnext-api-key";
+const HEADER_ERPNEXT_API_SECRET = "x-vidimus-erpnext-api-secret";
+
+function isPrivateOrBlockedRequestHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h) return true;
+  if (
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h.endsWith(".local") ||
+    h.endsWith(".internal") ||
+    h === "metadata" ||
+    h === "metadata.google.internal" ||
+    h === "::1" ||
+    h === "::" ||
+    h.startsWith("fc") ||
+    h.startsWith("fd") ||
+    h.startsWith("fe80:")
+  ) {
+    return true;
+  }
+  const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
+}
+
+/**
+ * Defense-in-depth HTTPS + anti-SSRF validator for per-request BYO-Key
+ * `X-Vidimus-Erpnext-Url` headers in shared multi-tenant Cloud Run deployments.
+ */
+export function assertSafeRequestBaseUrl(rawUrl: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new TypeError(
+      `[lib/erpnext] X-Vidimus-Erpnext-Url must be a valid HTTPS URL.`,
+    );
+  }
+  if (parsed.protocol !== "https:") {
+    throw new TypeError(
+      `[lib/erpnext] X-Vidimus-Erpnext-Url must use https://.`,
+    );
+  }
+  if (parsed.username || parsed.password) {
+    throw new TypeError(
+      `[lib/erpnext] X-Vidimus-Erpnext-Url must not embed credentials.`,
+    );
+  }
+  if (isPrivateOrBlockedRequestHost(parsed.hostname)) {
+    throw new TypeError(
+      `[lib/erpnext] X-Vidimus-Erpnext-Url host "${parsed.hostname}" is blocked by SSRF policy.`,
+    );
+  }
+  return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+}
+
+/**
+ * Resolve an ephemeral, isolated {@link FrappeClient} from per-request BYO-Key
+ * headers (`X-Vidimus-Erpnext-*`) when `VIDIMUS_ALLOW_REQUEST_CREDENTIALS=true`.
+ *
+ * Security invariants:
+ * - Strictly opt-in: returns `null` unless `VIDIMUS_ALLOW_REQUEST_CREDENTIALS=true`.
+ * - Never touches the process-wide singleton `_client` or shared `getCache()`;
+ *   each call gets its own unshared `MemoryCache` to guarantee zero cross-tenant
+ *   cache leakage.
+ */
+export function resolveFrappeClientForRequest(
+  headers?: Headers | null,
+): FrappeClient | null {
+  if (
+    env(ALLOW_REQUEST_CREDENTIALS_ENV)?.trim().toLowerCase() !== "true" ||
+    !headers
+  ) {
+    return null;
+  }
+  const rawUrl = headers.get(HEADER_ERPNEXT_URL)?.trim() ?? "";
+  const apiKey = headers.get(HEADER_ERPNEXT_API_KEY)?.trim() ?? "";
+  const apiSecret = headers.get(HEADER_ERPNEXT_API_SECRET)?.trim() ?? "";
+
+  if (!rawUrl && !apiKey && !apiSecret) {
+    return null;
+  }
+  if (!rawUrl || !apiKey || !apiSecret) {
+    throw new TypeError(
+      "[lib/erpnext] Incomplete per-request credentials: X-Vidimus-Erpnext-Url, " +
+        "X-Vidimus-Erpnext-Api-Key, and X-Vidimus-Erpnext-Api-Secret are all required.",
+    );
+  }
+
+  const baseUrl = assertSafeRequestBaseUrl(rawUrl);
+  const maxDownloadBytesRaw = env("ERPNEXT_MAX_DOWNLOAD_BYTES");
+  return new FrappeClient({
+    baseUrl,
+    apiKey,
+    apiSecret,
+    // Omit `cache` so FrappeClient constructs a fresh, unshared per-request MemoryCache.
+    maxUploadBytes: configuredUploadLimit(),
+    maxDownloadBytes: maxDownloadBytesRaw?.trim()
+      ? Number(maxDownloadBytesRaw)
+      : undefined,
+  });
+}

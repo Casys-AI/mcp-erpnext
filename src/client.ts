@@ -25,7 +25,10 @@ import type {
   ToolHandlerContext,
 } from "@mcpview/server";
 import { resolveToolSelection, type ToolSelection } from "./tools/selection.ts";
-import { getFrappeClient } from "./api/frappe-client.ts";
+import {
+  getFrappeClient,
+  resolveFrappeClientForRequest,
+} from "./api/frappe-client.ts";
 import { runWithLinkDisambiguation } from "./mrtr/link-disambiguation.ts";
 import {
   withUiRefreshRequest,
@@ -302,7 +305,9 @@ export class ErpNextToolsClient {
         args: Record<string, unknown>,
         mcpContext?: ToolHandlerContext,
       ) => {
-        const client = getFrappeClient();
+        const client = resolveFrappeClientForRequest(
+          mcpContext?.request?.headers,
+        ) ?? getFrappeClient();
         const toolContext = {
           client,
           ...(mcpContext?.clientCapabilities !== undefined

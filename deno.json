@@ -1,6 +1,6 @@
 {
   "name": "@casys/mcp-erpnext",
-  "version": "3.6.1",
+  "version": "3.6.2",
   "nodeModulesDir": "auto",
   "minimumDependencyAge": {
     "age": "PT24H",
@@ -96,7 +96,7 @@
     ]
   },
   "imports": {
-    "@mcpview/server": "jsr:@mcpview/server@0.30.3",
+    "@mcpview/server": "jsr:@mcpview/server@0.31.0",
     "@mcpview/compose": "jsr:@mcpview/compose@0.15.1",
     "@mcpview/contracts": "jsr:@mcpview/contracts@^0.2.1",
     "@opentelemetry/api": "npm:@opentelemetry/api@^1.9.0",

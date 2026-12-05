@@ -176,6 +176,35 @@ For a shared, always-on server rather than one process per client:
 [how to run the HTTP server](docs/http-deployment.md). Note it is breaking for
 pre-2026 HTTP clients in 3.0.0.
 
+Every HTTP route (including `OPTIONS` and `/health`) checks the `Host` and
+`Origin` headers (guard of `@mcpview/server`):
+
+- A request without `Origin` (Claude Code, Codex, hubs, scripts, `curl`) needs
+  no configuration. A request with an `Origin` (including `null`) must match
+  `MCP_HTTP_ALLOWED_ORIGINS`, otherwise `403 ORIGIN_NOT_ALLOWED`. When the
+  server listens on loopback, loopback origins (`http(s)://localhost`,
+  `127.0.0.1`, `[::1]`, any port) are also accepted.
+- Without MCP auth, `Host` must be `localhost`, `127.0.0.1`, `[::1]` (any port),
+  the bind hostname, or an entry of `MCP_HTTP_ALLOWED_HOSTS`; anything else gets
+  `403 HOST_NOT_ALLOWED`. With auth, clients may use any name (Docker service,
+  internal DNS, proxy) unless `MCP_HTTP_ALLOWED_HOSTS` is set.
+- CORS headers are sent only to accepted origins, never `*`.
+- Binding a non-loopback hostname (e.g. `--hostname=0.0.0.0`) without
+  authentication (`MCP_AUTH_TOKEN(S)` or `MCP_OAUTH_JWKS_URL`) is refused at
+  startup (`HTTP_AUTH_REQUIRED`) unless `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`.
+
+```bash
+MCP_HTTP_ALLOWED_ORIGINS=https://chat.example.com \
+  deno run --allow-all server.ts --http --port=7654
+```
+
+Docker: the container binds `0.0.0.0`, so set `MCP_AUTH_TOKEN` together with
+`MCP_AUTH_RESOURCE` (the public URL of `/mcp`, required alongside any auth
+variable) in `.env` (recommended), or `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`.
+With a token, other containers can reach it by any name. Without auth, add the
+names they use (e.g. `mcp-erpnext`) to `MCP_HTTP_ALLOWED_HOSTS`. The built-in
+healthcheck (`Host: 127.0.0.1:7654`, no `Origin`) keeps working.
+
 ### Code Mode (opt-in)
 
 Standard mode (`--mode=standard`) is the default and exposes the full
@@ -436,24 +465,28 @@ Full per-tool reference with parameters: [`docs/tools.md`](docs/tools.md).
 
 ## Environment Variables
 
-| Variable                     | Required | Description                                                                                                                                                     |
-| ---------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ERPNEXT_URL`                | Yes      | ERPNext base URL — self-hosted (e.g. `http://localhost:8000`) or cloud (e.g. `https://mycompany.erpnext.com`)                                                   |
-| `ERPNEXT_API_KEY`            | Yes      | API Key from User Settings                                                                                                                                      |
-| `ERPNEXT_API_SECRET`         | Yes      | API Secret from User Settings                                                                                                                                   |
-| `ERPNEXT_MODE`               | No       | Server execution mode: `standard` (default, direct `erpnext_*` tools) or `code-mode` (single `execute` tool + Compose). CLI `--mode=` overrides.                |
-| `ERPNEXT_MAX_UPLOAD_BYTES`   | No       | Maximum decoded file-upload size in bytes (positive integer; default: 10 MiB)                                                                                   |
-| `ERPNEXT_MAX_DOWNLOAD_BYTES` | No       | Maximum attachment-download size in bytes (positive integer; default: 10 MiB)                                                                                   |
-| `ERPNEXT_METHOD_ALLOWLIST`   | No       | Comma-separated exact method paths or `prefix.*`; unset means `erpnext_method_call` denies every method, while `*` allows all                                   |
-| `MCP_MRTR_SIGNING_KEY`       | No       | Optional signing key for multi-round-trip requests (64 lowercase hex characters). Opt-in in `standard` mode; `code-mode` generates an ephemeral key by default. |
+| Variable                         | Required | Description                                                                                                                                                                                                                                                          |
+| -------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ERPNEXT_URL`                    | Yes      | ERPNext base URL — self-hosted (e.g. `http://localhost:8000`) or cloud (e.g. `https://mycompany.erpnext.com`)                                                                                                                                                        |
+| `ERPNEXT_API_KEY`                | Yes      | API Key from User Settings                                                                                                                                                                                                                                           |
+| `ERPNEXT_API_SECRET`             | Yes      | API Secret from User Settings                                                                                                                                                                                                                                        |
+| `ERPNEXT_MODE`                   | No       | Server execution mode: `standard` (default, direct `erpnext_*` tools) or `code-mode` (single `execute` tool + Compose). CLI `--mode=` overrides.                                                                                                                     |
+| `ERPNEXT_MAX_UPLOAD_BYTES`       | No       | Maximum decoded file-upload size in bytes (positive integer; default: 10 MiB)                                                                                                                                                                                        |
+| `ERPNEXT_MAX_DOWNLOAD_BYTES`     | No       | Maximum attachment-download size in bytes (positive integer; default: 10 MiB)                                                                                                                                                                                        |
+| `ERPNEXT_METHOD_ALLOWLIST`       | No       | Comma-separated exact method paths or `prefix.*`; unset means `erpnext_method_call` denies every method, while `*` allows all                                                                                                                                        |
+| `MCP_MRTR_SIGNING_KEY`           | No       | Optional signing key for multi-round-trip requests (64 lowercase hex characters). Opt-in in `standard` mode; `code-mode` generates an ephemeral key by default.                                                                                                      |
+| `MCP_HTTP_ALLOWED_ORIGINS`       | No       | HTTP mode: comma-separated browser origins (`https://app.example.com`) allowed to call the server; CORS headers go only to accepted origins. Empty (default): a request with an `Origin` is rejected (loopback origins excepted on a loopback bind). `*` is invalid. |
+| `MCP_HTTP_ALLOWED_HOSTS`         | No       | HTTP mode: extra accepted `Host` values (`mcp.example.com`, `mcp-erpnext`), added to localhost / 127.0.0.1 / [::1] and the bind hostname. Checked without auth; when set, also enforced with auth.                                                                   |
+| `MCP_HTTP_ALLOW_UNAUTHENTICATED` | No       | HTTP mode: set to `true` to allow a non-loopback bind without MCP auth. Default: startup refused (`HTTP_AUTH_REQUIRED`).                                                                                                                                             |
 
 **Confirming changes in Code Mode.** Run one server process. A host that
 supports MCP request/retry with form elicitation can present a native
 confirmation. An MCP Apps host can present the proposal in the workspace. The
 user sees the operation and arguments and chooses whether to continue. A
-text-only host without a supported confirmation flow can read ERP records. HTTP
-writes require an authenticated MCP identity. ERPNext checks permissions using
-the configured Frappe credentials.
+text-only host without a supported confirmation flow can read ERP records. In
+HTTP mode, writes use the server's configured Frappe credentials, so protect the
+endpoint with MCP auth (`MCP_AUTH_TOKEN(S)` or OAuth) and the Host/Origin
+allowlists above. ERPNext checks permissions using those credentials.
 
 An approval is single-use, expires after five minutes and belongs to the
 initiating identity and program. Starting a new program or restarting the server

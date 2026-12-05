@@ -82,9 +82,13 @@ agent, a web application — share a single always-on server. The server binds t
 `127.0.0.1` by default because every tool call acts with the server's ERPNext
 API key. Accepting connections from arbitrary network addresses would expose
 that key to anyone who can reach the port. Binding to the network interface is
-an explicit opt-in (`--hostname=0.0.0.0`), not the default. HTTP mode is also
-where authentication options live: static bearer tokens and OAuth JWT validation
-only apply when a server is shared.
+an explicit opt-in (`--hostname=0.0.0.0`), not the default, and requires MCP
+authentication or `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`. A browser request must
+also carry an allowed `Origin` (`MCP_HTTP_ALLOWED_ORIGINS`; loopback origins on
+a loopback bind), and without auth every request must carry an allowed `Host`
+(`MCP_HTTP_ALLOWED_HOSTS`), so web pages cannot call the tools. HTTP mode is
+also where authentication options live: static bearer tokens and OAuth JWT
+validation only apply when a server is shared.
 
 The 2026-07-28 MCP specification made the HTTP transport stateless. There is no
 session identifier. Clients written against older MCP revisions must be updated

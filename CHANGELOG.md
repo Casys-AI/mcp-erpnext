@@ -4,6 +4,37 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 
 ## [Unreleased]
 
+## [3.6.2] - 2026-12-05
+
+### Security
+
+- **HTTP mode hardening** (requires `@mcpview/server` 0.31.0, whose HTTP
+  transport now enforces it): every route (including `OPTIONS` and `/health`)
+  validates `Origin`, and `Host` when no MCP auth is configured; mismatches
+  return `403` (`ORIGIN_NOT_ALLOWED`, `HOST_NOT_ALLOWED`). Browsers can no
+  longer call tools from arbitrary web pages or via DNS rebinding. Clients that
+  send no `Origin` (Claude Code, Codex, hubs, scripts) need no configuration;
+  loopback origins are accepted when the server listens on loopback.
+- CORS is no longer `*`: CORS headers go only to accepted origins. Extra
+  origins: `MCP_HTTP_ALLOWED_ORIGINS`. Extra hostnames:
+  `MCP_HTTP_ALLOWED_HOSTS`.
+- Startup is refused on a non-loopback bind without MCP auth
+  (`HTTP_AUTH_REQUIRED`) unless `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`. Docker
+  deployments must set `MCP_AUTH_TOKEN` and `MCP_AUTH_RESOURCE` (the public URL
+  of `/mcp`) (recommended) or this opt-in.
+- Invalid `MCP_HTTP_ALLOWED_*` values (for example `*`) fail at startup
+  (`HTTP_CONFIG_INVALID`, framework reason in `context.reason`).
+
+### Breaking (HTTP mode)
+
+- Without MCP auth, clients must address the server with an allowed `Host`:
+  `localhost`, `127.0.0.1`, `[::1]` (any port) or the bind hostname. Calls by
+  container or service name must list those hosts in `MCP_HTTP_ALLOWED_HOSTS`.
+  Authenticated deployments are not affected, unless they set
+  `MCP_HTTP_ALLOWED_HOSTS`, which then applies with auth too.
+- Browser clients calling the server directly from a non-loopback origin must
+  list it in `MCP_HTTP_ALLOWED_ORIGINS`.
+
 ## [3.6.1] - 2026-12-01
 
 - **Compact inline `Browse` / `Select` mode switch across all viewers**:

@@ -31,7 +31,12 @@
  * @module lib/erpnext/server
  */
 
-import { launchInspector, MCP_APP_MIME_TYPE, McpApp } from "@mcpview/server";
+import {
+  HttpGuardConfigError,
+  launchInspector,
+  MCP_APP_MIME_TYPE,
+  McpApp,
+} from "@mcpview/server";
 import { registerCodeModeTools } from "./src/code-mode/register.ts";
 import { registerCodeModeView } from "./src/code-mode/view.ts";
 import { ErpNextToolsClient } from "./src/client.ts";
@@ -59,6 +64,7 @@ import {
   viewerNetRecovery,
 } from "./src/ui/viewer-resource-paths.ts";
 import {
+  env,
   exit,
   getArgs,
   netPermission,
@@ -72,6 +78,15 @@ import { resourceMetadataRoute } from "./src/auth/resource-metadata-route.ts";
 import { loadMrtrConfig } from "./src/mrtr/config.ts";
 import { serverInstructions } from "./src/server-instructions.ts";
 import { isServerModeError, readServerMode } from "./src/server-mode.ts";
+import { isHttpStartupError } from "./src/http/errors.ts";
+import {
+  readHttpAllowlists,
+  toHttpStartupError,
+} from "./src/http/http-options.ts";
+import {
+  ALLOW_UNAUTHENTICATED_ENV,
+  decideHttpStartup,
+} from "./src/http/startup-policy.ts";
 
 const DEFAULT_HTTP_PORT = 3012;
 
@@ -140,8 +155,19 @@ async function main() {
   const hostname = hostnameArg ? hostnameArg.split("=")[1] : "127.0.0.1";
 
   // Auth (HTTP mode only) — built before the McpApp constructor since the
-  // provider is wired in there, not at startHttp() time.
+  // provider is wired in there, not when the HTTP handler is built.
   const authConfig = httpFlag ? loadAuthConfig() : null;
+  // HTTP exposure policy (HTTP mode only), decided before anything else is
+  // built: the Host/Origin allowlists and the bind/auth combination fail fast.
+  const httpStartup = httpFlag
+    ? decideHttpStartup({
+      hostname,
+      authConfigured: authConfig !== null,
+      allowUnauthenticatedEnv: env(ALLOW_UNAUTHENTICATED_ENV),
+    })
+    : null;
+  // Host/Origin allowlists for the framework guard (validated by startHttp).
+  const httpAllowlists = httpFlag ? readHttpAllowlists(env) : null;
   const authProvider = authConfig ? buildAuthProvider(authConfig) : undefined;
   const authMetadataRoute = authProvider
     ? resourceMetadataRoute(authProvider)
@@ -181,7 +207,7 @@ async function main() {
   // Build MCP server
   const server = new McpApp({
     name: "mcp-erpnext",
-    version: "3.6.1",
+    version: "3.6.2",
     instructions: serverInstructions(serverMode.mode),
     transport: "stateless",
     advertiseAppOnlyTools: isCodeMode,
@@ -323,16 +349,9 @@ async function main() {
   });
 
   // Start server
-  if (httpFlag) {
-    const isLoopback = hostname === "127.0.0.1" || hostname === "::1" ||
-      hostname === "localhost";
-    if (!isLoopback) {
-      console.error(
-        `[mcp-erpnext] WARNING: binding to ${hostname} exposes the HTTP server ` +
-          `to the network. Every tool acts with the server's ERPNext API key, ` +
-          `so restrict access (firewall, private network) or configure auth ` +
-          `via MCP_AUTH_TOKEN(S)/MCP_OAUTH_JWKS_URL.`,
-      );
+  if (httpFlag && httpStartup && httpAllowlists) {
+    for (const warning of httpStartup.warnings) {
+      console.error(warning);
     }
 
     onSignal("SIGINT", () => {
@@ -340,23 +359,16 @@ async function main() {
       exit(0);
     });
 
-    if (!authConfig) {
-      // No auth configured — warn and fall back to unprotected HTTP.
-      // Set MCP_AUTH_TOKEN, MCP_AUTH_TOKENS, or MCP_OAUTH_JWKS_URL to enable auth.
-      console.error(
-        "[mcp-erpnext] WARNING: No auth configured for HTTP mode. " +
-          "Set MCP_AUTH_TOKEN, MCP_AUTH_TOKENS, or MCP_OAUTH_JWKS_URL to restrict access.",
-      );
-    }
-
+    // The framework guard checks Origin on every route (and Host without
+    // auth); CORS headers go only to the accepted origins, never "*".
     await server.startHttp({
       port: httpPort,
       hostname,
-      cors: true,
+      ...httpAllowlists,
       // An attachment upload must fit: the framework default stops near 750 kB.
       maxBodyBytes: uploadRequestBytes(configuredUploadLimit()),
       customRoutes: authMetadataRoute ? [authMetadataRoute] : undefined,
-      onListen: (info: { hostname: string; port: number }) => {
+      onListen: (info) => {
         console.error(
           `[mcp-erpnext] HTTP server listening${
             authConfig ? "" : " (unauthenticated)"
@@ -380,8 +392,14 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  if (isToolFilterError(err) || isServerModeError(err)) {
+main().catch((caught) => {
+  const err = caught instanceof HttpGuardConfigError
+    ? toHttpStartupError(caught)
+    : caught;
+  if (
+    isToolFilterError(err) || isServerModeError(err) ||
+    isHttpStartupError(err)
+  ) {
     // One compact diagnostic, with the same fields as viewer resource errors.
     // stderr only — stdout carries the MCP protocol in stdio mode.
     console.error(

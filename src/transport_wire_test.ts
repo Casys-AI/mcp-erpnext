@@ -173,6 +173,7 @@ function request(
   return new Request("http://localhost/mcp", {
     method: "POST",
     headers: {
+      host: "localhost",
       "Content-Type": "application/json",
       Accept: "application/json",
       "MCP-Protocol-Version": PROTO_VERSION,
@@ -250,6 +251,7 @@ Deno.test(
       new Request("http://localhost/mcp", {
         method: "POST",
         headers: {
+          host: "localhost",
           "Content-Type": "application/json",
           Accept: "application/json",
           "Mcp-Method": "server/discover",
@@ -316,6 +318,7 @@ Deno.test(
       new Request("http://localhost/mcp", {
         method: "POST",
         headers: {
+          host: "localhost",
           "Content-Type": "application/json",
           Accept: "application/json",
           "MCP-Protocol-Version": PROTO_VERSION,
@@ -366,6 +369,7 @@ Deno.test(
       new Request("http://localhost/mcp", {
         method: "POST",
         headers: {
+          host: "localhost",
           "Content-Type": "application/json",
           Accept: "application/json",
           "MCP-Protocol-Version": unsupportedVersion,
@@ -401,7 +405,12 @@ Deno.test(
   async () => {
     const h = await handler();
     for (const method of ["GET", "DELETE"]) {
-      const res = await h(new Request("http://localhost/mcp", { method }));
+      const res = await h(
+        new Request("http://localhost/mcp", {
+          method,
+          headers: { host: "localhost" },
+        }),
+      );
       assertEquals(res.status, 405, `${method} /mcp must return 405`);
     }
   },

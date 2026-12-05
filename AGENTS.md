@@ -344,9 +344,18 @@ accepts it. The framework's own `AuthProvider` only takes one provider at a
 time, so this small wrapper is what preserves that documented "mix both modes"
 behavior.
 
-If neither is configured, `server.ts` calls `startHttp()` without a provider;
-HTTP mode starts unauthenticated with a startup warning — never assume auth is
-on without checking. `/health`, `/metrics`, and
+If neither is configured, no provider is wired. A loopback bind then starts
+unauthenticated with a startup warning; a non-loopback bind is refused with
+`HTTP_AUTH_REQUIRED` unless `MCP_HTTP_ALLOW_UNAUTHENTICATED=true`
+(`src/http/startup-policy.ts`) — never assume auth is on without checking.
+`server.ts` starts HTTP mode with `startHttp()`; the Host/Origin guard is the
+framework's (`@mcpview/server` 0.31.0+): `Origin` allowlist on every route,
+loopback origins on a loopback bind, `Host` allowlist without auth (or when
+`allowedHosts` is set), CORS only for accepted origins.
+`src/http/http-options.ts` only turns `MCP_HTTP_ALLOWED_HOSTS` /
+`MCP_HTTP_ALLOWED_ORIGINS` into `allowedHosts` / `allowedOrigins` and maps the
+framework's `HttpGuardConfigError` to `HTTP_CONFIG_INVALID`. Do not re-implement
+the guard here. `/health`, `/metrics`, and
 `/.well-known/oauth-protected-resource` are exempt from the auth gate by the
 framework itself.
 

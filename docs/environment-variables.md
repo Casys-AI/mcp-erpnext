@@ -114,6 +114,19 @@ set.
 
 ---
 
+## HTTP exposure
+
+Applies only when running in HTTP transport mode. Checked on every route,
+including `OPTIONS` and `/health`.
+
+| Variable                         | Type                     | Default | Required | Notes                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------------- | ------------------------ | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MCP_HTTP_ALLOWED_HOSTS`         | string (comma-separated) | —       | No       | Extra accepted `Host` values (`host` or `host:port`, e.g. `mcp.example.com`, `erpnext-mcp`), added to `localhost`, `127.0.0.1`, `[::1]` (any port) and the bind hostname. Checked without MCP auth; when set, also enforced with auth. Mismatch: `403 HOST_NOT_ALLOWED`. A wildcard or invalid entry fails startup with `HTTP_CONFIG_INVALID`.                                                          |
+| `MCP_HTTP_ALLOWED_ORIGINS`       | string (comma-separated) | —       | No       | Browser origins (`https://app.example.com`, `http://localhost:*` for any port, `null` for sandboxed frames) allowed to call the server; CORS headers go only to accepted origins. Requests without `Origin` always pass. Unlisted origin: `403 ORIGIN_NOT_ALLOWED`; on a loopback bind, loopback origins (any port) are accepted by default. An invalid entry fails startup with `HTTP_CONFIG_INVALID`. |
+| `MCP_HTTP_ALLOW_UNAUTHENTICATED` | string                   | —       | No       | The exact value `true` allows a non-loopback bind without MCP auth. Otherwise such a start is refused with `HTTP_AUTH_REQUIRED`. Loopback binds never need it.                                                                                                                                                                                                                                          |
+
+---
+
 ## Tool selection
 
 Chooses which tools the server exposes. Read once at process startup: the list

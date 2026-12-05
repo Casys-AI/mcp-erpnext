@@ -25,7 +25,7 @@ The embedded webfonts are maintained by hand (section 3).
 - @mcpview/components@0.16.0 (MIT) [ui]
 - @mcpview/compose@0.15.1 (MIT) [node, ui]
 - @mcpview/contracts@0.2.1 (MIT) [node, ui]
-- @mcpview/server@0.30.3 (MIT) [node]
+- @mcpview/server@0.31.0 (MIT) [node]
 - @mcpview/view@0.11.4 (MIT) [ui]
 - @modelcontextprotocol/client@2.4.0 (Apache-2.0) [ui]
 - @modelcontextprotocol/core@2.4.0 (Apache-2.0) [node, ui]
@@ -163,7 +163,7 @@ Applies to:
   @mcpview/components@0.16.0
   @mcpview/compose@0.15.1
   @mcpview/contracts@0.2.1
-  @mcpview/server@0.30.3
+  @mcpview/server@0.31.0
   @mcpview/view@0.11.4
 
 MIT License

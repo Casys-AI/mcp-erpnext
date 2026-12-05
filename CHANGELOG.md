@@ -4,6 +4,8 @@ All notable changes to `@casys/mcp-erpnext` will be documented in this file.
 
 ## [Unreleased]
 
+## [3.6.2] - 2026-12-05
+
 ### Security
 
 - **HTTP mode hardening** (requires `@mcpview/server` 0.31.0, whose HTTP

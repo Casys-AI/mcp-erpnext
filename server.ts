@@ -39,6 +39,7 @@ import {
 } from "@mcpview/server";
 import { registerCodeModeTools } from "./src/code-mode/register.ts";
 import { registerCodeModeView } from "./src/code-mode/view.ts";
+import { registerErpNextSnippets } from "./src/snippets.ts";
 import { ErpNextToolsClient } from "./src/client.ts";
 import {
   configuredUploadLimit,
@@ -235,6 +236,7 @@ async function main() {
   // host is already granted; otherwise resources/list would advertise viewers
   // whose read fails. Skipped viewers are reported in ONE warning below.
   const skippedRemoteViewers: string[] = [];
+  const registeredViewers = new Set<string>();
   let skippedRemoteHost = "";
   for (const viewerName of UI_VIEWERS) {
     const distPath = resolveViewerDistPath(
@@ -273,6 +275,7 @@ async function main() {
           });
         },
       );
+      registeredViewers.add(viewerName);
       console.error(
         remoteTarget !== null
           ? `[mcp-erpnext] Registered UI resource (remote, fetched on first read, cached): ${resourceUri}`
@@ -299,7 +302,13 @@ async function main() {
     const mcpTools = toolsClient.toMCPFormat();
     const handlers = toolsClient.buildHandlersMap();
     server.registerTools(mcpTools, handlers);
-    modeSummary = `Standard Mode — ${mcpTools.length} tools`;
+    const snippetNames = registerErpNextSnippets(server, toolsClient, {
+      handlers,
+      registeredViewers,
+    });
+    modeSummary = snippetNames.length > 0
+      ? `Standard Mode — ${mcpTools.length} tools, ${snippetNames.length} Code Mode snippets`
+      : `Standard Mode — ${mcpTools.length} tools`;
   }
 
   if (skippedRemoteViewers.length > 0) {
